@@ -29,7 +29,7 @@ pub struct Scanner {
 fn run(args: &[String]) -> Result<Vec<u8>, String> {
     let out = Command::new("scanimage").args(args).output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            "Scanning needs SANE, and scanimage isn't installed. Install the sane-utils package (and sane-airscan for network scanners).".to_owned()
+            "Scanning needs SANE, and scanimage isn't installed. Install sane-utils (Debian, Ubuntu), sane-backends (Fedora) or sane (Arch), and sane-airscan for network scanners.".to_owned()
         } else {
             format!("Couldn't run scanimage: {e}")
         }

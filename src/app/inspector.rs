@@ -14,7 +14,7 @@ use crate::cutter::gpgl::Mat;
 use crate::images;
 use crate::layout::{CARD_SIZES, LayoutSettings, Orientation, PAPER_SIZES};
 use crate::pdf::Flip;
-use crate::printing::{MEDIA_TYPES, Quality};
+use crate::printing::{MEDIA_TYPES, PaperType, PrinterInfo, Quality};
 
 const LABEL_W: f32 = 92.0;
 
@@ -42,6 +42,92 @@ pub(super) fn warning(ui: &mut Ui, text: &str, t: &Tokens) {
         craft_ui::icons::paint(ui, r, "triangle-alert", t.warning);
         ui.add(egui::Label::new(RichText::new(text).size(type_size::SMALL).color(t.text)).wrap());
     });
+}
+
+/// Each ink's level as a small bar in its own colour, and a warning when any is low.
+fn ink_levels(ui: &mut Ui, info: &PrinterInfo, t: &Tokens) {
+    if info.inks.is_empty() {
+        note(ui, "Ink levels aren't reported. A driverless queue reports them once something has printed; Epson's own driver doesn't.", t);
+        return;
+    }
+    row(ui, "Ink", t, |ui| {
+        ui.vertical(|ui| {
+            const LINE: f32 = 16.0;
+            ui.spacing_mut().item_spacing.y = 2.0;
+            // Line the first ink up with the row's label.
+            ui.add_space(((t.control_height() - LINE) / 2.0).max(0.0));
+            for ink in &info.inks {
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), LINE), Sense::hover());
+                let bar = Rect::from_min_size(pos2(r.left(), r.center().y - 4.0), vec2(84.0, 8.0));
+                let colour = ink.color.map_or(t.text_muted, |[r, g, b]| egui::Color32::from_rgb(r, g, b));
+                let p = ui.painter();
+                p.rect_filled(bar, 4.0, t.field);
+                if let Some(l) = ink.level {
+                    let w = (bar.width() * f32::from(l) / 100.0).max(2.0);
+                    p.rect_filled(Rect::from_min_size(bar.min, vec2(w, bar.height())), 4.0, colour);
+                }
+                p.rect_stroke(bar, 4.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                let level = ink.level.map_or("level unknown".to_owned(), |l| format!("{l}%"));
+                let text_colour = if ink.is_low() { t.text } else { t.text_muted };
+                let at = pos2(bar.right() + space::SM, r.center().y);
+                p.text(at, Align2::LEFT_CENTER, format!("{} {level}", ink.name), craft_ui::fonts::regular(type_size::SMALL), text_colour);
+            }
+        });
+    });
+    let low: Vec<String> = info.low_inks().iter().map(|i| format!("{} {}%", i.name, i.level.unwrap_or(0))).collect();
+    if !low.is_empty() {
+        warning(ui, &format!("Low ink: {}. Refill it before a long print.", low.join(", ")), t);
+    }
+}
+
+/// The paper type of the paper in the printer, from the types the printer offers when CUPS has
+/// said what they are. True when it changed.
+fn paper_type(ui: &mut Ui, paper: &mut crate::printing::Paper, info: Option<&Result<PrinterInfo, String>>, t: &Tokens) -> bool {
+    let mut changed = false;
+    match info {
+        Some(Ok(info)) if !info.paper_types.is_empty() => {
+            row(ui, "Paper type", t, |ui| {
+                egui::ComboBox::from_id_salt("media").selected_text(paper.media_label()).width(170.0).show_ui(ui, |ui| {
+                    let default = PaperType { key: String::new(), label: "Printer default".into() };
+                    for pt in std::iter::once(&default).chain(info.paper_types.iter()) {
+                        if ui.selectable_label(paper.media_type == pt.key, &pt.label).clicked() && paper.media_type != pt.key {
+                            paper.set_media_type(pt);
+                            changed = true;
+                        }
+                    }
+                });
+            });
+            if !info.offers(&paper.media_type) {
+                warning(
+                    ui,
+                    &format!(
+                        "{} doesn't offer {}. Choose one of its paper types: until then printing stops, so the sheets can't come out on the wrong settings.",
+                        info.queue,
+                        paper.media_label()
+                    ),
+                    t,
+                );
+            } else if info.driver_paper_types {
+                note(ui, "These paper types come from the printer's driver, and each sets the print quality too.", t);
+            }
+        }
+        _ => {
+            row(ui, "Paper type", t, |ui| {
+                egui::ComboBox::from_id_salt("media").selected_text(paper.media_label()).width(170.0).show_ui(ui, |ui| {
+                    for (k, label) in MEDIA_TYPES {
+                        if ui.selectable_label(paper.media_type == k, label).clicked() && paper.media_type != k {
+                            paper.set_media_type(&PaperType { key: k.to_owned(), label: label.to_owned() });
+                            changed = true;
+                        }
+                    }
+                });
+            });
+            if let Some(Err(e)) = info {
+                note(ui, &format!("Couldn't read the printer's own paper types: {e}"), t);
+            }
+        }
+    }
+    changed
 }
 
 /// One row per target: where its slits crossed the X and Y rulers.
@@ -332,6 +418,13 @@ impl App {
         let mut changed = false;
         let (has_cards, sheet) = self.docs.get(self.active).map_or((false, 0), |d| (!d.project.cards.is_empty(), d.sheet));
         let print = &mut self.settings.print;
+        let printer_before = print.printer.clone();
+        let queue = if print.printer.is_empty() {
+            self.printers.as_ref().and_then(|p| p.as_ref().ok()).and_then(|p| p.default.clone())
+        } else {
+            Some(print.printer.clone())
+        };
+        let info = self.printer_info.as_ref().filter(|(q, _)| Some(q) == queue.as_ref()).map(|(_, i)| i);
         let mut run: Vec<&str> = Vec::new();
         craft_ui::section(ui, "printer", "Printer", true, |ui| {
             match &self.printers {
@@ -357,14 +450,27 @@ impl App {
                 }
                 None => note(ui, "Looking for printers…", t),
             }
-            row(ui, "Quality", t, |ui| {
-                let mut i = Quality::ALL.iter().position(|q| *q == print.quality).unwrap_or(0);
-                let labels: Vec<&str> = Quality::ALL.iter().map(|q| q.label()).collect();
-                if craft_ui::segmented(ui, &mut i, &labels).changed() {
-                    print.quality = Quality::ALL.get(i).copied().unwrap_or_default();
-                    changed = true;
+            if let Some(Ok(info)) = info {
+                for a in &info.alerts {
+                    warning(ui, a, t);
                 }
-            });
+                ink_levels(ui, info, t);
+            }
+            match info {
+                Some(Ok(i)) if !i.quality_settable() && i.driver_paper_types => {
+                    row(ui, "Quality", t, |ui| note(ui, "Set by the paper type", t));
+                }
+                _ => {
+                    row(ui, "Quality", t, |ui| {
+                        let mut i = Quality::ALL.iter().position(|q| *q == print.quality).unwrap_or(0);
+                        let labels: Vec<&str> = Quality::ALL.iter().map(|q| q.label()).collect();
+                        if craft_ui::segmented(ui, &mut i, &labels).changed() {
+                            print.quality = Quality::ALL.get(i).copied().unwrap_or_default();
+                            changed = true;
+                        }
+                    });
+                }
+            }
             let names = print.paper_names();
             let mut switch_to: Option<String> = None;
             row(ui, "Paper", t, |ui| {
@@ -393,14 +499,7 @@ impl App {
             if print.name_taken(&print.paper.name) {
                 warning(ui, "Another paper has this name.", t);
             }
-            row(ui, "Paper type", t, |ui| {
-                let current = MEDIA_TYPES.iter().find(|m| m.0 == print.paper.media_type).map_or("Printer default", |m| m.1);
-                egui::ComboBox::from_id_salt("media").selected_text(current).width(170.0).show_ui(ui, |ui| {
-                    for (k, label) in MEDIA_TYPES {
-                        changed |= ui.selectable_value(&mut print.paper.media_type, k.to_owned(), label).changed();
-                    }
-                });
-            });
+            changed |= paper_type(ui, &mut print.paper, info, t);
             note(ui, "Each paper keeps its own colour settings. Sheets always print at 100%: scaling would move every cut.", t);
         });
         craft_ui::section(ui, "color", "Colour", true, |ui| {
@@ -527,6 +626,8 @@ impl App {
         }
         if refresh {
             self.pending.push("print.refresh".into());
+        } else if self.settings.print.printer != printer_before {
+            self.pending.push("print.refresh_info".into());
         }
         self.pending.extend(run.into_iter().map(Into::into));
     }

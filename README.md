@@ -79,12 +79,12 @@ glossy or laminated paper, which can confuse the cutter's optical sensor.
 
 ### 1. Runtime requirements
 
-- CUPS command-line tools: `cups-client` on Debian and Ubuntu, `cups-client` or
-  `cups` on Fedora and Arch
+- CUPS command-line tools: `cups-client` on Debian, Ubuntu and Fedora, `cups` on
+  Arch
 - `xdg-desktop-portal` (file dialogs), already present on GNOME and KDE desktops
 - OpenGL graphics (Mesa), on X11 or Wayland
 - Optional, to scan from the app: SANE's `scanimage` (`sane-utils` on Debian and
-  Ubuntu, `sane-backends` on Fedora and Arch) and a driver for your scanner.
+  Ubuntu, `sane-backends` on Fedora, `sane` on Arch) and a driver for your scanner.
   SANE's own Epson driver doesn't list the ET-2980, so for it install Epson's Linux
   driver, Epson Scan 2 (`epsonscan2`, with its network plugin to scan over Wi-Fi).
   Many other network scanners work with `sane-airscan`. `scanimage -L` should list
@@ -255,6 +255,16 @@ sheet to change its copies or printing, replace its image or remove it.
 - Under **Printer › Paper**, pick the paper you're loading. Use **+** to add a paper
   or card stock, give it a name and set its paper type; each paper keeps its own
   colour settings and measurement.
+- **Paper type** lists the types your printer itself offers, as CUPS reports them.
+  With Epson's own driver (ESC/P-R) each type includes the print quality, such as
+  *Premium Presentation Paper Matte-High*, so **Quality** says it's set by the paper
+  type. If a paper is set to a type the printer doesn't offer, printing stops with a
+  message rather than printing on the printer's default settings.
+- The Printer section shows each ink's level when the printer reports it, and warns
+  when one is low, or when the printer is out of paper, jammed or stopped. A
+  driverless (IPP Everywhere) queue reports levels once something has printed;
+  Epson's own driver doesn't report them. Sheets always print in colour, whatever
+  the queue's default.
 - Load card stock and choose **Print sheets** (Ctrl+P), or *Print this sheet* from
   the command palette.
 - Sheets always print at 100%: never "fit to page", because scaling moves every cut.
@@ -410,7 +420,8 @@ calibration settings.
 
 ```text
 magiccraft [PROJECT.mtgproxy]       Open the app
-magiccraft devices                  List cutters and printers
+magiccraft devices                  List cutters and printers, with each printer's
+                                    paper types, ink levels and problems
 magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics]
                                     Look up a deck list or CSV card list file, or a
                                     deck link, and save a project. A Cube Cobra
@@ -427,8 +438,11 @@ magiccraft print PROJECT [--backs] [--sheet N]
                                     backs, after turning the printed sheets over
 magiccraft color-test PROJECT OUT.pdf [--card N]
                                     Write a colour test sheet of card N
-magiccraft papers [NAME]            List your papers, or put the one named in the
-                                    printer
+magiccraft papers [NAME] [--type [TYPE]]
+                                    List your papers, or put the one named in the
+                                    printer. --type lists the printer's own paper
+                                    types; --type TYPE sets one for the paper in
+                                    the printer (default for the printer's default)
 magiccraft color-chart PROJECT OUT.pdf|--print [--cards 1,3,5]
                                     Make a colour chart for the paper in the
                                     printer, with proxies of cards you own

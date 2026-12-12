@@ -16,7 +16,8 @@ MagicCraft: print card proxies and cut them out on a Silhouette Cameo.
 
 Usage:
   magiccraft [PROJECT.mtgproxy]       Open the app
-  magiccraft devices                  List cutters and printers
+  magiccraft devices                  List cutters and printers, with each printer's paper
+                                      types, ink levels and problems
   magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics]
                                       Look up a deck list or CSV card list file, or a deck
                                       link (Moxfield, Archidekt, MTGGoldfish, Deckstats,
@@ -37,7 +38,11 @@ Usage:
   magiccraft color-test PROJECT OUT.pdf [--card N]
                                       Write one sheet of a card at different
                                       brightness and saturation, to pick a colour
-  magiccraft papers [NAME]            List your papers, or put the one named in the printer
+  magiccraft papers [NAME] [--type [TYPE]]
+                                      List your papers, or put the one named in the printer.
+                                      --type lists the paper types the printer offers;
+                                      --type TYPE sets the type of the paper in the printer
+                                      (default for the printer's own default)
   magiccraft color-chart PROJECT OUT.pdf|--print [--cards 1,3,5]
                                       Make a colour chart for the paper in the printer,
                                       with proxies of the cards you own a real copy of
@@ -226,9 +231,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "papers" => {
-            let a = Args::parse(&rest, &[]);
+            let a = Args::parse(&rest, &["--type"]);
             a.unknown_flags(&[])?;
-            papers(a.positional.first().map(String::as_str))
+            papers(a.positional.first().map(String::as_str), a.value("--type"))
         }
         "color-chart" => {
             let a = Args::parse(&rest, &["--cards"]);
@@ -372,13 +377,84 @@ fn devices() -> Result<(), String> {
         Ok(p) if p.names.is_empty() => println!("Printers: none set up in CUPS"),
         Ok(p) => {
             println!("Printers:");
+            let paper = Settings::load().print.paper;
             for n in &p.names {
                 println!("  {n}{}", if p.default.as_ref() == Some(n) { " (default)" } else { "" });
+                match printing::printer_info(n) {
+                    Ok(info) => {
+                        for line in printer_lines(&info, &paper) {
+                            println!("    {line}");
+                        }
+                    }
+                    Err(e) => println!("    Couldn't ask CUPS about it: {e}"),
+                }
             }
         }
         Err(e) => println!("Printers: {e}"),
     }
     Ok(())
+}
+
+/// What CUPS says about a printer, a line at a time: its model, problems, ink and paper types.
+fn printer_lines(info: &printing::PrinterInfo, paper: &printing::Paper) -> Vec<String> {
+    let mut out = Vec::new();
+    if !info.model.is_empty() {
+        out.push(info.model.clone());
+    }
+    for a in &info.alerts {
+        out.push(format!("! {a}"));
+    }
+    let inks: Vec<String> = info
+        .inks
+        .iter()
+        .map(|i| match i.level {
+            Some(l) if i.is_low() => format!("{} {l}% (low)", i.name),
+            Some(l) => format!("{} {l}%", i.name),
+            None => format!("{} (level unknown)", i.name),
+        })
+        .collect();
+    out.push(if inks.is_empty() { "Ink: not reported to CUPS".to_owned() } else { format!("Ink: {}", inks.join(", ")) });
+    out.push(if info.quality_settable() {
+        format!("Quality: {}", info.qualities.iter().map(|q| q.label()).collect::<Vec<_>>().join(", "))
+    } else if info.driver_paper_types {
+        "Quality: set by the paper type".to_owned()
+    } else {
+        "Quality: the printer's own".to_owned()
+    });
+    out.extend(paper_type_lines(info, paper));
+    out
+}
+
+/// The paper types a printer offers, one a line, marking its default and the type of `paper`.
+fn paper_type_lines(info: &printing::PrinterInfo, paper: &printing::Paper) -> Vec<String> {
+    if info.paper_types.is_empty() {
+        return vec!["Paper types: none reported".to_owned()];
+    }
+    let mut out = vec![if info.driver_paper_types {
+        "Paper types, from its driver (each includes the quality):".to_owned()
+    } else {
+        "Paper types:".to_owned()
+    }];
+    let width = info.paper_types.iter().map(|t| t.key.len()).max().unwrap_or(0);
+    for t in &info.paper_types {
+        let mut notes = Vec::new();
+        if info.default_paper_type.as_deref() == Some(t.key.as_str()) {
+            notes.push("the printer's default".to_owned());
+        }
+        if paper.media_type == t.key {
+            notes.push(format!("{} uses it", paper.name));
+        }
+        let notes = if notes.is_empty() { String::new() } else { format!(" ({})", notes.join("; ")) };
+        out.push(format!("  {:width$}  {}{notes}", t.key, t.label));
+    }
+    if !info.offers(&paper.media_type) {
+        out.push(format!(
+            "! {} is set to {}, which this printer doesn't offer. Choose one with: magiccraft papers --type TYPE",
+            paper.name,
+            paper.media_label()
+        ));
+    }
+    out
 }
 
 fn import(source: &str, out: &Path, opts: crate::import::GatherOptions) -> Result<(), String> {
@@ -550,13 +626,43 @@ fn paper_line(p: &crate::printing::Paper) -> String {
     format!("{} ({}; colour: {}{when})", p.name, p.media_label(), p.color.describe())
 }
 
-fn papers(switch_to: Option<&str>) -> Result<(), String> {
+fn papers(switch_to: Option<&str>, set_type: Option<&str>) -> Result<(), String> {
     let mut settings = Settings::load();
+    let mut changed = false;
     if let Some(name) = switch_to {
         if name != settings.print.paper.name && !settings.print.switch_paper(name) {
             let names = settings.print.paper_names().join(", ");
             return Err(format!("There's no paper called {name}. Your papers: {names}."));
         }
+        changed = true;
+    }
+    if let Some(key) = set_type {
+        let queue = printing::queue_name(&settings.print).map_err(|e| e.to_string())?;
+        let info = printing::printer_info(&queue).map_err(|e| format!("Couldn't ask CUPS about {queue}: {e}"))?;
+        if key.is_empty() {
+            println!("{queue}:");
+            for line in paper_type_lines(&info, &settings.print.paper) {
+                println!("  {line}");
+            }
+        } else {
+            let chosen = if key == "default" {
+                Some(printing::PaperType { key: String::new(), label: "Printer default".into() })
+            } else {
+                info.paper_types.iter().find(|t| t.key == key).cloned().or_else(|| {
+                    info.ipp_media_types
+                        .iter()
+                        .any(|k| k == key)
+                        .then(|| printing::PaperType { key: key.to_owned(), label: printing::media_type_label(key) })
+                })
+            };
+            let Some(t) = chosen else {
+                return Err(format!("{queue} doesn't offer the paper type {key}. See the ones it does with: magiccraft papers --type"));
+            };
+            settings.print.paper.set_media_type(&t);
+            changed = true;
+        }
+    }
+    if changed {
         settings.save().map_err(|e| format!("Couldn't save the settings: {e}"))?;
     }
     println!("In the printer: {}", paper_line(&settings.print.paper));

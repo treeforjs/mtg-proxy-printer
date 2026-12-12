@@ -52,17 +52,62 @@ impl Quality {
             Quality::High => 5,
         }
     }
+
+    fn from_ipp(v: i32) -> Option<Self> {
+        Quality::ALL.into_iter().find(|q| i32::from(q.ipp()) == v)
+    }
 }
 
-/// Paper types as IPP media-type keywords. Driverless Epson printers understand these.
+/// Paper types as IPP media-type keywords, offered when the printer's own list can't be read.
 pub const MEDIA_TYPES: [(&str, &str); 6] = [
     ("", "Printer default"),
     ("stationery", "Plain paper"),
-    ("stationery-heavyweight", "Card stock"),
+    ("stationery-heavyweight", "Heavyweight paper"),
     ("photographic-matte", "Matte photo paper"),
     ("photographic-semi-gloss", "Semi-gloss photo paper"),
     ("photographic-glossy", "Glossy photo paper"),
 ];
+
+/// Names for the IPP media-type keywords printers commonly report.
+const MEDIA_TYPE_NAMES: [(&str, &str); 22] = [
+    ("auto", "Automatic"),
+    ("stationery", "Plain paper"),
+    ("stationery-heavyweight", "Heavyweight paper"),
+    ("stationery-lightweight", "Lightweight paper"),
+    ("stationery-coated", "Coated paper"),
+    ("stationery-inkjet", "Inkjet paper"),
+    ("stationery-letterhead", "Letterhead"),
+    ("stationery-preprinted", "Preprinted paper"),
+    ("stationery-fine", "Fine paper"),
+    ("stationery-recycled", "Recycled paper"),
+    ("cardstock", "Card stock"),
+    ("photographic", "Photo paper"),
+    ("photographic-glossy", "Glossy photo paper"),
+    ("photographic-high-gloss", "High-gloss photo paper"),
+    ("photographic-semi-gloss", "Semi-gloss photo paper"),
+    ("photographic-satin", "Satin photo paper"),
+    ("photographic-matte", "Matte photo paper"),
+    ("photographic-film", "Photo film"),
+    ("envelope", "Envelope"),
+    ("labels", "Labels"),
+    ("transparency", "Transparency"),
+    ("other", "Other"),
+];
+
+/// What to call an IPP media-type keyword: its usual name, or the keyword made readable
+/// ("com.epson-ultra-glossy" → "Ultra glossy").
+pub fn media_type_label(key: &str) -> String {
+    if key.is_empty() {
+        return "Printer default".to_owned();
+    }
+    if let Some((_, name)) = MEDIA_TYPE_NAMES.iter().find(|(k, _)| *k == key) {
+        return (*name).to_owned();
+    }
+    let bare = if key.starts_with("com.") || key.starts_with("org.") { key.split_once('-').map_or(key, |(_, rest)| rest) } else { key };
+    let words = bare.replace(['-', '_'], " ").to_lowercase();
+    let mut chars = words.chars();
+    chars.next().map_or_else(|| key.to_owned(), |first| first.to_uppercase().chain(chars).collect())
+}
 
 /// A paper or card stock you print on, and what suits it. Each takes ink, and reflects the
 /// scanner's lamp, in its own way, so each has its own colour settings and is measured on its
@@ -71,8 +116,12 @@ pub const MEDIA_TYPES: [(&str, &str); 6] = [
 #[serde(default)]
 pub struct Paper {
     pub name: String,
-    /// The paper type the printer is told: one of [`MEDIA_TYPES`] (empty for its default).
+    /// The paper type the printer is told: one of the printer's own (an IPP media-type keyword,
+    /// or a choice of its driver's MediaType option), or empty for its default.
     pub media_type: String,
+    /// What the printer calls that paper type, when it was chosen from the printer's own list.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub media_type_name: String,
     /// Colour changes made to every card image printed on it.
     pub color: ColorAdjust,
     /// What the last colour measurement on it found.
@@ -94,12 +143,26 @@ impl Default for Paper {
 
 impl Paper {
     pub fn new(name: &str, media_type: &str) -> Self {
-        Self { name: name.into(), media_type: media_type.into(), color: ColorAdjust::default(), measured: None, chart: None, lamp: None }
+        Self {
+            name: name.into(),
+            media_type: media_type.into(),
+            media_type_name: String::new(),
+            color: ColorAdjust::default(),
+            measured: None,
+            chart: None,
+            lamp: None,
+        }
     }
 
-    /// The name of a paper type, as the printer settings show it.
-    pub fn media_label(&self) -> &'static str {
-        MEDIA_TYPES.iter().find(|m| m.0 == self.media_type).map_or("Printer default", |m| m.1)
+    /// The name of its paper type, as the printer settings show it.
+    pub fn media_label(&self) -> String {
+        if self.media_type_name.is_empty() || self.media_type.is_empty() { media_type_label(&self.media_type) } else { self.media_type_name.clone() }
+    }
+
+    /// Set its paper type, keeping what the printer calls it.
+    pub fn set_media_type(&mut self, t: &PaperType) {
+        self.media_type = t.key.clone();
+        self.media_type_name = if t.key.is_empty() || t.label == media_type_label(&t.key) { String::new() } else { t.label.clone() };
     }
 }
 
@@ -141,7 +204,7 @@ impl From<PrintSettingsFile> for PrintSettings {
         let paper = f.paper.unwrap_or_else(|| {
             let mut p = Paper::default();
             if let Some(m) = f.media_type {
-                p.name = MEDIA_TYPES.iter().find(|t| t.0 == m && !m.is_empty()).map_or("Paper", |t| t.1).to_owned();
+                p.name = if m.is_empty() { "Paper".to_owned() } else { media_type_label(&m) };
                 p.media_type = m;
             }
             p.color = f.color.unwrap_or_default();
@@ -248,7 +311,7 @@ pub struct Printers {
 fn run(cmd: &str, args: &[String]) -> Result<String, PrintError> {
     let out = Command::new(cmd).args(args).output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            PrintError(format!("Printing needs CUPS, and {cmd} isn't installed. Install the cups-client package."))
+            PrintError(format!("Printing needs CUPS, and {cmd} isn't installed. Install cups-client (Debian, Ubuntu, Fedora) or cups (Arch)."))
         } else {
             PrintError(format!("Couldn't run {cmd}: {e}"))
         }
@@ -271,8 +334,8 @@ pub fn list_printers() -> Result<Printers, PrintError> {
     Ok(Printers { names, default })
 }
 
-/// Arguments for `lp`.
-pub fn lp_args(pdf: &Path, settings: &PrintSettings, cups_media: &str, title: &str, copies: u32) -> Vec<String> {
+/// Arguments for `lp`. `paper` is the paper type option, as [`PrinterInfo::paper_option`] gives it.
+pub fn lp_args(pdf: &Path, settings: &PrintSettings, paper: Option<&str>, cups_media: &str, title: &str, copies: u32) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     if !settings.printer.is_empty() {
         a.extend(["-d".into(), settings.printer.clone()]);
@@ -284,8 +347,10 @@ pub fn lp_args(pdf: &Path, settings: &PrintSettings, cups_media: &str, title: &s
     opt("fit-to-page=false".into());
     opt("sides=one-sided".into());
     opt(format!("print-quality={}", settings.quality.ipp()));
-    if !settings.paper.media_type.is_empty() {
-        opt(format!("media-type={}", settings.paper.media_type));
+    // Cards are always in colour, whatever the queue's default is.
+    opt("print-color-mode=color".into());
+    if let Some(p) = paper {
+        opt(p.to_owned());
     }
     a.push("--".into());
     a.push(pdf.display().to_string());
@@ -299,8 +364,290 @@ pub fn parse_job_id(lp_output: &str) -> Option<String> {
 
 /// Send a PDF to the printer. Returns the CUPS job id.
 pub fn print_pdf(pdf: &Path, settings: &PrintSettings, cups_media: &str, title: &str, copies: u32) -> Result<String, PrintError> {
-    let out = run("lp", &lp_args(pdf, settings, cups_media, title, copies))?;
+    let paper = paper_option(settings)?;
+    let out = run("lp", &lp_args(pdf, settings, paper.as_deref(), cups_media, title, copies))?;
     Ok(parse_job_id(&out).unwrap_or_else(|| out.trim().to_owned()))
+}
+
+/// How to ask for the paper's type, checked against the types the printer offers. A type it
+/// doesn't offer stops the print: CUPS would quietly print on the default settings instead.
+/// When CUPS can't be asked, the type goes as an IPP keyword, as it always did.
+fn paper_option(settings: &PrintSettings) -> Result<Option<String>, PrintError> {
+    if settings.paper.media_type.is_empty() {
+        return Ok(None);
+    }
+    match queue_name(settings).ok().and_then(|q| printer_info(&q).ok()) {
+        Some(info) => info.paper_option(&settings.paper).map_err(PrintError),
+        None => Ok(Some(format!("media-type={}", settings.paper.media_type))),
+    }
+}
+
+/// A paper type a printer offers: what to send, and what to call it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaperType {
+    pub key: String,
+    pub label: String,
+}
+
+/// Inks at or below this level (percent) count as low, even when the printer warns later:
+/// a big job empties a tank fast.
+pub const LOW_INK: u8 = 10;
+
+/// One ink (or other supply) and how much of it is left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ink {
+    pub name: String,
+    /// Its colour, from the printer's "#RRGGBB".
+    pub color: Option<[u8; 3]>,
+    /// Percent left; None when the printer can't say.
+    pub level: Option<u8>,
+    /// The level at or below which it counts as low.
+    pub low_at: u8,
+}
+
+impl Ink {
+    pub fn is_low(&self) -> bool {
+        self.level.is_some_and(|l| l <= self.low_at)
+    }
+}
+
+/// What CUPS knows about a printer: the paper types it offers, its inks and its state.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrinterInfo {
+    pub queue: String,
+    pub model: String,
+    /// The paper types to choose from: the driver's own when it has them, else the IPP ones.
+    pub paper_types: Vec<PaperType>,
+    pub default_paper_type: Option<String>,
+    /// The paper types are the choices of the driver's MediaType option, not IPP keywords.
+    /// Epson's driver combines the paper with the quality in them ("…-High", "…-Standard").
+    pub driver_paper_types: bool,
+    /// The IPP media-type keywords CUPS can pass on to this printer.
+    pub ipp_media_types: Vec<String>,
+    /// The quality levels CUPS can set. One or none: the Quality setting changes nothing.
+    pub qualities: Vec<Quality>,
+    pub inks: Vec<Ink>,
+    /// Problems the printer reports: no paper, a jam, the queue stopped…
+    pub alerts: Vec<String>,
+}
+
+/// The attributes asked of CUPS for [`PrinterInfo`].
+pub const INFO_ATTRIBUTES: [&str; 13] = [
+    "printer-make-and-model",
+    "print-color-mode-supported",
+    "printer-state",
+    "printer-state-reasons",
+    "printer-is-accepting-jobs",
+    "media-type-supported",
+    "media-type-default",
+    "print-quality-supported",
+    "marker-names",
+    "marker-levels",
+    "marker-low-levels",
+    "marker-colors",
+    "marker-types",
+];
+
+impl PrinterInfo {
+    /// The option that asks for this paper's type, or why the printer can't print on it.
+    pub fn paper_option(&self, paper: &Paper) -> Result<Option<String>, String> {
+        let key = paper.media_type.as_str();
+        if key.is_empty() {
+            return Ok(None);
+        }
+        if self.driver_paper_types && self.paper_types.iter().any(|t| t.key == key) {
+            return Ok(Some(format!("MediaType={key}")));
+        }
+        if self.ipp_media_types.iter().any(|k| k == key) || (self.paper_types.is_empty() && self.ipp_media_types.is_empty()) {
+            return Ok(Some(format!("media-type={key}")));
+        }
+        Err(format!(
+            "{} doesn't offer the paper type \u{201c}{}\u{201d}, and would print on its default settings instead. Choose one of its own paper types for {} under Printer in the Print panel, or with: magiccraft papers --type",
+            self.queue,
+            paper.media_label(),
+            paper.name
+        ))
+    }
+
+    /// Whether the printer offers this paper type (empty: its default, always offered).
+    pub fn offers(&self, key: &str) -> bool {
+        key.is_empty() || self.paper_types.iter().any(|t| t.key == key) || self.ipp_media_types.iter().any(|k| k == key)
+    }
+
+    /// Whether the Quality setting changes anything on this printer.
+    pub fn quality_settable(&self) -> bool {
+        self.qualities.len() > 1
+    }
+
+    pub fn low_inks(&self) -> Vec<&Ink> {
+        self.inks.iter().filter(|i| i.is_low()).collect()
+    }
+}
+
+/// The text of a PPD translation string: hex in angle brackets is bytes ("<2F>" is "/").
+fn ppd_text(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(open) = rest.find('<') {
+        out.push_str(rest.get(..open).unwrap_or(""));
+        let after = rest.get(open + 1..).unwrap_or("");
+        let Some(close) = after.find('>') else {
+            out.push_str(rest.get(open..).unwrap_or(""));
+            return out;
+        };
+        let hex: String = after.get(..close).unwrap_or("").chars().filter(|c| !c.is_whitespace()).collect();
+        let bytes: Option<Vec<u8>> = (0..hex.len()).step_by(2).map(|i| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect();
+        match bytes {
+            // PPD text is Latin-1 unless it says otherwise; English names are ASCII anyway.
+            Some(b) if hex.len().is_multiple_of(2) => out.extend(b.into_iter().map(char::from)),
+            _ => out.push_str(rest.get(open..open + close + 2).unwrap_or("")),
+        }
+        rest = after.get(close + 1..).unwrap_or("");
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The choices of a PPD's MediaType option, and its default.
+pub fn ppd_media_types(ppd: &str) -> (Vec<PaperType>, Option<String>) {
+    let mut types: Vec<PaperType> = Vec::new();
+    let mut default = None;
+    for line in ppd.lines() {
+        if let Some(rest) = line.strip_prefix("*DefaultMediaType:") {
+            default = Some(rest.trim().to_owned()).filter(|d| !d.is_empty());
+            continue;
+        }
+        let Some(rest) = line.strip_prefix("*MediaType ") else { continue };
+        let Some((spec, _)) = rest.split_once(':') else { continue };
+        let (key, text) = spec.split_once('/').unwrap_or((spec, spec));
+        let key = key.trim();
+        if key.is_empty() || types.iter().any(|t| t.key == key) {
+            continue;
+        }
+        types.push(PaperType { key: key.to_owned(), label: ppd_text(text.trim()) });
+    }
+    (types, default)
+}
+
+/// "#00FFFF" → [0, 255, 255]. A supply of several colours gives its first.
+fn parse_color(s: &str) -> Option<[u8; 3]> {
+    let hex = s.strip_prefix('#')?.get(..6)?;
+    let byte = |i: usize| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+/// The inks a printer reports. Waste receptacles report how full they are, not what's left,
+/// so they're left out.
+fn inks(a: &crate::ipp::Attributes) -> Vec<Ink> {
+    let (levels, lows, colors, types) = (a.ints("marker-levels"), a.ints("marker-low-levels"), a.texts("marker-colors"), a.texts("marker-types"));
+    a.texts("marker-names")
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| !types.get(*i).is_some_and(|t| t.starts_with("waste")))
+        .map(|(i, name)| Ink {
+            name,
+            color: colors.get(i).and_then(|c| parse_color(c)),
+            level: levels.get(i).and_then(|l| u8::try_from(*l).ok()).filter(|l| *l <= 100),
+            low_at: lows.get(i).and_then(|l| u8::try_from(*l).ok()).filter(|l| *l <= 100).map_or(LOW_INK, |l| l.max(LOW_INK)),
+        })
+        .collect()
+}
+
+/// The problems a printer reports, in words.
+fn alerts(a: &crate::ipp::Attributes) -> Vec<String> {
+    let mut out: Vec<&str> = Vec::new();
+    if a.bool("printer-is-accepting-jobs") == Some(false) {
+        out.push("The printer isn't accepting jobs. Check it in the system's printer settings.");
+    }
+    if a.int("printer-state") == Some(5) {
+        out.push("The printer is stopped. Resume it in the system's printer settings.");
+    }
+    let modes = a.texts("print-color-mode-supported");
+    if !modes.is_empty() && !modes.iter().any(|m| m == "color" || m == "auto") {
+        out.push("CUPS has this printer as black and white only, so cards would print in grey. Remove it and add it again in the system's printer settings.");
+    }
+    for reason in a.texts("printer-state-reasons") {
+        let base = reason.trim_end_matches("-report").trim_end_matches("-warning").trim_end_matches("-error");
+        let text = match base {
+            "media-empty" | "media-needed" => "The printer is out of paper.",
+            "media-jam" => "Paper is jammed in the printer.",
+            "marker-supply-empty" => "An ink has run out.",
+            "marker-supply-low" => "Ink is running low.",
+            "marker-waste-almost-full" => "The printer's waste ink pad is almost full.",
+            "marker-waste-full" => "The printer's waste ink pad is full.",
+            "cover-open" | "door-open" | "interlock-open" => "A cover on the printer is open.",
+            "offline" | "shutdown" | "timed-out" => "The printer is off or can't be reached.",
+            "paused" => "The printer is stopped. Resume it in the system's printer settings.",
+            _ => continue,
+        };
+        out.push(text);
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for t in out {
+        if !seen.iter().any(|s| s == t) {
+            seen.push(t.to_owned());
+        }
+    }
+    seen
+}
+
+/// What CUPS's attributes (and the queue's PPD, if it has one) say about a printer.
+pub fn printer_info_from(queue: &str, a: &crate::ipp::Attributes, ppd: Option<&str>) -> PrinterInfo {
+    let ipp_media_types = a.texts("media-type-supported");
+    let (driver, ppd_default) = ppd.map(ppd_media_types).unwrap_or_default();
+    // A PPD that CUPS made itself from the printer's IPP keywords has bare names
+    // ("StationeryHeavyweight"): the keywords are better, and CUPS maps them back.
+    let named = driver.iter().any(|t| t.label != t.key);
+    let driver_paper_types = !driver.is_empty() && (named || ipp_media_types.is_empty());
+    let (paper_types, default_paper_type) = if driver_paper_types {
+        let default = ppd_default.filter(|d| driver.iter().any(|t| &t.key == d));
+        (driver, default)
+    } else {
+        (ipp_media_types.iter().map(|k| PaperType { key: k.clone(), label: media_type_label(k) }).collect(), a.text("media-type-default"))
+    };
+    let mut qualities: Vec<Quality> = a.ints("print-quality-supported").into_iter().filter_map(Quality::from_ipp).collect();
+    qualities.dedup();
+    PrinterInfo {
+        queue: queue.to_owned(),
+        model: a.text("printer-make-and-model").unwrap_or_default(),
+        paper_types,
+        default_paper_type,
+        driver_paper_types,
+        ipp_media_types,
+        qualities,
+        inks: inks(a),
+        alerts: alerts(a),
+    }
+}
+
+/// Ask CUPS about a queue: its attributes, and its PPD for the driver's own paper types.
+pub fn printer_info(queue: &str) -> Result<PrinterInfo, PrintError> {
+    let attrs = crate::ipp::printer_attributes(queue, &INFO_ATTRIBUTES).map_err(|e| {
+        PrintError(if e == crate::ipp::not_found() {
+            // lpstat lists printers found on the network too; CUPS sets one up when it's first used.
+            format!(
+                "{queue} was found on the network but isn't added to CUPS. Add it in the system's printer settings to see its paper types and ink."
+            )
+        } else {
+            e.0
+        })
+    })?;
+    let ppd = crate::ipp::printer_ppd(queue).ok().flatten();
+    Ok(printer_info_from(queue, &attrs, ppd.as_deref()))
+}
+
+/// The queue these settings print to: the one chosen, or CUPS's default.
+pub fn queue_name(settings: &PrintSettings) -> Result<String, PrintError> {
+    if !settings.printer.is_empty() {
+        return Ok(settings.printer.clone());
+    }
+    if let Ok(Some(name)) = crate::ipp::default_printer() {
+        return Ok(name);
+    }
+    run("lpstat", &["-d".into()])
+        .ok()
+        .and_then(|s| parse_default(&s))
+        .ok_or_else(|| PrintError("No printer is chosen, and CUPS has no default printer.".into()))
 }
 
 #[cfg(test)]
@@ -310,13 +657,13 @@ mod tests {
     #[test]
     fn jobs_ask_for_actual_size() {
         let s = PrintSettings { printer: "EPSON_ET_8550".into(), ..Default::default() };
-        let a = lp_args(Path::new("/tmp/x.pdf"), &s, "Letter", "Deck", 1).join(" ");
+        let a = lp_args(Path::new("/tmp/x.pdf"), &s, Some("MediaType=PMMATT_HIGH"), "Letter", "Deck", 1).join(" ");
         assert_eq!(
             a,
-            "-d EPSON_ET_8550 -t Deck -n 1 -o media=Letter -o print-scaling=none -o fit-to-page=false -o sides=one-sided -o print-quality=5 -o media-type=stationery-heavyweight -- /tmp/x.pdf"
+            "-d EPSON_ET_8550 -t Deck -n 1 -o media=Letter -o print-scaling=none -o fit-to-page=false -o sides=one-sided -o print-quality=5 -o print-color-mode=color -o MediaType=PMMATT_HIGH -- /tmp/x.pdf"
         );
         let s = PrintSettings { printer: String::new(), paper: Paper::new("Plain", ""), quality: Quality::Normal, ..Default::default() };
-        let a = lp_args(Path::new("/x.pdf"), &s, "A4", "T", 0).join(" ");
+        let a = lp_args(Path::new("/x.pdf"), &s, None, "A4", "T", 0).join(" ");
         assert!(!a.contains("-d ") && !a.contains("media-type") && a.contains("-n 1"));
     }
 
@@ -372,7 +719,149 @@ mod tests {
         assert!(s.remove_paper());
         assert_eq!(s.paper_names(), ["Glossy"]);
         assert!(!s.remove_paper(), "the last paper stays");
-        assert!(lp_args(Path::new("/x.pdf"), &s, "A4", "T", 1).contains(&"media-type=photographic-glossy".to_owned()));
+        assert_eq!(s.paper.media_label(), "Glossy photo paper");
+    }
+
+    /// The MediaType option of Epson's ESC/P-R driver for the ET-2800 Series, as CUPS keeps it.
+    const EPSON_PPD: &str = r#"*OpenUI *MediaType/Print Quality: PickOne
+*OrderDependency: 20 AnySetup *MediaType
+*DefaultMediaType: PLAIN_NORMAL
+*MediaType PLAIN_HIGH/Plain Paper <2F> Bright White Paper-High: "<</HWResolution[360 360]>>setpagedevice"
+*MediaType PLAIN_NORMAL/Plain Paper <2F> Bright White Paper-Standard: "<</HWResolution[360 360]>>setpagedevice"
+*MediaType PMMATT_HIGH/Premium Presentation Paper Matte-High: "<</HWResolution[360 360]>>setpagedevice"
+*MediaType PMMATT_NORMAL/Premium Presentation Paper Matte-Standard: "<</HWResolution[360 360]>>setpagedevice"
+*nl.MediaType PLAIN_HIGH/Gewoon papier <2F> Helderwit papier-Hoog: ""
+*CloseUI: *MediaType
+"#;
+
+    fn attrs(pairs: &[(&str, Vec<crate::ipp::Value>)]) -> crate::ipp::Attributes {
+        crate::ipp::Attributes(pairs.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect())
+    }
+
+    fn texts(v: &[&str]) -> Vec<crate::ipp::Value> {
+        v.iter().map(|s| crate::ipp::Value::Text((*s).to_owned())).collect()
+    }
+
+    fn ints(v: &[i32]) -> Vec<crate::ipp::Value> {
+        v.iter().map(|i| crate::ipp::Value::Int(*i)).collect()
+    }
+
+    #[test]
+    fn reads_the_drivers_paper_types() {
+        let (types, default) = ppd_media_types(EPSON_PPD);
+        assert_eq!(default.as_deref(), Some("PLAIN_NORMAL"));
+        let keys: Vec<&str> = types.iter().map(|t| t.key.as_str()).collect();
+        assert_eq!(keys, ["PLAIN_HIGH", "PLAIN_NORMAL", "PMMATT_HIGH", "PMMATT_NORMAL"], "translations are left out");
+        assert_eq!(types[0].label, "Plain Paper / Bright White Paper-High", "hex in angle brackets is decoded");
+        assert_eq!(ppd_text("A<3A>B <2f2F> <zz> <1"), "A:B // <zz> <1");
+    }
+
+    #[test]
+    fn a_paper_type_the_driver_lacks_stops_the_print() {
+        // Epson's driver: CUPS maps only names made from its choices, and one quality.
+        let a = attrs(&[
+            ("printer-make-and-model", texts(&["EPSON ET-2800 Series , Epson Inkjet Printer Driver (ESC/P-R) for Linux"])),
+            ("media-type-supported", texts(&["plain-high", "plain-normal", "pmmatt-high", "pmmatt-normal"])),
+            ("print-quality-supported", ints(&[4])),
+        ]);
+        let info = printer_info_from("ET2800", &a, Some(EPSON_PPD));
+        assert!(info.driver_paper_types && !info.quality_settable());
+        assert_eq!(info.default_paper_type.as_deref(), Some("PLAIN_NORMAL"));
+        let card = Paper::default();
+        assert_eq!(card.media_type, "stationery-heavyweight");
+        let e = info.paper_option(&card).unwrap_err();
+        assert!(e.starts_with("ET2800 doesn't offer the paper type \u{201c}Heavyweight paper\u{201d}"), "{e}");
+        assert!(e.contains("for Card stock"), "{e}");
+        let mut matte = card.clone();
+        matte.set_media_type(&info.paper_types[2]);
+        assert_eq!((matte.media_type.as_str(), matte.media_label()), ("PMMATT_HIGH", "Premium Presentation Paper Matte-High".to_owned()));
+        assert_eq!(info.paper_option(&matte).unwrap().as_deref(), Some("MediaType=PMMATT_HIGH"), "sent as the driver's own option");
+        let mut plain = card.clone();
+        plain.media_type = "plain-high".into();
+        assert_eq!(info.paper_option(&plain).unwrap().as_deref(), Some("media-type=plain-high"), "a name CUPS maps still works");
+        assert_eq!(info.paper_option(&Paper::new("Any", "")).unwrap(), None, "the printer's default needs nothing");
+        assert!(info.offers("") && info.offers("PMMATT_NORMAL") && !info.offers("stationery-heavyweight"));
+    }
+
+    #[test]
+    fn driverless_printers_offer_ipp_keywords() {
+        let a = attrs(&[
+            ("media-type-supported", texts(&["stationery", "stationery-heavyweight", "photographic-matte", "com.epson-ultra-glossy"])),
+            ("media-type-default", texts(&["stationery"])),
+            ("print-quality-supported", ints(&[3, 4, 5])),
+        ]);
+        let info = printer_info_from("ET2980", &a, None);
+        assert!(!info.driver_paper_types && info.quality_settable());
+        assert_eq!(info.qualities, Quality::ALL);
+        let labels: Vec<&str> = info.paper_types.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["Plain paper", "Heavyweight paper", "Matte photo paper", "Ultra glossy"]);
+        assert_eq!(info.paper_option(&Paper::default()).unwrap().as_deref(), Some("media-type=stationery-heavyweight"));
+        assert!(info.paper_option(&Paper::new("Glossy", "photographic-glossy")).is_err());
+        // The PPD CUPS makes for a driverless queue names its choices after the keywords.
+        let made = "*OpenUI *MediaType: PickOne\n*DefaultMediaType: Unknown\n*MediaType Stationery: \"\"\n*MediaType StationeryHeavyweight: \"\"\n";
+        let with_ppd = printer_info_from("ET2980", &a, Some(made));
+        assert!(!with_ppd.driver_paper_types, "the keywords win over bare PPD names");
+        assert_eq!(with_ppd.paper_types, info.paper_types);
+        assert_eq!(printer_info_from("Old", &attrs(&[]), Some(made)).paper_types[1].label, "StationeryHeavyweight", "unless there are none");
+        assert_eq!(printer_info_from("Old", &attrs(&[]), Some(made)).default_paper_type, None, "an unknown default is dropped");
+        // Nothing to check against: the type is sent and the printer decides.
+        let unknown = printer_info_from("X", &attrs(&[]), None);
+        assert_eq!(unknown.paper_option(&Paper::default()).unwrap().as_deref(), Some("media-type=stationery-heavyweight"));
+        assert!(!unknown.quality_settable());
+    }
+
+    #[test]
+    fn reads_ink_levels_and_alerts() {
+        let a = attrs(&[
+            ("marker-names", texts(&["Black ink", "Cyan ink", "Magenta ink", "Yellow ink", "Waste ink pad"])),
+            ("marker-colors", texts(&["#000000", "#00FFFF", "#FF00FF#FFFF00", "none", "none"])),
+            ("marker-levels", ints(&[80, 9, -3, 25, 70])),
+            ("marker-low-levels", ints(&[1, 1, 1, 30])),
+            ("marker-types", texts(&["ink", "ink", "ink", "ink", "waste-ink"])),
+            ("printer-state", ints(&[5])),
+            ("printer-state-reasons", texts(&["media-empty-error", "marker-supply-low-warning", "paused", "other"])),
+            ("printer-is-accepting-jobs", vec![crate::ipp::Value::Bool(true)]),
+            ("print-color-mode-supported", texts(&["monochrome", "color"])),
+        ]);
+        let info = printer_info_from("ET", &a, None);
+        let ink = |name: &str, color: Option<[u8; 3]>, level: Option<u8>, low_at: u8| Ink { name: name.into(), color, level, low_at };
+        assert_eq!(
+            info.inks,
+            [
+                ink("Black ink", Some([0, 0, 0]), Some(80), LOW_INK),
+                ink("Cyan ink", Some([0, 255, 255]), Some(9), LOW_INK),
+                ink("Magenta ink", Some([255, 0, 255]), None, LOW_INK),
+                ink("Yellow ink", None, Some(25), 30),
+            ],
+            "the waste pad is left out, unknown levels are None, and low is at least {LOW_INK}%"
+        );
+        let low: Vec<&str> = info.low_inks().iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(low, ["Cyan ink", "Yellow ink"]);
+        assert_eq!(
+            info.alerts,
+            ["The printer is stopped. Resume it in the system's printer settings.", "The printer is out of paper.", "Ink is running low."],
+            "said once each, unknown reasons left out"
+        );
+        let grey = printer_info_from("ET", &attrs(&[("print-color-mode-supported", texts(&["monochrome"]))]), None);
+        assert!(grey.alerts.iter().any(|a| a.contains("black and white only")), "{:?}", grey.alerts);
+    }
+
+    #[test]
+    fn names_paper_types() {
+        assert_eq!(media_type_label(""), "Printer default");
+        assert_eq!(media_type_label("cardstock"), "Card stock");
+        assert_eq!(media_type_label("com.epson-ultra-glossy"), "Ultra glossy");
+        assert_eq!(media_type_label("pmmatt-high"), "Pmmatt high");
+        // A paper's own name for its type is kept only when it says more than the keyword.
+        let mut p = Paper::default();
+        p.set_media_type(&PaperType { key: "photographic-matte".into(), label: "Matte photo paper".into() });
+        assert!(p.media_type_name.is_empty());
+        p.set_media_type(&PaperType { key: "SFINE_HIGH".into(), label: "Presentation Paper Matte-High".into() });
+        let saved = serde_json::to_string(&p).unwrap();
+        let back: Paper = serde_json::from_str(&saved).unwrap();
+        assert_eq!(back.media_label(), "Presentation Paper Matte-High");
+        let old: Paper = serde_json::from_str(r#"{"name":"Card stock","media_type":"stationery-heavyweight"}"#).unwrap();
+        assert_eq!(old.media_label(), "Heavyweight paper");
     }
 
     #[test]

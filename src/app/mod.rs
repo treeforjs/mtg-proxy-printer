@@ -78,6 +78,10 @@ pub struct App {
     jobs: Jobs,
     thumbs: Thumbs,
     printers: Option<Result<Printers, String>>,
+    /// What CUPS says about the printer printed to (its queue name, then the answer).
+    printer_info: Option<(String, Result<printing::PrinterInfo, String>)>,
+    /// When to ask about the printer again: a little after printing, for its ink levels.
+    printer_info_due: Option<f64>,
     cutters: Option<Result<Vec<FoundCutter>, String>>,
     cutters_checked_at: f64,
     cutter_info: Option<CutterInfo>,
@@ -174,6 +178,8 @@ impl App {
             jobs: Jobs::default(),
             thumbs: Thumbs::new(ctx),
             printers: None,
+            printer_info: None,
+            printer_info_due: None,
             cutters: None,
             cutters_checked_at: f64::NEG_INFINITY,
             cutter_info: None,
@@ -283,6 +289,33 @@ impl App {
         }
         self.jobs.spawn(ctx, "Looking for printers", false, |r| {
             r.send(Msg::Printers(printing::list_printers().map_err(|e| e.to_string())));
+            Ok(())
+        });
+    }
+
+    /// The queue printed to: the one chosen, or CUPS's default.
+    fn printer_queue(&self) -> Option<String> {
+        if !self.settings.print.printer.is_empty() {
+            return Some(self.settings.print.printer.clone());
+        }
+        self.printers.as_ref()?.as_ref().ok()?.default.clone()
+    }
+
+    /// Ask CUPS about the printer: its paper types, inks and problems.
+    fn refresh_printer_info(&mut self, ctx: &egui::Context) {
+        self.printer_info_due = None;
+        let Some(queue) = self.printer_queue() else {
+            self.printer_info = None;
+            return;
+        };
+        if self.jobs.is_running("Reading the printer") {
+            // Ask again once this answer is in.
+            self.printer_info_due = Some(ctx.input(|i| i.time) + 1.0);
+            return;
+        }
+        self.jobs.spawn(ctx, "Reading the printer", false, move |r| {
+            let info = printing::printer_info(&queue).map_err(|e| e.to_string());
+            r.send(Msg::PrinterInfo { queue, info });
             Ok(())
         });
     }
@@ -559,6 +592,7 @@ impl App {
                 rfd::FileDialog::new().set_title("Choose a card back image").add_filter("Images", &IMAGE_EXTENSIONS).pick_file().into_iter().collect()
             }),
             "print.refresh" => self.refresh_printers(ctx),
+            "print.refresh_info" => self.refresh_printer_info(ctx),
             "cut.sheet" => self.cut(ctx, CutKind::Sheet),
             "cut.calibration_cut" => self.cut(ctx, CutKind::Calibration),
             "cut.test" => self.cut(ctx, CutKind::Test),
@@ -1021,6 +1055,8 @@ impl App {
                     if let Some(d) = self.doc_by_id(doc) {
                         d.printed = true;
                     }
+                    // CUPS learns the ink levels while the job runs.
+                    self.printer_info_due = Some(now + 20.0);
                     let toast = Toast::success(message);
                     self.toasts.push(match next {
                         Some((label, command)) => toast.with_action(label, command),
@@ -1054,7 +1090,11 @@ impl App {
                     self.toasts.push(Toast::success(msg));
                 }
                 Msg::Cutters(r) => self.cutters = Some(r),
-                Msg::Printers(r) => self.printers = Some(r),
+                Msg::Printers(r) => {
+                    self.printers = Some(r);
+                    self.refresh_printer_info(ctx);
+                }
+                Msg::PrinterInfo { queue, info } => self.printer_info = Some((queue, info)),
                 Msg::Scanners(r) => self.scanners_found(r),
                 Msg::Scanned { of, path } => self.scanned(ctx, of, path),
                 Msg::LampCalibrated { paper, map, report } => self.lamp_calibrated(&paper, *map, report, now),
@@ -1449,6 +1489,13 @@ impl App {
             self.run(&ctx, &cmd);
         }
         self.save_settings_if_due(now);
+        if let Some(due) = self.printer_info_due {
+            if now >= due {
+                self.refresh_printer_info(&ctx);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(due - now));
+            }
+        }
         if self.settings_changed_at.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(1100));
         }

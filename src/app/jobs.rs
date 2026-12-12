@@ -115,6 +115,10 @@ pub enum Msg {
     TestCut,
     Cutters(Result<Vec<FoundCutter>, String>),
     Printers(Result<Printers, String>),
+    PrinterInfo {
+        queue: String,
+        info: Result<crate::printing::PrinterInfo, String>,
+    },
     Scanners(Result<Vec<crate::scanner::Scanner>, String>),
     Scanned {
         of: super::measure::ScanOf,

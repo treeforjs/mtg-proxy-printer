@@ -3,6 +3,23 @@
 Each release's downloads (a `.deb` and a tarball that installs without building) are on
 the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 
+## 0.2.0 (not released yet)
+
+### Print
+
+- Paper type lists the types the printer itself offers, read from CUPS: Epson's own
+  paper types (which include the print quality) with its ESC/P-R driver, or the
+  printer's IPP types when it's driverless. A paper set to a type the printer doesn't
+  offer stops the print with a message, instead of CUPS quietly printing on the
+  default settings.
+- Ink levels in the Print panel, with a warning when an ink is low, and the printer's
+  problems (out of paper, jammed, stopped).
+- Sheets always ask for colour, so a queue set to greyscale can't turn the cards grey.
+- `magiccraft devices` shows each printer's paper types, quality levels, ink and
+  problems; `magiccraft papers --type` lists the printer's paper types and sets one.
+- The messages about missing CUPS and SANE tools name the package for each
+  distribution.
+
 ## 0.1.0 (2026-12-12)
 
 The first release.
