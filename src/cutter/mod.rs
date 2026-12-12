@@ -288,9 +288,12 @@ pub fn describe_tools(raw: &str) -> String {
 /// Everything needed to cut one sheet.
 #[derive(Clone, Debug)]
 pub struct CutJob {
-    /// Page-coordinate paths (mm). Converted to cutter coordinates by the job.
+    /// Page-coordinate paths (mm). With marks, converted to cutter coordinates by the job.
     pub paths: Vec<Path>,
-    pub marks: RegMarks,
+    /// The registration marks to find before cutting. None for a test cut on blank paper: the
+    /// paths are then measured from the paper's top-left corner, and the calibration (which is
+    /// about where the printer puts things) doesn't apply.
+    pub marks: Option<RegMarks>,
     pub settings: CutSettings,
 }
 
@@ -307,7 +310,10 @@ pub enum Progress {
 /// Cut one sheet: set up the mat and blade, read the registration marks, cut, go home.
 pub fn run_job<T: Transport>(transport: T, job: &CutJob, cancel: &AtomicBool, mut progress: impl FnMut(Progress)) -> Result<(), CutterError> {
     let s = &job.settings;
-    let paths = crate::cutpaths::to_cutter_coords(&job.paths, &job.marks, &s.correction()).map_err(|e| CutterError::Io(e.to_string()))?;
+    let paths = match &job.marks {
+        Some(marks) => crate::cutpaths::to_cutter_coords(&job.paths, marks, &s.correction()).map_err(|e| CutterError::Io(e.to_string()))?,
+        None => job.paths.clone(),
+    };
     let stream = gpgl::encode(&gpgl::path_commands(&paths));
 
     let mut c = Cameo::new(transport);
@@ -319,15 +325,17 @@ pub fn run_job<T: Transport>(transport: T, job: &CutJob, cancel: &AtomicBool, mu
         c.send(&gpgl::mat_commands(s.mat, &model))?;
         c.send(&gpgl::tool_commands(&model, s))?;
 
-        progress(Progress::Registering);
-        c.buf.clear();
-        c.send(&gpgl::registration_commands(&job.marks))?;
-        let reply = c.response(REGISTRATION_TIMEOUT, "looking for the registration marks").map_err(|e| match e {
-            CutterError::Timeout(_) => CutterError::MarksNotFound(String::new()),
-            e => e,
-        })?;
-        if reply != gpgl::REG_FOUND {
-            return Err(CutterError::MarksNotFound(format!("{:?}", String::from_utf8_lossy(&reply))));
+        if let Some(marks) = &job.marks {
+            progress(Progress::Registering);
+            c.buf.clear();
+            c.send(&gpgl::registration_commands(marks))?;
+            let reply = c.response(REGISTRATION_TIMEOUT, "looking for the registration marks").map_err(|e| match e {
+                CutterError::Timeout(_) => CutterError::MarksNotFound(String::new()),
+                e => e,
+            })?;
+            if reply != gpgl::REG_FOUND {
+                return Err(CutterError::MarksNotFound(format!("{:?}", String::from_utf8_lossy(&reply))));
+            }
         }
 
         let total = stream.len();
@@ -360,7 +368,7 @@ mod tests {
 
     fn job() -> CutJob {
         let l = compute_layout(&LayoutSettings::default()).unwrap();
-        CutJob { paths: sheet_cut_paths(&l, &[0, 1], 1, 1.0), marks: l.marks, settings: CutSettings::default() }
+        CutJob { paths: sheet_cut_paths(&l, &[0, 1], 1, 1.0), marks: Some(l.marks), settings: CutSettings::default() }
     }
 
     struct Recorder(std::sync::Arc<std::sync::Mutex<DryRunTransport>>);
@@ -393,6 +401,37 @@ mod tests {
         assert!(sent.ends_with("L0\x03\\0,0\x03M0,0\x03J0\x03FN0\x03TB50,0\x03"));
         assert!(matches!(events.first(), Some(Progress::Connected(i)) if i.tools == "AutoBlade in tool 1"));
         assert_eq!(events.last(), Some(&Progress::Finished));
+    }
+
+    #[test]
+    fn a_test_cut_reads_no_marks_and_cuts_from_the_paper_corner() {
+        let l = compute_layout(&LayoutSettings::default()).unwrap();
+        let job = crate::project::test_cut_job(&l, &CutSettings { passes: 2, ..CutSettings::default() });
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(DryRunTransport::new()));
+        let mut events = Vec::new();
+        run_job(Recorder(shared.clone()), &job, &AtomicBool::new(false), |p| events.push(p)).unwrap();
+        let sent = String::from_utf8_lossy(&shared.lock().unwrap().sent).into_owned();
+        assert!(!sent.contains("TB123") && !sent.contains("TB99"), "no registration: {sent}");
+        assert!(!events.contains(&Progress::Registering));
+        assert_eq!(events.last(), Some(&Progress::Finished));
+        // The outline starts at the middle of the card's top edge, 10 mm in from the corner, with
+        // no calibration or mark origin applied: two passes, so two moves there.
+        let inset = crate::cutpaths::TEST_CUT_INSET_MM;
+        let start = format!("\x03M{},{}\x03", gpgl::units(inset), gpgl::units(inset + l.card.width / 2.0));
+        assert_eq!(sent.matches(&start).count(), 2, "{start:?} in {sent}");
+    }
+
+    #[test]
+    fn calibration_does_not_move_a_test_cut() {
+        let l = compute_layout(&LayoutSettings::default()).unwrap();
+        let moved = CutSettings { offset_x_mm: 1.5, offset_y_mm: -0.75, ..CutSettings::default() };
+        let send = |s: &CutSettings| {
+            let shared = std::sync::Arc::new(std::sync::Mutex::new(DryRunTransport::new()));
+            run_job(Recorder(shared.clone()), &crate::project::test_cut_job(&l, s), &AtomicBool::new(false), |_| {}).unwrap();
+            let recorded = shared.lock().unwrap();
+            recorded.sent.clone()
+        };
+        assert_eq!(send(&moved), send(&CutSettings::default()));
     }
 
     #[test]

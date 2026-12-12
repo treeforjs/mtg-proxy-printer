@@ -174,14 +174,22 @@ impl Project {
         }
         let slots: Vec<usize> = (0..range.len()).collect();
         let paths = cutpaths::sheet_cut_paths(&layout, &slots, settings.passes, settings.overcut_mm);
-        Ok(CutJob { paths, marks: layout.marks, settings: settings.clone() })
+        Ok(CutJob { paths, marks: Some(layout.marks), settings: settings.clone() })
     }
 }
 
 /// The cut job for the calibration sheet: one pass of slits.
 pub fn calibration_job(layout: &PageLayout, settings: &CutSettings) -> CutJob {
     let s = CutSettings { passes: 1, ..settings.clone() };
-    CutJob { paths: crate::calibration::target_cut_paths(layout), marks: layout.marks, settings: s }
+    CutJob { paths: crate::calibration::target_cut_paths(layout), marks: Some(layout.marks), settings: s }
+}
+
+/// A test cut: one card outline near the top-left corner of a blank sheet, with no marks to
+/// find, so the cutter can be tried before anything is printed. Uses the blade settings as
+/// they are, so it also shows whether they cut through the stock.
+pub fn test_cut_job(layout: &PageLayout, settings: &CutSettings) -> CutJob {
+    let paths = cutpaths::test_cut_paths(layout.card.width, layout.card.height, layout.corner_radius, settings.passes, settings.overcut_mm);
+    CutJob { paths, marks: None, settings: settings.clone() }
 }
 
 #[cfg(test)]

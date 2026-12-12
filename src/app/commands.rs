@@ -91,6 +91,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("print.refresh", "Look for printers again", "Print", Some("rotate-cw")),
     kw(cmd("cut.sheet", "Cut sheet", "Cut", Some("scissors")), "cameo silhouette"),
     cmd("cut.stop", "Stop cutting", "Cut", Some("x")),
+    kw(cmd("cut.test", "Test cut on blank paper", "Cut", Some("scissors")), "cameo silhouette try blade force check"),
     kw(cmd("cut.refresh", "Look for the cutter again", "Cut", Some("rotate-cw")), "usb cameo connect"),
     kw(cmd("cut.calibration_pdf", "Save calibration sheet as PDF", "Cut › Calibration", Some("ruler")), "offset alignment"),
     kw(cmd("cut.calibration_print", "Print calibration sheet", "Cut › Calibration", Some("printer")), "offset alignment"),

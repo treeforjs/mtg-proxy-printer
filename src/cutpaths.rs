@@ -95,6 +95,16 @@ pub fn card_order(layout: &PageLayout, slots: &[usize]) -> Vec<usize> {
     order
 }
 
+/// How far in from the paper's top and left edges a test cut's card sits.
+pub const TEST_CUT_INSET_MM: f64 = 10.0;
+
+/// One card outline near the top-left corner of blank paper, `passes` times, for a test cut
+/// without registration marks. Measured from the paper's corner, where the cutter starts.
+pub fn test_cut_paths(width: f64, height: f64, corner_radius: f64, passes: u32, overcut: f64) -> Vec<Path> {
+    let outline = rounded_rect(Rect::new(TEST_CUT_INSET_MM, TEST_CUT_INSET_MM, width, height), corner_radius, overcut);
+    vec![outline; passes.max(1) as usize]
+}
+
 /// Outlines of the given card slots, each repeated `passes` times in a row.
 pub fn sheet_cut_paths(layout: &PageLayout, slots: &[usize], passes: u32, overcut: f64) -> Vec<Path> {
     let mut paths = Vec::new();
@@ -201,6 +211,20 @@ pub fn paths_to_svg(paths: &[Path], width: f64, height: f64, marks: Option<&RegM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_cut_is_one_card_near_the_corner() {
+        let paths = test_cut_paths(63.0, 88.0, 3.0, 2, 1.0);
+        assert_eq!(paths.len(), 2, "one outline per pass");
+        assert_eq!(paths.first(), paths.last());
+        let pts = paths.first().unwrap();
+        let (xs, ys): (Vec<f64>, Vec<f64>) = pts.iter().copied().unzip();
+        let span = |v: &[f64]| (v.iter().copied().fold(f64::MAX, f64::min), v.iter().copied().fold(f64::MIN, f64::max));
+        let ((x0, x1), (y0, y1)) = (span(&xs), span(&ys));
+        assert!((x0 - TEST_CUT_INSET_MM).abs() < 1e-9 && (x1 - (TEST_CUT_INSET_MM + 63.0)).abs() < 1e-9, "{x0}..{x1}");
+        assert!((y0 - TEST_CUT_INSET_MM).abs() < 1e-9 && (y1 - (TEST_CUT_INSET_MM + 88.0)).abs() < 1e-9, "{y0}..{y1}");
+        assert_eq!(test_cut_paths(63.0, 88.0, 3.0, 0, 0.0).len(), 1, "at least one pass");
+    }
     use crate::layout::{LayoutSettings, compute_layout};
 
     #[test]

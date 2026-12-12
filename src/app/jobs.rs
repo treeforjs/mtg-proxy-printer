@@ -91,11 +91,15 @@ pub enum Msg {
         message: String,
     },
     CutterConnected(CutterInfo),
-    LoadMedia,
+    /// The cutter wants the mat. `blank` for a test cut, which needs nothing printed.
+    LoadMedia {
+        blank: bool,
+    },
     SheetCut {
         doc: u64,
         sheet: Option<usize>,
     },
+    TestCut,
     Cutters(Result<Vec<FoundCutter>, String>),
     Printers(Result<Printers, String>),
     Dialog {

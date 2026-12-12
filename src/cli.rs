@@ -24,6 +24,9 @@ Usage:
   mtg-proxy-printer print PROJECT            Print the sheets at 100%
   mtg-proxy-printer cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                              Cut one printed sheet (sheets count from 1)
+  mtg-proxy-printer test-cut [--card mtg|poker|japanese] [--dry-run]
+                                             Cut one card outline on blank paper, to try the
+                                             cutter and blade before anything is printed
   mtg-proxy-printer calibration-pdf OUT.pdf [--paper letter|a4|legal]
   mtg-proxy-printer cut-calibration [--paper letter|a4|legal] [--dry-run]
   mtg-proxy-printer calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
@@ -44,6 +47,7 @@ pub fn is_command(args: &[String]) -> bool {
                 | "pdf"
                 | "print"
                 | "cut"
+                | "test-cut"
                 | "calibration-pdf"
                 | "cut-calibration"
                 | "calibrate"
@@ -150,6 +154,23 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 std::fs::write(svg, cutpaths::paths_to_svg(&job.paths, l.width, l.height, Some(&l.marks))).map_err(|e| e.to_string())?;
                 println!("Wrote {svg}");
             }
+            cut(&job, a.flag("--dry-run"))
+        }
+        "test-cut" => {
+            let a = Args::parse(&rest, &["--card"]);
+            a.unknown_flags(&["--dry-run"])?;
+            let card = a.value("--card").unwrap_or("mtg");
+            if crate::layout::card_size(card).is_none() {
+                return Err(format!("Unknown card size {card}. Use mtg, poker or japanese."));
+            }
+            let layout = compute_layout(&LayoutSettings { card: card.into(), ..Default::default() }).map_err(|e| e.to_string())?;
+            let job = project::test_cut_job(&layout, &Settings::load().cut);
+            eprintln!(
+                "Test cut: one {:.1} × {:.1} mm card, {:.0} mm in from the top-left corner of the paper.",
+                layout.card.width,
+                layout.card.height,
+                cutpaths::TEST_CUT_INSET_MM
+            );
             cut(&job, a.flag("--dry-run"))
         }
         "calibration-pdf" => {
@@ -298,9 +319,13 @@ fn print(p: &Project, title: &str) -> Result<(), String> {
 
 fn cut(job: &CutJob, dry_run: bool) -> Result<(), String> {
     let cancel = AtomicBool::new(false);
+    let blank = job.marks.is_none();
     let report = |p: Progress| match p {
         Progress::Connected(i) => {
             eprintln!("Connected to {} ({}), firmware {}. {}", i.model, i.connection, i.firmware, i.tools);
+        }
+        Progress::LoadMedia if blank => {
+            eprintln!("Load the mat with blank paper or card stock in the top-left corner (nothing needs to be printed).")
         }
         Progress::LoadMedia => eprintln!("Load the mat with the printed sheet (top-left corner first)."),
         Progress::Registering => eprintln!("Reading the registration marks..."),
@@ -349,6 +374,15 @@ mod tests {
     fn dry_run_calibration_cut_succeeds() {
         assert_eq!(run(&s(&["cut-calibration", "--paper", "a4", "--dry-run"])), 0);
         assert_eq!(run(&s(&["cut-calibration", "--paper", "tabloid"])), 1);
+    }
+
+    #[test]
+    fn dry_run_test_cut_succeeds() {
+        assert!(is_command(&s(&["test-cut"])));
+        assert_eq!(run(&s(&["test-cut", "--dry-run"])), 0);
+        assert_eq!(run(&s(&["test-cut", "--card", "poker", "--dry-run"])), 0);
+        assert_eq!(run(&s(&["test-cut", "--card", "tarot", "--dry-run"])), 1);
+        assert_eq!(run(&s(&["test-cut", "--dry-run", "--force"])), 1);
     }
 
     #[test]

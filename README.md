@@ -49,8 +49,8 @@ recognised too.
 
 > **Status.** The cutter protocol is tested against a simulated cutter. It hasn't
 > been run on a real machine yet. Use **Dry run** (Cut view) to try the whole flow
-> without a cutter. Do your first real cut on a spare sheet, and please report how
-> it goes.
+> without a cutter, and a **Test cut** (below) for the first real cut: it needs no
+> printer. Please report how it goes.
 
 **Printers.** Any printer that CUPS can drive. Epson EcoTank and Expression models
 work well on matte card stock. Registration marks must print solid black: avoid
@@ -175,6 +175,25 @@ sheet to change its copies or printing, replace its image or remove it.
 
 ### 3. Cut
 
+**Test cut first.** A test cut tries the cutter, its USB connection and your blade
+settings before anything is printed. It cuts one card outline 10 mm in from the
+top-left corner of a blank sheet, with no registration marks to read and no
+calibration applied.
+
+1. Put blank paper or card stock in the top-left corner of the mat, square against
+   the grid.
+2. Choose **Test cut** under Cut › Cutter (or `mtg-proxy-printer test-cut`). When
+   asked, load the mat with the button on the Cameo.
+3. Check the card came out cleanly. If it's still attached in places, add force or
+   a pass. If it scored the mat deeply, use less.
+4. Lay the cut-out on a real card: it should match the size and corners (63 × 88 mm
+   with 3 mm corners for standard cards).
+
+The test cut uses the project's card size, so open a project with poker or Japanese
+cards to test those sizes.
+
+**Cutting printed sheets.**
+
 - Switch the Cameo on and connect it by USB. Its status shows in the Cut view and
   the status bar.
 - Put the printed sheet on the cutting mat the way the preview shows it, with the
@@ -231,6 +250,9 @@ mtg-proxy-printer pdf PROJECT OUT.pdf      Write the print sheets
 mtg-proxy-printer print PROJECT            Print the sheets at 100%
 mtg-proxy-printer cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                            Cut one printed sheet (sheets count from 1)
+mtg-proxy-printer test-cut [--card mtg|poker|japanese] [--dry-run]
+                                           Cut one card outline on blank paper, to try
+                                           the cutter and blade before printing
 mtg-proxy-printer calibration-pdf OUT.pdf [--paper letter|a4|legal]
 mtg-proxy-printer cut-calibration [--paper letter|a4|legal] [--dry-run]
 mtg-proxy-printer calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y

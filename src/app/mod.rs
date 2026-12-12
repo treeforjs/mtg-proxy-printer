@@ -96,6 +96,17 @@ enum Source {
     File(PathBuf),
 }
 
+/// What a cut job cuts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CutKind {
+    /// The active sheet of the project, found by its registration marks.
+    Sheet,
+    /// The calibration sheet's targets, found by its registration marks.
+    Calibration,
+    /// One card outline on blank paper, with no marks: for trying the cutter and blade.
+    Test,
+}
+
 /// Open the window. Returns the process exit code.
 pub fn run(open: Option<PathBuf>) -> i32 {
     let mut viewport = egui::ViewportBuilder::default()
@@ -293,6 +304,7 @@ impl App {
                     "file.save" | "file.save_as" | "file.close" | "cards.add_deck" | "cards.add_images" | "cards.import_file" => has_doc,
                     "file.export" | "print.print" | "cards.clear" => has_cards,
                     "cut.sheet" => has_cards && !self.cutting(),
+                    "cut.test" | "cut.calibration_cut" => !self.cutting(),
                     "cut.stop" => self.cutting(),
                     "cards.remove" | "cards.replace_image" => self.doc().is_some_and(|d| d.selected.is_some()),
                     "cards.choose_printing" => {
@@ -471,8 +483,9 @@ impl App {
             }
             "print.print" => self.print(ctx),
             "print.refresh" => self.refresh_printers(ctx),
-            "cut.sheet" => self.cut(ctx, false),
-            "cut.calibration_cut" => self.cut(ctx, true),
+            "cut.sheet" => self.cut(ctx, CutKind::Sheet),
+            "cut.calibration_cut" => self.cut(ctx, CutKind::Calibration),
+            "cut.test" => self.cut(ctx, CutKind::Test),
             "cut.stop" => {
                 if let Some(r) = self.jobs.running.iter().find(|r| r.label == "Cutting") {
                     r.cancel.store(true, Ordering::Relaxed);
@@ -680,30 +693,43 @@ impl App {
         });
     }
 
-    fn cut(&mut self, ctx: &egui::Context, calibration_sheet: bool) {
+    fn cut(&mut self, ctx: &egui::Context, kind: CutKind) {
         if self.cutting() {
             return;
         }
-        let (doc, sheet, job) = if calibration_sheet {
-            match self.calibration_layout() {
-                Ok(l) => (self.doc().map_or(0, |d| d.id), None, project::calibration_job(&l, &self.settings.cut)),
-                Err(e) => return self.toasts.push(Toast::error(e)),
+        let (doc, sheet, job) = match kind {
+            CutKind::Calibration | CutKind::Test => {
+                let l = match self.calibration_layout() {
+                    Ok(l) => l,
+                    Err(e) => return self.toasts.push(Toast::error(e)),
+                };
+                let job = match kind {
+                    CutKind::Test => project::test_cut_job(&l, &self.settings.cut),
+                    _ => project::calibration_job(&l, &self.settings.cut),
+                };
+                (self.doc().map_or(0, |d| d.id), None, job)
             }
-        } else {
-            let Some(d) = self.doc() else { return };
-            match d.project.cut_job(d.sheet, &self.settings.cut) {
-                Ok(j) => (d.id, Some(d.sheet), j),
-                Err(e) => return self.toasts.push(Toast::error(e.to_string())),
+            CutKind::Sheet => {
+                let Some(d) = self.doc() else { return };
+                match d.project.cut_job(d.sheet, &self.settings.cut) {
+                    Ok(j) => (d.id, Some(d.sheet), j),
+                    Err(e) => return self.toasts.push(Toast::error(e.to_string())),
+                }
             }
         };
         let dry = self.dry_run;
-        let what = sheet.map_or("the calibration sheet".to_owned(), |s| format!("sheet {}", s + 1));
+        let test = kind == CutKind::Test;
+        let what = match (kind, sheet) {
+            (CutKind::Test, _) => "the test card".to_owned(),
+            (_, Some(s)) => format!("sheet {}", s + 1),
+            (_, None) => "the calibration sheet".to_owned(),
+        };
         self.jobs.spawn(ctx, "Cutting", true, move |r| {
             let report = |p: Progress| match p {
                 Progress::Connected(info) => r.send(Msg::CutterConnected(info)),
                 Progress::LoadMedia => {
-                    r.progress("Load the mat with the printed sheet", None);
-                    r.send(Msg::LoadMedia);
+                    r.progress(if test { "Load the mat with a blank sheet" } else { "Load the mat with the printed sheet" }, None);
+                    r.send(Msg::LoadMedia { blank: test });
                 }
                 Progress::Registering => r.progress("Reading the registration marks", None),
                 Progress::Cutting(done, total) => r.progress(format!("Cutting {what}"), Some(done as f32 / total.max(1) as f32)),
@@ -717,7 +743,7 @@ impl App {
                 cutter::run_job(t, &job, &cancel, report)
             };
             result.map_err(|e| e.to_string())?;
-            r.send(Msg::SheetCut { doc, sheet });
+            r.send(if test { Msg::TestCut } else { Msg::SheetCut { doc, sheet } });
             Ok(())
         });
     }
@@ -794,7 +820,15 @@ impl App {
                     self.toasts.push(Toast::success(message));
                 }
                 Msg::CutterConnected(info) => self.cutter_info = Some(info),
-                Msg::LoadMedia => self.toasts.push(Toast::info("Load the mat with the printed sheet: top-left corner against the guide.")),
+                Msg::LoadMedia { blank: false } => {
+                    self.toasts.push(Toast::info("Load the mat with the printed sheet: top-left corner against the guide."))
+                }
+                Msg::LoadMedia { blank: true } => self.toasts.push(Toast::info(
+                    "Load the mat with blank paper or card stock in the top-left corner, against the guide. Nothing needs to be printed on it.",
+                )),
+                Msg::TestCut => self.toasts.push(Toast::success(
+                    "Test cut done. Check it cut cleanly through, then lay the card on a real one to compare the size and corners.",
+                )),
                 Msg::SheetCut { doc, sheet } => {
                     let mut next = None;
                     if let (Some(s), Some(d)) = (sheet, self.doc_by_id(doc)) {

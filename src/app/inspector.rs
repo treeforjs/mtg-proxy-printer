@@ -9,7 +9,7 @@ use super::App;
 use super::commands::Mode;
 use super::thumbs::Thumb;
 use crate::calibration;
-use crate::cutpaths::Correction;
+use crate::cutpaths::{self, Correction};
 use crate::cutter::gpgl::Mat;
 use crate::layout::{CARD_SIZES, LayoutSettings, Orientation, PAPER_SIZES};
 use crate::printing::{MEDIA_TYPES, Quality};
@@ -387,6 +387,23 @@ impl App {
             ui.horizontal(|ui| {
                 refresh |= craft_ui::button_with_icon(ui, Some("rotate-cw"), "Look again", Variant::Ghost).clicked();
                 ui.checkbox(&mut self.dry_run, "Dry run").on_hover_text("Go through a cut without a cutter, to try the app out.");
+            });
+            ui.add_space(space::XS);
+            note(
+                ui,
+                &format!(
+                    "A test cut needs nothing printed: it cuts one card outline {:.0} mm in from the top-left corner of blank paper, \
+                     with the blade settings below.",
+                    cutpaths::TEST_CUT_INSET_MM
+                ),
+                t,
+            );
+            let cutting = self.cutting();
+            ui.add_enabled_ui(!cutting, |ui| {
+                if craft_ui::button_with_icon(ui, Some("scissors"), "Test cut", Variant::Secondary).on_hover_text("Test cut on blank paper").clicked()
+                {
+                    self.pending.push("cut.test".into());
+                }
             });
         });
         let bleed = self.doc().map(|d| d.project.layout.bleed_mm).unwrap_or_else(|| LayoutSettings::default().bleed_mm);
