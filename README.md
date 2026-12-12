@@ -1,4 +1,4 @@
-# MTG Proxy Printer
+# MagicCraft
 
 A Linux desktop app for making card proxies with **print and cut**: lay the cards
 out on a sheet, print it on your inkjet (written with Epson printers in mind),
@@ -84,8 +84,8 @@ glossy or laminated paper, which can confuse the cutter's optical sensor.
 ### 3. Build and install
 
 ```sh
-git clone https://github.com/treeforjs/mtg-proxy-printer
-cd mtg-proxy-printer
+git clone https://github.com/treeforjs/mtg-proxy-printer magiccraft
+cd magiccraft
 packaging/install.sh
 ```
 
@@ -253,7 +253,7 @@ calibration applied.
 
 1. Put blank paper or card stock in the top-left corner of the mat, square against
    the grid.
-2. Choose **Test cut** under Cut › Cutter (or `mtg-proxy-printer test-cut`). When
+2. Choose **Test cut** under Cut › Cutter (or `magiccraft test-cut`). When
    asked, load the mat with the button on the Cameo.
 3. Check the card came out cleanly. If it's still attached in places, add force or
    a pass. If it scored the mat deeply, use less.
@@ -311,34 +311,34 @@ The app's jobs can also run from a terminal. They share the app's blade, printer
 calibration settings.
 
 ```text
-mtg-proxy-printer [PROJECT.mtgproxy]       Open the app
-mtg-proxy-printer devices                  List cutters and printers
-mtg-proxy-printer import LIST|LINK OUT.mtgproxy [--skip-basics]
-                                           Look up a deck list or CSV card list file, or a
-                                           deck link, and save a project. A Cube Cobra
-                                           profile link lists its cubes' links
-mtg-proxy-printer add-tokens PROJECT       Add the tokens and emblems the cards make
-mtg-proxy-printer export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
-                                           Write the cards as a list for a deck site, or
-                                           print it when there's no OUT
-mtg-proxy-printer pdf PROJECT OUT.pdf [--fronts]
-                                           Write the print sheets, each followed by its
-                                           back when card backs are on
-mtg-proxy-printer print PROJECT [--backs] [--sheet N]
-                                           Print the fronts at 100%, or with --backs the
-                                           backs, after turning the printed sheets over
-mtg-proxy-printer color-test PROJECT OUT.pdf [--card N]
-                                           Write a colour test sheet of card N
-mtg-proxy-printer cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
-                                           Cut one printed sheet (sheets count from 1)
-mtg-proxy-printer test-cut [--card mtg|poker|japanese] [--dry-run]
-                                           Cut one card outline on blank paper, to try
-                                           the cutter and blade before printing
-mtg-proxy-printer calibration-pdf OUT.pdf [--paper letter|a4|legal]
-mtg-proxy-printer cut-calibration [--paper letter|a4|legal] [--dry-run]
-mtg-proxy-printer calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
-                                           Enter the readings at targets 1 to 5
-mtg-proxy-printer calibrate --reset        Forget the calibration
+magiccraft [PROJECT.mtgproxy]       Open the app
+magiccraft devices                  List cutters and printers
+magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics]
+                                    Look up a deck list or CSV card list file, or a
+                                    deck link, and save a project. A Cube Cobra
+                                    profile link lists its cubes' links
+magiccraft add-tokens PROJECT       Add the tokens and emblems the cards make
+magiccraft export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
+                                    Write the cards as a list for a deck site, or
+                                    print it when there's no OUT
+magiccraft pdf PROJECT OUT.pdf [--fronts]
+                                    Write the print sheets, each followed by its
+                                    back when card backs are on
+magiccraft print PROJECT [--backs] [--sheet N]
+                                    Print the fronts at 100%, or with --backs the
+                                    backs, after turning the printed sheets over
+magiccraft color-test PROJECT OUT.pdf [--card N]
+                                    Write a colour test sheet of card N
+magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
+                                    Cut one printed sheet (sheets count from 1)
+magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
+                                    Cut one card outline on blank paper, to try
+                                    the cutter and blade before printing
+magiccraft calibration-pdf OUT.pdf [--paper letter|a4|legal]
+magiccraft cut-calibration [--paper letter|a4|legal] [--dry-run]
+magiccraft calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
+                                    Enter the readings at targets 1 to 5
+magiccraft calibrate --reset        Forget the calibration
 ```
 
 `--svg` writes the cut paths over the marks, so you can check a job by eye before
@@ -349,13 +349,13 @@ cutting.
 | What | Where |
 | --- | --- |
 | Projects | `*.mtgproxy` (JSON). Images beside the project are stored as relative paths |
-| Settings | `~/.config/mtg-proxy-printer/settings.json` |
-| Scryfall images and prepared print images | `~/.cache/mtg-proxy-printer/` (safe to delete) |
+| Settings | `~/.config/magiccraft/settings.json` |
+| Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |
 
 ## Troubleshooting
 
 **"No cutter found."** Check that the Cameo is switched on and connected by USB
-(not only Bluetooth). Then run `mtg-proxy-printer devices`.
+(not only Bluetooth). Then run `magiccraft devices`.
 
 **"No permission to use the cutter."** Install the udev rule (see Install), then
 unplug the cutter and plug it back in.

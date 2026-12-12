@@ -12,43 +12,43 @@ use crate::settings::Settings;
 use crate::{cutpaths, pdf, printing, scryfall};
 
 pub const USAGE: &str = "\
-MTG Proxy Printer: print card proxies and cut them out on a Silhouette Cameo.
+MagicCraft: print card proxies and cut them out on a Silhouette Cameo.
 
 Usage:
-  mtg-proxy-printer [PROJECT.mtgproxy]       Open the app
-  mtg-proxy-printer devices                  List cutters and printers
-  mtg-proxy-printer import LIST|LINK OUT.mtgproxy [--skip-basics]
-                                             Look up a deck list or CSV card list file, or a deck
-                                             link (Moxfield, Archidekt, MTGGoldfish, Deckstats,
-                                             TappedOut, AetherHub, Scryfall, Cube Cobra), and
-                                             save a project
-  mtg-proxy-printer add-tokens PROJECT       Add the tokens and emblems the cards make
-  mtg-proxy-printer export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
-                                             Write the cards as a list for a deck site:
-                                             printings for Moxfield, Archidekt and AetherHub,
-                                             names for MTGGoldfish, TappedOut and Deckstats.
-                                             Without OUT the list is printed
-  mtg-proxy-printer pdf PROJECT OUT.pdf [--fronts]
-                                             Write the print sheets, each followed by its
-                                             back when card backs are on in the app
-  mtg-proxy-printer print PROJECT [--backs] [--sheet N]
-                                             Print the fronts at 100%, or with --backs the
-                                             backs, after turning the printed sheets over
-  mtg-proxy-printer color-test PROJECT OUT.pdf [--card N]
-                                             Write one sheet of a card at different
-                                             brightness and saturation, to pick a colour
-  mtg-proxy-printer cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
-                                             Cut one printed sheet (sheets count from 1)
-  mtg-proxy-printer test-cut [--card mtg|poker|japanese] [--dry-run]
-                                             Cut one card outline on blank paper, to try the
-                                             cutter and blade before anything is printed
-  mtg-proxy-printer calibration-pdf OUT.pdf [--paper letter|a4|legal]
-  mtg-proxy-printer cut-calibration [--paper letter|a4|legal] [--dry-run]
-  mtg-proxy-printer calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
-                                             Enter where the slits crossed the rulers at
-                                             targets 1 to 5 (right and down are positive)
-  mtg-proxy-printer calibrate --reset        Forget the calibration
-  mtg-proxy-printer --help | --version
+  magiccraft [PROJECT.mtgproxy]       Open the app
+  magiccraft devices                  List cutters and printers
+  magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics]
+                                      Look up a deck list or CSV card list file, or a deck
+                                      link (Moxfield, Archidekt, MTGGoldfish, Deckstats,
+                                      TappedOut, AetherHub, Scryfall, Cube Cobra), and
+                                      save a project
+  magiccraft add-tokens PROJECT       Add the tokens and emblems the cards make
+  magiccraft export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
+                                      Write the cards as a list for a deck site:
+                                      printings for Moxfield, Archidekt and AetherHub,
+                                      names for MTGGoldfish, TappedOut and Deckstats.
+                                      Without OUT the list is printed
+  magiccraft pdf PROJECT OUT.pdf [--fronts]
+                                      Write the print sheets, each followed by its
+                                      back when card backs are on in the app
+  magiccraft print PROJECT [--backs] [--sheet N]
+                                      Print the fronts at 100%, or with --backs the
+                                      backs, after turning the printed sheets over
+  magiccraft color-test PROJECT OUT.pdf [--card N]
+                                      Write one sheet of a card at different
+                                      brightness and saturation, to pick a colour
+  magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
+                                      Cut one printed sheet (sheets count from 1)
+  magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
+                                      Cut one card outline on blank paper, to try the
+                                      cutter and blade before anything is printed
+  magiccraft calibration-pdf OUT.pdf [--paper letter|a4|legal]
+  magiccraft cut-calibration [--paper letter|a4|legal] [--dry-run]
+  magiccraft calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
+                                      Enter where the slits crossed the rulers at
+                                      targets 1 to 5 (right and down are positive)
+  magiccraft calibrate --reset        Forget the calibration
+  magiccraft --help | --version
 
 Blade, printer and calibration settings are shared with the app.";
 
@@ -140,7 +140,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "--version" | "-V" => {
-            println!("mtg-proxy-printer {}", env!("CARGO_PKG_VERSION"));
+            println!("magiccraft {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         "devices" => devices(),
@@ -424,7 +424,7 @@ fn write_pdf(p: &Project, title: &str, opts: &SheetsOptions, out: &Path) -> Resu
 fn print(p: &Project, title: &str, sides: Sides, sheet: Option<usize>) -> Result<(), String> {
     let settings = Settings::load();
     let opts = settings.print.sheets_options(sides, sheet)?;
-    let dir = std::env::temp_dir().join(format!("mtg-proxy-printer-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("magiccraft-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let out = dir.join("sheets.pdf");
     write_pdf(p, title, &opts, &out)?;

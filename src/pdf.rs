@@ -197,7 +197,7 @@ impl Doc {
         d.tree = d.alloc();
         d.fonts = (d.alloc(), d.alloc());
         let info = d.alloc();
-        d.pdf.document_info(info).title(TextStr(title)).producer(TextStr("MTG Proxy Printer"));
+        d.pdf.document_info(info).title(TextStr(title)).producer(TextStr("MagicCraft"));
         for (id, name) in [(d.fonts.0, &b"Helvetica"[..]), (d.fonts.1, &b"Helvetica-Bold"[..])] {
             d.pdf.type1_font(id).base_font(Name(name)).encoding_predefined(Name(b"WinAnsiEncoding"));
         }

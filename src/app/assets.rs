@@ -85,7 +85,7 @@ fn white_icons() -> &'static HashMap<&'static str, Arc<[u8]>> {
 
 const APP_ICON: &[u8] = include_bytes!("../../assets/icon-128.png");
 
-/// The window icon (packaging/icons/mtg-proxy-printer.svg at 128 px).
+/// The window icon (packaging/icons/magiccraft.svg at 128 px).
 pub fn app_icon() -> Option<egui::IconData> {
     let img = image::load_from_memory_with_format(APP_ICON, image::ImageFormat::Png).ok()?.into_rgba8();
     Some(egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() })

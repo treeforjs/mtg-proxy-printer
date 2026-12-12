@@ -2,14 +2,23 @@
 
 use std::path::PathBuf;
 
-pub const APP_DIR: &str = "mtg-proxy-printer";
+pub const APP_DIR: &str = "magiccraft";
+
+/// The folder name before the app was renamed MagicCraft.
+const OLD_APP_DIR: &str = "mtg-proxy-printer";
 
 fn xdg(var: &str, fallback: &str) -> Option<PathBuf> {
-    std::env::var_os(var)
+    let base = std::env::var_os(var)
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)))
-        .map(|p| p.join(APP_DIR))
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(fallback)))?;
+    let dir = base.join(APP_DIR);
+    // Settings, images and projects from before the rename move across the first time.
+    let old = base.join(OLD_APP_DIR);
+    if !dir.exists() && old.is_dir() {
+        let _ = std::fs::rename(&old, &dir);
+    }
+    Some(dir)
 }
 
 /// Downloaded card images and prepared print images. Safe to delete.

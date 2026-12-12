@@ -33,8 +33,8 @@ use doc::Doc;
 use jobs::{DialogPurpose, Jobs, Msg};
 use thumbs::Thumbs;
 
-pub const APP_NAME: &str = "MTG Proxy Printer";
-const APP_ID: &str = "mtg-proxy-printer";
+pub const APP_NAME: &str = "MagicCraft";
+const APP_ID: &str = "magiccraft";
 const TOP_BAR_H: f32 = 48.0;
 const STATUS_H: f32 = 28.0;
 const INSPECTOR_W: f32 = 360.0;

@@ -1,4 +1,4 @@
-//! MTG Proxy Printer: lay out card proxies with registration marks, print them, and cut them
+//! MagicCraft: lay out card proxies with registration marks, print them, and cut them
 //! out on a Silhouette Cameo.
 
 pub mod app;

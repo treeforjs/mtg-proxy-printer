@@ -1502,6 +1502,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "magiccraft"
+version = "0.1.0"
+dependencies = [
+ "craft-ui",
+ "eframe",
+ "egui",
+ "egui_extras",
+ "image",
+ "jpeg-encoder",
+ "nusb",
+ "pdf-writer",
+ "rfd",
+ "rustls",
+ "serde",
+ "serde_json",
+ "ureq",
+ "winit",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1544,26 +1564,6 @@ checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
 dependencies = [
  "num-traits",
  "pxfm",
-]
-
-[[package]]
-name = "mtg-proxy-printer"
-version = "0.1.0"
-dependencies = [
- "craft-ui",
- "eframe",
- "egui",
- "egui_extras",
- "image",
- "jpeg-encoder",
- "nusb",
- "pdf-writer",
- "rfd",
- "rustls",
- "serde",
- "serde_json",
- "ureq",
- "winit",
 ]
 
 [[package]]

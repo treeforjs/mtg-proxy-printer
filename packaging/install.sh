@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and install MTG Proxy Printer for the current user.
+# Build and install MagicCraft for the current user.
 #
 #   packaging/install.sh             # into ~/.local, plus the udev rule (asks for sudo)
 #   packaging/install.sh --no-udev   # skip the udev rule
@@ -22,11 +22,16 @@ echo "Building (release)…"
 cargo build --release --locked --manifest-path "$root/Cargo.toml"
 
 echo "Installing into $prefix…"
-install -Dm755 "$root/target/release/mtg-proxy-printer" "$prefix/bin/mtg-proxy-printer"
-install -Dm644 "$here/mtg-proxy-printer.desktop" "$prefix/share/applications/mtg-proxy-printer.desktop"
-install -Dm644 "$here/icons/mtg-proxy-printer.svg" "$prefix/share/icons/hicolor/scalable/apps/mtg-proxy-printer.svg"
-install -Dm644 "$here/icons/mtg-proxy-printer-256.png" "$prefix/share/icons/hicolor/256x256/apps/mtg-proxy-printer.png"
-install -Dm644 "$here/mtg-proxy-printer.xml" "$prefix/share/mime/packages/mtg-proxy-printer.xml"
+install -Dm755 "$root/target/release/magiccraft" "$prefix/bin/magiccraft"
+install -Dm644 "$here/magiccraft.desktop" "$prefix/share/applications/magiccraft.desktop"
+install -Dm644 "$here/icons/magiccraft.svg" "$prefix/share/icons/hicolor/scalable/apps/magiccraft.svg"
+install -Dm644 "$here/icons/magiccraft-256.png" "$prefix/share/icons/hicolor/256x256/apps/magiccraft.png"
+install -Dm644 "$here/magiccraft.xml" "$prefix/share/mime/packages/magiccraft.xml"
+
+# Earlier versions were called MTG Proxy Printer.
+rm -f "$prefix/bin/mtg-proxy-printer" "$prefix/share/applications/mtg-proxy-printer.desktop" \
+  "$prefix/share/icons/hicolor/scalable/apps/mtg-proxy-printer.svg" \
+  "$prefix/share/icons/hicolor/256x256/apps/mtg-proxy-printer.png" "$prefix/share/mime/packages/mtg-proxy-printer.xml"
 
 command -v update-mime-database >/dev/null && update-mime-database "$prefix/share/mime" || true
 command -v update-desktop-database >/dev/null && update-desktop-database "$prefix/share/applications" || true
@@ -44,4 +49,4 @@ case ":$PATH:" in
   *":$prefix/bin:"*) ;;
   *) echo "Note: $prefix/bin isn't on your PATH." ;;
 esac
-echo "Done. Start it from your app menu or run: mtg-proxy-printer"
+echo "Done. Start it from your app menu or run: magiccraft"

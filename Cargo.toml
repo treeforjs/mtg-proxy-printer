@@ -1,12 +1,12 @@
 [package]
-name = "mtg-proxy-printer"
+name = "magiccraft"
 description = "Print card proxies on an inkjet and cut them out on a Silhouette Cameo, on Linux"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/treeforjs/mtg-proxy-printer"
-default-run = "mtg-proxy-printer"
+default-run = "magiccraft"
 
 [dependencies]
 # The craft family's shared design system (tokens, theme, palette, toasts, inspector sections).

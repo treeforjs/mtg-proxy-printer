@@ -14,7 +14,7 @@ use crate::deck::DeckLine;
 use crate::paths;
 
 pub const API: &str = "https://api.scryfall.com";
-const USER_AGENT: &str = concat!("MTGProxyPrinter/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("MagicCraft/", env!("CARGO_PKG_VERSION"));
 const BATCH: usize = 75;
 const SPACING: Duration = Duration::from_millis(100);
 
