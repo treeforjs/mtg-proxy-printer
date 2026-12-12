@@ -274,14 +274,17 @@ impl App {
                 }
             }
             let text_left = thumb_rect.right() + space::SM;
-            let controls_w = 136.0;
+            let behind = doc.project.front_of(i).and_then(|f| doc.project.cards.get(f));
+            // A back face printed behind its front has no copies of its own to set.
+            let controls_w = if behind.is_some() { 84.0 } else { 136.0 };
             let text_rect = Rect::from_min_max(pos2(text_left, rect.top()), pos2(rect.right() - controls_w, rect.bottom()));
             let name =
                 ui.painter().layout(card.name.clone(), craft_ui::fonts::medium(ui.ctx(), type_size::BODY), t.text, text_rect.width().max(10.0));
-            let detail = match card.printing() {
-                Some(p) if card.default_printing => format!("{p}  \u{b7}  default printing"),
-                Some(p) => p,
-                None => card.image.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+            let detail = match (behind, card.printing()) {
+                (Some(front), _) => format!("On the back of {}", front.name),
+                (None, Some(p)) if card.default_printing => format!("{p}  \u{b7}  default printing"),
+                (None, Some(p)) => p,
+                (None, None) => card.image.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
             };
             let y = rect.center().y - 9.0;
             ui.painter().with_clip_rect(text_rect).galley(pos2(text_left, y - name.size().y / 2.0 + 2.0), name, t.text);
@@ -300,24 +303,30 @@ impl App {
                 if super::printings::has_printings(card) && craft_ui::icon_button(ui, "layers", &Tip::new("Choose printing"), false).clicked() {
                     printing = Some(i);
                 }
-                let mut n = card.copies;
-                let r = ui.add(egui::DragValue::new(&mut n).range(1..=crate::deck::MAX_COPIES).speed(0.1).suffix("×"));
-                if r.changed() {
-                    copies = Some((i, n));
+                // A back face printed behind its front has as many copies as the front.
+                if behind.is_none() {
+                    let mut n = card.copies;
+                    let r = ui.add(egui::DragValue::new(&mut n).range(1..=crate::deck::MAX_COPIES).speed(0.1).suffix("×"));
+                    if r.changed() {
+                        copies = Some((i, n));
+                    }
+                    r.on_hover_text("Copies");
                 }
-                r.on_hover_text("Copies");
             });
         }
         if let Some(i) = select {
             doc.selected = Some(i);
-            if let Some(s) = doc.sheet_of(i) {
+            if let Some(s) = doc.sheet_of(doc.project.front_of(i).unwrap_or(i)) {
                 doc.sheet = s;
             }
         }
         if let Some((i, n)) = copies {
             doc.edit_keyed("copies", now, |p| {
-                if let Some(c) = p.cards.get_mut(i) {
-                    c.copies = n;
+                let back = p.back_face_of(i);
+                for e in std::iter::once(i).chain(back) {
+                    if let Some(c) = p.cards.get_mut(e) {
+                        c.copies = n;
+                    }
                 }
             });
         }
@@ -344,6 +353,7 @@ impl App {
         let Some(doc) = self.docs.get_mut(self.active) else { return };
         let mut l: LayoutSettings = doc.project.layout.clone();
         let mut cut_lines = doc.project.cut_lines;
+        let mut two_sided = doc.project.two_sided_faces;
         craft_ui::section(ui, "sheet", "Sheet", true, |ui| {
             row(ui, "Paper", t, |ui| {
                 let current = PAPER_SIZES.iter().find(|p| p.key == l.paper).map_or("Choose", |p| p.label);
@@ -372,6 +382,9 @@ impl App {
                 .on_hover_text("Artwork printed past the cut line, so a slightly off cut never shows white.");
             row(ui, "Gap", t, |ui| ui.add(mm(&mut l.gap_mm, 0.0..=10.0, 0.05))).on_hover_text("Space between cards.");
             ui.checkbox(&mut cut_lines, "Print cut lines").on_hover_text("Thin outlines for cutting by hand.");
+            ui.checkbox(&mut two_sided, "Double-faced cards on both sides").on_hover_text(
+                "Print each double-faced card's back face behind its front, on the back of the sheet, so the proxy turns over like the card. Off: each face is a card of its own.",
+            );
         });
         craft_ui::section(ui, "marks", "Registration marks", false, |ui| {
             note(ui, "The cutter's sensor finds these marks to line its cuts up with the print.", t);
@@ -390,10 +403,11 @@ impl App {
             row(ui, "Printer margin", t, |ui| ui.add(mm(&mut l.printer_margin_mm, 0.0..=10.0, 0.05)))
                 .on_hover_text("The edge your printer can't print on.");
         });
-        if l != doc.project.layout || cut_lines != doc.project.cut_lines {
+        if l != doc.project.layout || cut_lines != doc.project.cut_lines || two_sided != doc.project.two_sided_faces {
             doc.edit_keyed("layout", now, |p| {
                 p.layout = l;
                 p.cut_lines = cut_lines;
+                p.two_sided_faces = two_sided;
             });
         }
         match &doc.layout {
@@ -416,7 +430,8 @@ impl App {
 
         let mut refresh = false;
         let mut changed = false;
-        let (has_cards, sheet) = self.docs.get(self.active).map_or((false, 0), |d| (!d.project.cards.is_empty(), d.sheet));
+        let (has_cards, sheet, two_sided) =
+            self.docs.get(self.active).map_or((false, 0, false), |d| (!d.project.cards.is_empty(), d.sheet, d.project.has_two_sided()));
         let print = &mut self.settings.print;
         let printer_before = print.printer.clone();
         let queue = if print.printer.is_empty() {
@@ -564,31 +579,39 @@ impl App {
         craft_ui::section(ui, "backs", "Card backs", true, |ui| {
             let b = &mut print.backs;
             changed |= ui.checkbox(&mut b.enabled, "Print card backs").changed();
-            if !b.enabled {
+            if !b.enabled && !two_sided {
                 note(ui, "Print a back on every card, on the other side of the paper.", t);
                 return;
             }
-            row(ui, "Back", t, |ui| {
-                let mut i = usize::from(b.image.is_some());
-                if craft_ui::segmented(ui, &mut i, &["Standard", "My own"]).changed() {
-                    if i == 0 {
-                        b.image = None;
-                        changed = true;
-                    } else {
-                        run.push("print.back_image");
-                    }
-                }
-            });
-            if let Some(path) = &b.image {
-                ui.horizontal(|ui| {
-                    ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
-                    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
-                    ui.add(egui::Label::new(RichText::new(name).size(type_size::SMALL).color(t.text_muted)).truncate())
-                        .on_hover_text(path.display().to_string());
-                    if craft_ui::icon_button(ui, "folder-open", &Tip::new("Choose another image"), false).clicked() {
-                        run.push("print.back_image");
+            if !b.enabled {
+                note(ui, "The double-faced cards still print their back faces on the back of the sheet. The other cards' backs stay blank.", t);
+            }
+            ui.add_enabled_ui(b.enabled, |ui| {
+                row(ui, "Back", t, |ui| {
+                    let mut i = usize::from(b.image.is_some());
+                    if craft_ui::segmented(ui, &mut i, &["Standard", "My own"]).changed() {
+                        if i == 0 {
+                            b.image = None;
+                            changed = true;
+                        } else {
+                            run.push("print.back_image");
+                        }
                     }
                 });
+                if let Some(path) = &b.image {
+                    ui.horizontal(|ui| {
+                        ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
+                        let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                        ui.add(egui::Label::new(RichText::new(name).size(type_size::SMALL).color(t.text_muted)).truncate())
+                            .on_hover_text(path.display().to_string());
+                        if craft_ui::icon_button(ui, "folder-open", &Tip::new("Choose another image"), false).clicked() {
+                            run.push("print.back_image");
+                        }
+                    });
+                }
+            });
+            if b.enabled && two_sided {
+                note(ui, "Double-faced cards get their back face instead.", t);
             }
             row(ui, "Turn paper", t, |ui| {
                 let mut i = usize::from(b.flip == Flip::TopToBottom);

@@ -357,7 +357,9 @@ impl App {
                     "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
                     "cards.export_list" => has_cards,
                     "print.sheet" | "print.color_test" => has_cards,
-                    "print.backs" | "print.backs_sheet" => has_cards && self.settings.print.backs.enabled,
+                    "print.backs" | "print.backs_sheet" => {
+                        has_cards && self.settings.print.prints_backs(self.doc().is_some_and(|d| d.project.has_two_sided()))
+                    }
                     "print.reset_color" => !self.settings.print.paper.color.sliders_at_zero(),
                     "print.forget_measurement" => self.settings.print.paper.color.measured.is_some(),
                     "print.remove_paper" => !self.settings.print.papers.is_empty(),
@@ -717,6 +719,10 @@ impl App {
         let Some(d) = self.doc_mut() else { return };
         let name = d.project.cards.get(e).map(|c| c.name.clone()).unwrap_or_default();
         d.edit(|p| {
+            // A front takes its back face with it.
+            if p.back_face_of(e).is_some() {
+                p.cards.remove(e + 1);
+            }
             if e < p.cards.len() {
                 p.cards.remove(e);
             }
@@ -729,13 +735,21 @@ impl App {
     /// sheet of its own. The project is made, with the same layout, the first time.
     fn reprint_selected(&mut self, now: f64) {
         let Some(d) = self.doc() else { return };
-        let Some(card) = d.selected.and_then(|i| d.project.cards.get(i)).cloned() else { return };
-        let (source, layout) = (d.id, d.project.layout.clone());
+        let Some(selected) = d.selected else { return };
+        // A double-faced card printed two-sided is reprinted with both faces, front first.
+        let front = d.project.front_of(selected).unwrap_or(selected);
+        let faces: Vec<CardEntry> = std::iter::once(front)
+            .chain(d.project.back_face_of(front))
+            .filter_map(|i| d.project.cards.get(i).cloned())
+            .map(|c| CardEntry { copies: 1, ..c })
+            .collect();
+        let Some(card) = faces.first().cloned() else { return };
+        let (source, layout, two_sided_faces) = (d.id, d.project.layout.clone(), d.project.two_sided_faces);
         let target = match self.reprint_doc.filter(|&id| id != source && self.docs.iter().any(|d| d.id == id)) {
             Some(id) => id,
             None => {
                 let id = self.new_doc_id();
-                let mut doc = Doc::new(id, Project { layout, ..Project::default() }, None);
+                let mut doc = Doc::new(id, Project { layout, two_sided_faces, ..Project::default() }, None);
                 doc.name = Some("Reprints".into());
                 // Stay on the project being checked; more cards may need reprinting.
                 self.docs.push(doc);
@@ -744,7 +758,7 @@ impl App {
             }
         };
         let name = card.name.clone();
-        self.add_entries(target, vec![CardEntry { copies: 1, ..card }], now);
+        self.add_entries(target, faces, now);
         let total = self.docs.iter().find(|d| d.id == target).map_or(0, |d| d.project.total_cards());
         let count = if total == 1 { "1 card".to_owned() } else { format!("{total} cards") };
         self.toasts
@@ -833,7 +847,7 @@ impl App {
             if sides == Sides::Backs {
                 r.progress("Getting the card back", None);
             }
-            let opts = print.sheets_options(sides, sheet)?;
+            let opts = print.sheets_options(sides, sheet, project.has_two_sided())?;
             let bytes = project
                 .sheets_pdf(&title, &opts, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
                 .map_err(|e| e.to_string())?;
@@ -849,7 +863,7 @@ impl App {
                 Flip::SideToSide => "side to side",
                 Flip::TopToBottom => "top to bottom",
             };
-            let (message, next) = match (sides, print.backs.enabled) {
+            let (message, next) = match (sides, print.prints_backs(project.has_two_sided())) {
                 (Sides::Backs, _) => (format!("Sent the back of {what} to the printer (job {job}). Let the ink dry before cutting."), None),
                 (_, true) => (
                     format!(
@@ -1150,7 +1164,7 @@ impl App {
                 let (project, title, print) = (d.project.clone(), d.title(), self.settings.print.clone());
                 let path = if first.extension().is_some() { first } else { first.with_extension("pdf") };
                 self.jobs.spawn(ctx, "Saving PDF", false, move |r| {
-                    let opts = print.sheets_options(Sides::Both, None)?;
+                    let opts = print.sheets_options(Sides::Both, None, project.has_two_sided())?;
                     let bytes = project
                         .sheets_pdf(&title, &opts, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
                         .map_err(|e| e.to_string())?;

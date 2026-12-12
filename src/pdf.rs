@@ -48,11 +48,12 @@ pub enum Sides {
     Both,
 }
 
-/// A card back behind every card.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// What goes on the backs of the sheets.
+#[derive(Clone, Debug, PartialEq)]
 pub struct BackPages {
-    /// An index into the image list.
-    pub image: usize,
+    /// For each sheet given, the image behind each of its cards (an index into the image
+    /// list): a card back, or a double-faced card's back face. None leaves the spot blank.
+    pub images: Vec<Vec<Option<usize>>>,
     pub flip: Flip,
     /// Moves every back on its page (mm, right and down positive), to correct how the printer
     /// lines the second side up with the first.
@@ -310,34 +311,38 @@ pub fn sheets_pdf(layout: &PageLayout, images: &[PreparedImage], sheets: &[Vec<S
         if opts.sides != Sides::Backs {
             front_page(&mut doc, &refs, layout, sheet, printer_margin, opts, (number, total), lowest_card);
         }
-        if let (Some(back), true) = (opts.backs, opts.sides != Sides::Fronts) {
-            back_page(&mut doc, &refs, layout, sheet.len(), back, printer_margin, opts, (number, total));
+        if let (Some(back), true) = (&opts.backs, opts.sides != Sides::Fronts) {
+            let images = back.images.get(n).map_or(&[][..], Vec::as_slice);
+            back_page(&mut doc, &refs, layout, images, (back.flip, back.nudge), printer_margin, opts, (number, total));
         }
     }
     doc.finish()
 }
 
-/// The back of a sheet: the card back behind each of its `cards`, and its number.
+/// The back of a sheet: behind each card, its image in `images` (or nothing), turned over the
+/// way the paper is, and the sheet's number.
 #[allow(clippy::too_many_arguments)]
 fn back_page(
     doc: &mut Doc,
     refs: &[Ref],
     layout: &PageLayout,
-    cards: usize,
-    back: BackPages,
+    images: &[Option<usize>],
+    (flip, nudge): (Flip, (f64, f64)),
     printer_margin: f64,
     opts: &PdfOptions,
     (number, total): (usize, usize),
 ) {
     let mut cv = Canvas::new(layout.height);
-    let name = format!("Im{}", back.image);
-    let used: Vec<(String, Ref)> = refs.get(back.image).map(|r| vec![(name.clone(), *r)]).unwrap_or_default();
+    let mut used: Vec<(String, Ref)> = Vec::new();
     let mut lowest: f64 = 0.0;
-    if !used.is_empty() {
-        for j in 0..cards {
-            let Some((dest, clip)) = back_place(layout, j, back.flip, back.nudge) else { continue };
-            cv.image(Name(name.as_bytes()), dest, clip, back.flip == Flip::TopToBottom);
-            lowest = lowest.max(dest.y2());
+    for (j, image) in images.iter().enumerate() {
+        let Some((i, r)) = image.and_then(|i| refs.get(i).map(|r| (i, *r))) else { continue };
+        let Some((dest, clip)) = back_place(layout, j, flip, nudge) else { continue };
+        let name = format!("Im{i}");
+        cv.image(Name(name.as_bytes()), dest, clip, flip == Flip::TopToBottom);
+        lowest = lowest.max(dest.y2());
+        if !used.iter().any(|(n, _)| *n == name) {
+            used.push((name, r));
         }
     }
     if opts.footer {

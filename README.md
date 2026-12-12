@@ -281,6 +281,14 @@ choose **My own** for an image of your own.
 3. Choose **Print backs** (the message after printing the fronts offers it too), or
    **This sheet's back** for one sheet.
 
+**Double-faced cards.** With **Double-faced cards on both sides** ticked (under
+Sheet; on for new projects), a transform or modal double-faced card prints as one
+card: its front on the front of the sheet and its back face behind it, so the proxy
+turns over like the card. The Cards list shows the back face as *On the back of*
+its front. Even with card backs turned off, those back faces still print with
+**Print backs**, and the other cards' backs stay blank. Untick it to print each face
+as a card of its own, for sleeves with opaque backs.
+
 Backs are printed with the same bleed as the fronts, so a back that lands slightly
 off still reaches the cut. If they're all off by the same amount, measure it and
 set **Nudge right** and **Nudge down**. Cut from the front, as usual. A saved PDF has

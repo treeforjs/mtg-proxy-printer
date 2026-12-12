@@ -48,6 +48,14 @@ impl CardEntry {
     }
 }
 
+/// Whether two entries are faces of one card: the same printing, set and collector number.
+fn same_printing(a: &CardEntry, b: &CardEntry) -> bool {
+    match (&a.set, &a.number, &b.set, &b.number) {
+        (Some(s1), Some(n1), Some(s2), Some(n2)) => s1.eq_ignore_ascii_case(s2) && n1 == n2,
+        _ => false,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Project {
@@ -55,18 +63,25 @@ pub struct Project {
     pub cards: Vec<CardEntry>,
     pub layout: LayoutSettings,
     pub cut_lines: bool,
+    /// Double-faced cards print as one card with the back face behind the front, on the back
+    /// of the sheet, rather than each face as a card of its own. On for new projects; off in
+    /// projects saved before it existed, so their sheets don't change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub two_sided_faces: bool,
 }
 
 impl Default for Project {
     fn default() -> Self {
-        Self { format: FORMAT, cards: Vec::new(), layout: LayoutSettings::default(), cut_lines: false }
+        Self { format: FORMAT, cards: Vec::new(), layout: LayoutSettings::default(), cut_lines: false, two_sided_faces: true }
     }
 }
 
-/// A card back to print behind every card.
+/// What to print on the backs of the sheets.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardBack {
-    pub image: PathBuf,
+    /// The card back behind every card; None for no card back, when only double-faced cards'
+    /// back faces print on the backs.
+    pub image: Option<PathBuf>,
     pub flip: Flip,
     /// Moves every back on its page (mm, right and down positive).
     pub nudge: (f64, f64),
@@ -150,13 +165,44 @@ impl Project {
             .map_err(|e| ProjectError(format!("Couldn't save {}: {e}", path.display())))
     }
 
+    /// How many cards print: double-faced cards printed two-sided count once.
     pub fn total_cards(&self) -> usize {
-        self.cards.iter().map(|c| c.copies as usize).sum()
+        self.cards.iter().enumerate().filter(|(i, _)| !self.prints_behind(*i)).map(|(_, c)| c.copies as usize).sum()
     }
 
-    /// The entry index of every printed card, in order.
+    /// The entry index of every card printed on the fronts, in order. A back face printed
+    /// behind its front isn't among them.
     pub fn flat_cards(&self) -> Vec<usize> {
-        self.cards.iter().enumerate().flat_map(|(i, c)| std::iter::repeat_n(i, c.copies as usize)).collect()
+        self.cards.iter().enumerate().filter(|(i, _)| !self.prints_behind(*i)).flat_map(|(i, c)| std::iter::repeat_n(i, c.copies as usize)).collect()
+    }
+
+    /// Whether entry `i` is the back face of the entry before it: the second face of a
+    /// double-faced card, which the import puts right after the front.
+    pub fn is_back_face(&self, i: usize) -> bool {
+        let face = |i: usize| self.cards.get(i);
+        let follows = |i: usize| i > 0 && matches!((face(i - 1), face(i)), (Some(a), Some(b)) if same_printing(a, b));
+        follows(i) && !follows(i - 1)
+    }
+
+    /// Whether entry `i` prints behind its front rather than as a card of its own.
+    pub fn prints_behind(&self, i: usize) -> bool {
+        self.two_sided_faces && self.is_back_face(i)
+    }
+
+    /// The entry printed behind entry `i`: its back face, when double-faced cards are two-sided.
+    pub fn back_face_of(&self, i: usize) -> Option<usize> {
+        (self.two_sided_faces && !self.is_back_face(i) && self.is_back_face(i + 1)).then_some(i + 1)
+    }
+
+    /// The front of a back face printed behind it.
+    pub fn front_of(&self, i: usize) -> Option<usize> {
+        self.prints_behind(i).then(|| i - 1)
+    }
+
+    /// Whether any card printed has a back face behind it, so the backs must print even with no
+    /// card back.
+    pub fn has_two_sided(&self) -> bool {
+        self.cards.iter().enumerate().any(|(i, c)| c.copies > 0 && self.back_face_of(i).is_some())
     }
 
     pub fn layout(&self) -> Result<PageLayout, LayoutError> {
@@ -174,7 +220,9 @@ impl Project {
         if let Some(s) = opts.sheet.filter(|s| *s >= count) {
             return Err(ProjectError(format!("There's no sheet {}.", s + 1)));
         }
-        if opts.sides != Sides::Fronts && opts.back.is_none() {
+        let backs_wanted = opts.sides != Sides::Fronts;
+        let card_back = opts.back.as_ref().and_then(|b| b.image.as_ref());
+        if backs_wanted && (opts.back.is_none() || (card_back.is_none() && !self.has_two_sided())) {
             return Err(ProjectError("Card backs are turned off.".into()));
         }
         let fronts = opts.sides != Sides::Backs;
@@ -182,7 +230,12 @@ impl Project {
         let mut index_of: Vec<Option<usize>> = Vec::with_capacity(self.cards.len());
         for (i, c) in self.cards.iter().enumerate() {
             progress(i, self.cards.len());
-            if c.copies == 0 || !fronts {
+            // A back face prints when its front does, on the back.
+            let needed = match self.front_of(i) {
+                Some(f) => backs_wanted && self.cards.get(f).is_some_and(|f| f.copies > 0),
+                None => fronts && c.copies > 0,
+            };
+            if !needed {
                 index_of.push(None);
                 continue;
             }
@@ -194,12 +247,12 @@ impl Project {
                 Err(_) => index_of.push(None),
             }
         }
-        let backs = match &opts.back {
-            Some(b) if opts.sides != Sides::Fronts => {
-                let img = images::prepare_file(&b.image, layout.card.width, layout.card.height, layout.bleed, opts.color)
+        let card_back = match card_back {
+            Some(image) if backs_wanted => {
+                let img = images::prepare_file(image, layout.card.width, layout.card.height, layout.bleed, opts.color)
                     .map_err(|e| ProjectError(format!("Couldn't use the card back: {}", e.0)))?;
                 prepared.push(img);
-                Some(BackPages { image: prepared.len() - 1, flip: b.flip, nudge: b.nudge })
+                Some(prepared.len() - 1)
             }
             _ => None,
         };
@@ -208,6 +261,23 @@ impl Project {
             Some(s) => vec![s],
             None => (0..count).collect(),
         };
+        let backs = opts.back.as_ref().filter(|_| backs_wanted).map(|b| BackPages {
+            images: wanted
+                .iter()
+                .map(|&s| {
+                    layout
+                        .cards_on_sheet(s, flat.len())
+                        .filter_map(|k| flat.get(k).copied())
+                        .map(|e| match self.back_face_of(e) {
+                            Some(face) => index_of.get(face).copied().flatten(),
+                            None => card_back,
+                        })
+                        .collect()
+                })
+                .collect(),
+            flip: b.flip,
+            nudge: b.nudge,
+        });
         let sheets: Vec<Vec<SlotFill>> = wanted
             .iter()
             .map(|&s| {
@@ -344,7 +414,7 @@ mod tests {
         image::RgbaImage::from_pixel(63, 88, image::Rgba([90, 60, 30, 255])).save(&image).unwrap();
         let mut p = Project::default();
         p.cards.push(CardEntry { copies: 9, ..CardEntry::from_image(Path::new("/nope/missing.png")) });
-        let back = Some(CardBack { image, flip: Flip::SideToSide, nudge: (0.0, 0.0) });
+        let back = Some(CardBack { image: Some(image), flip: Flip::SideToSide, nudge: (0.0, 0.0) });
         let pdf = |sides, sheet, back: &Option<CardBack>| {
             p.sheets_pdf("Deck", &SheetsOptions { sides, sheet, back: back.clone(), ..Default::default() }, |_, _| {})
         };
@@ -362,6 +432,90 @@ mod tests {
 
         assert!(pdf(Sides::Backs, None, &None).unwrap_err().0.contains("turned off"));
         assert!(pdf(Sides::Fronts, Some(2), &None).unwrap_err().0.contains("no sheet 3"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn face(name: &str, set: &str, number: &str, image: &Path) -> CardEntry {
+        CardEntry { set: Some(set.into()), number: Some(number.into()), name: name.into(), ..CardEntry::from_image(image) }
+    }
+
+    #[test]
+    fn back_faces_print_behind_their_fronts() {
+        let img = Path::new("/nope/x.png");
+        let mut p = Project {
+            cards: vec![
+                CardEntry { copies: 2, ..face("Delver of Secrets", "isd", "51", img) },
+                CardEntry { copies: 2, ..face("Insectile Aberration", "ISD", "51", img) },
+                face("Opt", "xln", "65", img),
+                face("Own image", "", "", img),
+            ],
+            ..Default::default()
+        };
+        p.cards[3].set = None;
+        assert!(p.two_sided_faces, "on for new projects");
+        assert!(!p.is_back_face(0) && p.is_back_face(1) && !p.is_back_face(2) && !p.is_back_face(3));
+        assert_eq!((p.back_face_of(0), p.back_face_of(1), p.back_face_of(2)), (Some(1), None, None));
+        assert_eq!((p.front_of(1), p.front_of(0)), (Some(0), None));
+        assert!(p.has_two_sided());
+        assert_eq!(p.flat_cards(), vec![0, 0, 2, 3], "the back face isn't a card of its own");
+        assert_eq!(p.total_cards(), 4);
+
+        p.two_sided_faces = false;
+        assert_eq!(p.flat_cards(), vec![0, 0, 1, 1, 2, 3], "off: each face is a card");
+        assert!(!p.has_two_sided() && p.back_face_of(0).is_none() && p.front_of(1).is_none());
+        assert!(p.is_back_face(1), "still a back face, just printed as a card");
+
+        // Only pairs: a third entry of the same printing is a card of its own.
+        let three = Project { cards: vec![face("A", "s", "1", img), face("B", "s", "1", img), face("C", "s", "1", img)], ..Default::default() };
+        assert_eq!(three.flat_cards(), vec![0, 2]);
+    }
+
+    #[test]
+    fn projects_saved_before_two_sided_faces_keep_their_sheets() {
+        let old: Project = serde_json::from_str(r#"{"format":1,"cards":[]}"#).unwrap();
+        assert!(!old.two_sided_faces);
+        let saved = serde_json::to_string(&Project::default()).unwrap();
+        assert!(saved.contains("\"two_sided_faces\":true"));
+        let off = serde_json::to_string(&Project { two_sided_faces: false, ..Project::default() }).unwrap();
+        assert!(!off.contains("two_sided_faces"), "off is saved as before");
+    }
+
+    #[test]
+    fn double_faced_backs_print_with_or_without_a_card_back() {
+        let dir = std::env::temp_dir().join(format!("mtgpp-dfc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = |name: &str, shade: u8| {
+            let path = dir.join(name);
+            image::RgbaImage::from_pixel(63, 88, image::Rgba([shade, 60, 30, 255])).save(&path).unwrap();
+            path
+        };
+        let p = Project {
+            cards: vec![
+                CardEntry { copies: 2, ..face("Delver of Secrets", "isd", "51", &png("front.png", 10)) },
+                CardEntry { copies: 2, ..face("Insectile Aberration", "isd", "51", &png("back-face.png", 20)) },
+                face("Opt", "xln", "65", &png("opt.png", 30)),
+            ],
+            ..Default::default()
+        };
+        let card_back = png("card-back.png", 40);
+        let opts = |sides, image: Option<PathBuf>| SheetsOptions {
+            sides,
+            back: Some(CardBack { image, flip: Flip::SideToSide, nudge: (0.0, 0.0) }),
+            ..Default::default()
+        };
+        let images = |pdf: &[u8]| String::from_utf8_lossy(pdf).matches("/Subtype /Image").count();
+
+        let both = p.sheets_pdf("Deck", &opts(Sides::Both, Some(card_back.clone())), |_, _| {}).unwrap();
+        assert_eq!(pages(&both), 2, "three cards on one sheet, and its back");
+        assert_eq!(images(&both), 4, "front, Opt, the back face and the card back, each once");
+        let fronts = p.sheets_pdf("Deck", &SheetsOptions::default(), |_, _| {}).unwrap();
+        assert_eq!(images(&fronts), 2, "the fronts don't need the back face");
+
+        // No card back: only the double-faced card's back is printed.
+        let only = p.sheets_pdf("Deck", &opts(Sides::Backs, None), |_, _| {}).unwrap();
+        assert_eq!((pages(&only), images(&only)), (1, 1));
+        let both_faces_apart = Project { two_sided_faces: false, ..p.clone() };
+        assert!(both_faces_apart.sheets_pdf("Deck", &opts(Sides::Backs, None), |_, _| {}).unwrap_err().0.contains("turned off"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

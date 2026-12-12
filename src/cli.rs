@@ -200,7 +200,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let p = Project::load(Path::new(a.arg(0, "the project")?)).map_err(|e| e.to_string())?;
             let out = PathBuf::from(a.arg(1, "the PDF to write")?);
             let sides = if a.flag("--fronts") { Sides::Fronts } else { Sides::Both };
-            let opts = Settings::load().print.sheets_options(sides, None)?;
+            let opts = Settings::load().print.sheets_options(sides, None, p.has_two_sided())?;
             write_pdf(&p, &title_of(Path::new(a.arg(0, "")?)), &opts, &out)
         }
         "print" => {
@@ -562,7 +562,7 @@ fn write_pdf(p: &Project, title: &str, opts: &SheetsOptions, out: &Path) -> Resu
 
 fn print(p: &Project, title: &str, sides: Sides, sheet: Option<usize>) -> Result<(), String> {
     let settings = Settings::load();
-    let opts = settings.print.sheets_options(sides, sheet)?;
+    let opts = settings.print.sheets_options(sides, sheet, p.has_two_sided())?;
     let dir = std::env::temp_dir().join(format!("magiccraft-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let out = dir.join("sheets.pdf");
@@ -570,7 +570,7 @@ fn print(p: &Project, title: &str, sides: Sides, sheet: Option<usize>) -> Result
     let l = p.layout().map_err(|e| e.to_string())?;
     let job = printing::print_pdf(&out, &settings.print, l.paper.cups_media, title, 1).map_err(|e| e.to_string())?;
     println!("Sent to the printer as job {job}.");
-    if opts.sides == Sides::Fronts && settings.print.backs.enabled {
+    if opts.sides == Sides::Fronts && settings.print.prints_backs(p.has_two_sided()) {
         let turn = match settings.print.backs.flip {
             pdf::Flip::SideToSide => "side to side",
             pdf::Flip::TopToBottom => "top to bottom",

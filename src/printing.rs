@@ -274,29 +274,34 @@ pub struct BackSettings {
 }
 
 impl BackSettings {
-    /// The card back to print, downloading the standard one the first time; None when backs
-    /// are turned off.
-    pub fn card_back(&self) -> Result<Option<CardBack>, String> {
-        if !self.enabled {
-            return Ok(None);
-        }
-        let image = match &self.image {
-            Some(p) => p.clone(),
-            None => crate::scryfall::Client::new().card_back().map_err(|e| format!("Couldn't download the card back: {e}"))?,
+    /// What to print on the backs, downloading the standard card back the first time; None
+    /// when nothing goes on them. `two_sided`: the project has double-faced cards whose back
+    /// faces print behind them, which need the backs even with card backs turned off.
+    pub fn card_back(&self, two_sided: bool) -> Result<Option<CardBack>, String> {
+        let image = match (&self.image, self.enabled) {
+            (_, false) => None,
+            (Some(p), true) => Some(p.clone()),
+            (None, true) => Some(crate::scryfall::Client::new().card_back().map_err(|e| format!("Couldn't download the card back: {e}"))?),
         };
-        Ok(Some(CardBack { image, flip: self.flip, nudge: (self.nudge_x_mm, self.nudge_y_mm) }))
+        Ok((image.is_some() || two_sided).then_some(CardBack { image, flip: self.flip, nudge: (self.nudge_x_mm, self.nudge_y_mm) }))
     }
 }
 
 impl PrintSettings {
+    /// Whether sheets get a back: a card back, or double-faced cards' back faces (`two_sided`).
+    pub fn prints_backs(&self, two_sided: bool) -> bool {
+        self.backs.enabled || two_sided
+    }
+
     /// How to make the PDF of `sides` (of one sheet, or all), with these colour and back
-    /// settings. Downloads the standard card back the first time it's needed.
-    pub fn sheets_options(&self, sides: Sides, sheet: Option<usize>) -> Result<SheetsOptions, String> {
-        if sides == Sides::Backs && !self.backs.enabled {
+    /// settings. `two_sided`: the project prints double-faced cards' back faces behind them.
+    /// Downloads the standard card back the first time it's needed.
+    pub fn sheets_options(&self, sides: Sides, sheet: Option<usize>, two_sided: bool) -> Result<SheetsOptions, String> {
+        if sides == Sides::Backs && !self.prints_backs(two_sided) {
             return Err("Card backs are turned off. Turn them on under Card backs in the Print panel.".into());
         }
-        let back = if sides == Sides::Fronts { None } else { self.backs.card_back()? };
-        // A PDF of both sides with backs turned off is just the fronts.
+        let back = if sides == Sides::Fronts { None } else { self.backs.card_back(two_sided)? };
+        // A PDF of both sides with nothing on the backs is just the fronts.
         let sides = if sides == Sides::Both && back.is_none() { Sides::Fronts } else { sides };
         Ok(SheetsOptions { color: self.paper.color, back, sides, sheet })
     }
@@ -670,16 +675,21 @@ mod tests {
     #[test]
     fn backs_are_left_out_when_turned_off() {
         let mut s = PrintSettings::default();
-        let o = s.sheets_options(Sides::Both, None).unwrap();
+        let o = s.sheets_options(Sides::Both, None, false).unwrap();
         assert_eq!((o.sides, o.back.is_none()), (Sides::Fronts, true), "a PDF of both sides is just the fronts");
-        assert!(s.sheets_options(Sides::Backs, Some(1)).unwrap_err().contains("Print panel"));
+        assert!(s.sheets_options(Sides::Backs, Some(1), false).unwrap_err().contains("Print panel"));
+        // Double-faced cards' back faces still need the backs, with no card back on the others.
+        let o = s.sheets_options(Sides::Backs, Some(1), true).unwrap();
+        let back = o.back.unwrap();
+        assert_eq!((o.sides, back.image, back.flip), (Sides::Backs, None, Flip::SideToSide));
+        assert_eq!(s.sheets_options(Sides::Both, None, true).unwrap().sides, Sides::Both);
         s.backs = BackSettings { enabled: true, flip: Flip::TopToBottom, nudge_x_mm: 0.5, nudge_y_mm: -1.0, image: Some("/my/back.png".into()) };
         s.paper.color.brightness = 20;
-        let o = s.sheets_options(Sides::Both, None).unwrap();
+        let o = s.sheets_options(Sides::Both, None, false).unwrap();
         let back = o.back.unwrap();
         assert_eq!((o.sides, o.color.brightness), (Sides::Both, 20));
-        assert_eq!((back.image, back.flip, back.nudge), (PathBuf::from("/my/back.png"), Flip::TopToBottom, (0.5, -1.0)));
-        assert!(s.sheets_options(Sides::Fronts, None).unwrap().back.is_none(), "fronts never fetch the back");
+        assert_eq!((back.image, back.flip, back.nudge), (Some(PathBuf::from("/my/back.png")), Flip::TopToBottom, (0.5, -1.0)));
+        assert!(s.sheets_options(Sides::Fronts, None, true).unwrap().back.is_none(), "fronts never fetch the back");
     }
 
     #[test]

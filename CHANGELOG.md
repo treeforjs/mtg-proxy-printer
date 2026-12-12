@@ -5,6 +5,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 
 ## 0.2.0 (not released yet)
 
+### Cards
+
+- Double-faced cards print on both sides: the back face behind its front, on the
+  back of the sheet, instead of as a card of its own. On for new projects, under
+  Sheet in the Print panel. Their backs print even with card backs turned off.
+  Reprinting one, or removing it, takes both faces.
+
 ### Print
 
 - Paper type lists the types the printer itself offers, read from CUPS: Epson's own
