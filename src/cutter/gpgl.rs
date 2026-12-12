@@ -127,6 +127,8 @@ pub struct CutSettings {
     pub offset_x_mm: f64,
     /// Calibration: positive moves cuts down.
     pub offset_y_mm: f64,
+    /// Calibration: stretch and skew, as in `cutpaths::Correction`.
+    pub stretch: [f64; 4],
 }
 
 impl Default for CutSettings {
@@ -144,7 +146,18 @@ impl Default for CutSettings {
             track_enhancing: false,
             offset_x_mm: 0.0,
             offset_y_mm: 0.0,
+            stretch: [0.0; 4],
         }
+    }
+}
+
+impl CutSettings {
+    pub fn correction(&self) -> crate::cutpaths::Correction {
+        crate::cutpaths::Correction { dx: self.offset_x_mm, dy: self.offset_y_mm, stretch: self.stretch }
+    }
+
+    pub fn set_correction(&mut self, c: &crate::cutpaths::Correction) {
+        (self.offset_x_mm, self.offset_y_mm, self.stretch) = (c.dx, c.dy, c.stretch);
     }
 }
 

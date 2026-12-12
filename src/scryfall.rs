@@ -61,6 +61,47 @@ pub trait Http {
     /// None for 404.
     fn get_json(&self, url: &str, query: &[(&str, &str)]) -> Result<Option<Value>, ScryfallError>;
     fn get_bytes(&self, url: &str) -> Result<Vec<u8>, ScryfallError>;
+    /// Any request, with the status left to the caller. Err only when it never got an answer.
+    fn send(&self, req: &Raw) -> Result<(u16, Vec<u8>), ScryfallError>;
+}
+
+/// What JSON and CSV endpoints are asked for.
+const ACCEPT_DATA: &str = "application/json, text/csv;q=0.9, */*;q=0.8";
+/// What web pages are asked for.
+pub const ACCEPT_PAGE: &str = "text/html, application/xhtml+xml;q=0.9, */*;q=0.8";
+
+/// A request whose answer the caller reads itself: a deck site's page or export, say.
+#[derive(Clone, Copy, Debug)]
+pub struct Raw<'a> {
+    pub url: &'a str,
+    pub query: &'a [(&'a str, &'a str)],
+    pub accept: &'a str,
+    /// Extra headers some sites want, like X-Requested-With.
+    pub headers: &'a [(&'a str, &'a str)],
+    /// A form body to POST. None to GET.
+    pub form: Option<&'a str>,
+}
+
+impl<'a> Raw<'a> {
+    pub fn get(url: &'a str) -> Self {
+        Raw { url, query: &[], accept: ACCEPT_DATA, headers: &[], form: None }
+    }
+
+    pub fn query(self, query: &'a [(&'a str, &'a str)]) -> Self {
+        Raw { query, ..self }
+    }
+
+    pub fn page(self) -> Self {
+        Raw { accept: ACCEPT_PAGE, ..self }
+    }
+
+    pub fn headers(self, headers: &'a [(&'a str, &'a str)]) -> Self {
+        Raw { headers, ..self }
+    }
+
+    pub fn post_form(self, form: &'a str) -> Self {
+        Raw { form: Some(form), ..self }
+    }
 }
 
 pub struct UreqHttp {
@@ -90,7 +131,7 @@ impl UreqHttp {
         match status {
             200..=299 => Ok(Some(resp)),
             404 => Ok(None),
-            429 => Err(ScryfallError("Scryfall asked us to slow down. Wait a minute and try again.".into())),
+            429 => Err(slow_down()),
             _ => {
                 let mut resp = resp;
                 let detail = resp
@@ -113,6 +154,15 @@ impl Default for UreqHttp {
 
 fn net_error(e: ureq::Error) -> ScryfallError {
     ScryfallError(format!("Couldn't reach Scryfall: {e}. Check the internet connection."))
+}
+
+/// "moxfield.com" from "https://api.moxfield.com/v2/…", for messages.
+pub fn site_of(url: &str) -> &str {
+    let host = url.split_once("://").map_or(url, |(_, rest)| rest).split(['/', '?', '#']).next().unwrap_or("");
+    match host.rmatch_indices('.').nth(1) {
+        Some((i, _)) => host.get(i + 1..).unwrap_or(host),
+        None => host,
+    }
 }
 
 impl Http for UreqHttp {
@@ -139,10 +189,43 @@ impl Http for UreqHttp {
         let Some(mut resp) = Self::check(resp, url)? else { return Err(ScryfallError(format!("Image not found: {url}"))) };
         resp.body_mut().with_config().limit(20 * 1024 * 1024).read_to_vec().map_err(net_error)
     }
+
+    fn send(&self, r: &Raw) -> Result<(u16, Vec<u8>), ScryfallError> {
+        let unreachable = |e: ureq::Error| ScryfallError(format!("Couldn't reach {}: {e}. Check the internet connection.", site_of(r.url)));
+        let resp = match r.form {
+            None => {
+                let mut req = self.agent.get(r.url).header("Accept", r.accept);
+                for (k, v) in r.query {
+                    req = req.query(*k, *v);
+                }
+                for (k, v) in r.headers {
+                    req = req.header(*k, *v);
+                }
+                req.call()
+            }
+            Some(form) => {
+                let mut req = self.agent.post(r.url).header("Accept", r.accept).header("Content-Type", "application/x-www-form-urlencoded");
+                for (k, v) in r.query {
+                    req = req.query(*k, *v);
+                }
+                for (k, v) in r.headers {
+                    req = req.header(*k, *v);
+                }
+                req.send(form)
+            }
+        };
+        let mut resp = resp.map_err(unreachable)?;
+        let status = resp.status().as_u16();
+        let body = resp.body_mut().with_config().limit(32 * 1024 * 1024).read_to_vec().map_err(unreachable)?;
+        Ok((status, body))
+    }
 }
 
 /// The identifier the collection endpoint wants for a deck line.
 pub fn identifier(line: &DeckLine) -> Value {
+    if let Some(id) = &line.id {
+        return json!({ "id": id });
+    }
     match (&line.set, &line.number) {
         (Some(set), Some(number)) => json!({ "set": set, "collector_number": number }),
         (Some(set), None) => json!({ "name": front_name(&line.name), "set": set }),
@@ -165,6 +248,9 @@ fn str_field<'a>(v: &'a Value, key: &str) -> &'a str {
 
 /// Does this card from Scryfall answer this deck line?
 pub fn matches(card: &Value, line: &DeckLine) -> bool {
+    if let Some(id) = &line.id {
+        return str_field(card, "id").eq_ignore_ascii_case(id);
+    }
     let set_ok = line.set.as_deref().is_none_or(|s| str_field(card, "set").eq_ignore_ascii_case(s));
     match &line.number {
         Some(n) => set_ok && str_field(card, "collector_number").eq_ignore_ascii_case(n),
@@ -190,6 +276,110 @@ pub fn faces(card: &Value) -> Vec<Face> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// A card in search results.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchCard {
+    pub id: String,
+    pub name: String,
+    pub set: String,
+    pub set_name: String,
+    pub number: String,
+    /// A mid-size image of the front, for the results grid.
+    pub preview_url: Option<String>,
+    pub faces: Vec<Face>,
+}
+
+impl SearchCard {
+    pub fn from_json(card: &Value) -> Option<Self> {
+        let id = str_field(card, "id");
+        if id.is_empty() {
+            return None;
+        }
+        let normal = |v: &Value| {
+            let uris = v.get("image_uris")?;
+            uris.get("normal").or_else(|| uris.get("large")).or_else(|| uris.get("small")).and_then(Value::as_str).map(str::to_owned)
+        };
+        let preview_url = normal(card).or_else(|| card.get("card_faces").and_then(Value::as_array).and_then(|f| f.first()).and_then(normal));
+        Some(Self {
+            id: id.to_owned(),
+            name: str_field(card, "name").to_owned(),
+            set: str_field(card, "set").to_owned(),
+            set_name: str_field(card, "set_name").to_owned(),
+            number: str_field(card, "collector_number").to_owned(),
+            preview_url,
+            faces: faces(card),
+        })
+    }
+
+    /// "LEA 161".
+    pub fn printing(&self) -> String {
+        format!("{} {}", self.set.to_ascii_uppercase(), self.number)
+    }
+
+    /// File name of the preview in the cache.
+    pub fn preview_name(&self) -> String {
+        let id: String = self.id.chars().filter(|c| c.is_ascii_hexdigit() || *c == '-').collect();
+        format!("{id}.jpg")
+    }
+}
+
+/// One page of search results.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchPage {
+    pub cards: Vec<SearchCard>,
+    /// Matches in all pages.
+    pub total: usize,
+    /// Where the next page is, if there is one.
+    pub next: Option<String>,
+    /// Parts of the query Scryfall ignored.
+    pub warnings: Vec<String>,
+}
+
+fn slow_down() -> ScryfallError {
+    ScryfallError("Scryfall asked us to slow down. Wait a minute and try again.".into())
+}
+
+fn parse_search(status: u16, body: &[u8]) -> Result<SearchPage, ScryfallError> {
+    let v: Option<Value> = serde_json::from_slice(body).ok();
+    let details = v.as_ref().map(|v| str_field(v, "details").to_owned()).unwrap_or_default();
+    match status {
+        200 => {
+            let v = v.ok_or_else(|| ScryfallError("Scryfall sent search results that couldn't be read.".into()))?;
+            let cards = v.get("data").and_then(Value::as_array).map(|d| d.iter().filter_map(SearchCard::from_json).collect()).unwrap_or_default();
+            let total = v.get("total_cards").and_then(Value::as_u64).map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX));
+            let more = v.get("has_more").and_then(Value::as_bool).unwrap_or(false);
+            let next = Some(str_field(&v, "next_page").to_owned()).filter(|n| more && !n.is_empty());
+            let warnings = v
+                .get("warnings")
+                .and_then(Value::as_array)
+                .map(|w| w.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .unwrap_or_default();
+            Ok(SearchPage { cards, total, next, warnings })
+        }
+        // Scryfall answers a search that matches nothing with 404.
+        404 => Ok(SearchPage::default()),
+        400 | 422 => Err(ScryfallError(if details.is_empty() { "Scryfall didn't understand that search.".into() } else { details })),
+        429 => Err(slow_down()),
+        _ => Err(ScryfallError(format!("Scryfall answered {status} to the search. {details}").trim_end().to_owned())),
+    }
+}
+
+/// A search results page from its JSON, as Scryfall sends it.
+pub fn search_page(body: &[u8]) -> Result<SearchPage, ScryfallError> {
+    parse_search(200, body)
+}
+
+/// Where search previews are kept.
+pub fn previews_dir() -> Option<PathBuf> {
+    paths::cache_dir().map(|d| d.join("scryfall").join("previews"))
+}
+
+/// Download `url` to `path`, replacing it in one step.
+pub fn download_to(http: &impl Http, url: &str, path: &Path) -> Result<(), ScryfallError> {
+    let bytes = http.get_bytes(url)?;
+    write_atomic(path, &bytes).map_err(|e| ScryfallError(format!("Couldn't save {}: {e}", path.display())))
 }
 
 pub struct Client<H: Http> {
@@ -262,7 +452,12 @@ impl<H: Http> Client<H> {
             if let Some(set) = &line.set {
                 query.push(("set", set.as_str()));
             }
-            let card = self.http.get_json(&format!("{}/cards/named", self.api), &query)?;
+            let mut card = self.http.get_json(&format!("{}/cards/named", self.api), &query)?;
+            if card.is_none() && line.set.is_some() {
+                // A set Scryfall doesn't know (a full set name, a typo): any printing beats none.
+                self.pace();
+                card = self.http.get_json(&format!("{}/cards/named", self.api), &[("fuzzy", front_name(&line.name))])?;
+            }
             match card.as_ref().map(faces) {
                 Some(f) if !f.is_empty() => found.push(Found { line: i, faces: f }),
                 _ => still_missing.push(i),
@@ -271,6 +466,43 @@ impl<H: Http> Client<H> {
         progress(lines.len(), lines.len());
         found.sort_by_key(|f| f.line);
         Ok((found, still_missing))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn http_ref(&self) -> &H {
+        &self.http
+    }
+
+    /// Any GET, spaced out like every other request.
+    pub fn get_raw(&mut self, url: &str, query: &[(&str, &str)]) -> Result<(u16, Vec<u8>), ScryfallError> {
+        self.send(&Raw::get(url).query(query))
+    }
+
+    /// Any request, spaced out like every other.
+    pub fn send(&mut self, req: &Raw) -> Result<(u16, Vec<u8>), ScryfallError> {
+        self.pace();
+        self.http.send(req)
+    }
+
+    /// The first page of a search in Scryfall's syntax. `all_prints` lists every printing
+    /// rather than one per card.
+    pub fn search(&mut self, query: &str, all_prints: bool) -> Result<SearchPage, ScryfallError> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(SearchPage::default());
+        }
+        let unique = if all_prints { "prints" } else { "cards" };
+        let (status, body) = self.get_raw(&format!("{}/cards/search", self.api), &[("q", q), ("unique", unique), ("order", "name")])?;
+        parse_search(status, &body)
+    }
+
+    /// The page a previous page's `next` points at.
+    pub fn search_more(&mut self, next: &str) -> Result<SearchPage, ScryfallError> {
+        if !next.starts_with(&format!("{}/", self.api)) {
+            return Err(ScryfallError("Scryfall pointed the next page somewhere unexpected.".into()));
+        }
+        let (status, body) = self.get_raw(next, &[])?;
+        parse_search(status, &body)
     }
 
     /// The local file for a face, downloading it the first time.
@@ -287,7 +519,7 @@ impl<H: Http> Client<H> {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -303,7 +535,57 @@ mod tests {
     use std::cell::RefCell;
 
     fn card(name: &str, set: &str, number: &str) -> Value {
-        json!({ "name": name, "set": set, "collector_number": number, "image_uris": { "png": format!("https://img/{set}/{number}.png") } })
+        json!({
+            "id": format!("{set}-{number}"), "name": name, "set": set, "collector_number": number,
+            "image_uris": { "png": format!("https://img/{set}/{number}.png"), "normal": format!("https://img/{set}/{number}.jpg") }
+        })
+    }
+
+    fn mock() -> Mock {
+        Mock { posts: RefCell::new(vec![]), gets: RefCell::new(vec![]) }
+    }
+
+    #[test]
+    fn search_pages_through_results() {
+        let mut c = Client::with_http(mock(), "https://api", None);
+        let page = c.search("  t:goblin ", false).unwrap();
+        assert_eq!(page.total, 3);
+        assert_eq!(page.cards.len(), 2, "cards without an id are dropped");
+        assert_eq!(page.cards[0].printing(), "ZEN 125");
+        assert_eq!(page.cards[0].preview_url.as_deref(), Some("https://img/zen/125.jpg"));
+        assert_eq!(page.cards[1].preview_url.as_deref(), Some("https://img/51a.jpg"), "double-faced cards preview the front");
+        assert_eq!(page.cards[1].faces.len(), 2);
+        assert_eq!(page.warnings.len(), 1);
+        let next = page.next.unwrap();
+        let more = c.search_more(&next).unwrap();
+        assert_eq!(more.cards[0].name, "Goblin Guide");
+        assert_eq!(more.next, None);
+        assert!(c.search_more("https://elsewhere.example/cards?page=2").is_err(), "paging stays on Scryfall");
+        assert_eq!(c.http.gets.borrow()[0], "https://api/cards/search t:goblin");
+    }
+
+    #[test]
+    fn search_without_matches_or_with_bad_syntax() {
+        let mut c = Client::with_http(mock(), "https://api", None);
+        assert_eq!(c.search("zzzz", true).unwrap(), SearchPage::default());
+        assert_eq!(c.search("bad(", false).unwrap_err().0, "All of your terms were ignored.");
+        assert_eq!(c.search("   ", false).unwrap(), SearchPage::default());
+        assert_eq!(c.http.gets.borrow().len(), 2, "an empty search asks nothing");
+    }
+
+    #[test]
+    fn ids_pick_exact_printings() {
+        let l = DeckLine { count: 1, name: "Bolt".into(), id: Some("lea-161".into()), ..Default::default() };
+        assert_eq!(identifier(&l), json!({ "id": "lea-161" }));
+        assert!(matches(&card("Lightning Bolt", "lea", "161"), &l));
+        assert!(!matches(&card("Lightning Bolt", "m10", "146"), &l));
+    }
+
+    #[test]
+    fn sites_for_messages() {
+        assert_eq!(site_of("https://api.moxfield.com/v2/decks/all/x"), "moxfield.com");
+        assert_eq!(site_of("https://cubecobra.com/cube/api/cubeJSON/x"), "cubecobra.com");
+        assert_eq!(site_of("localhost"), "localhost");
     }
 
     struct Mock {
@@ -343,6 +625,40 @@ mod tests {
         fn get_bytes(&self, _url: &str) -> Result<Vec<u8>, ScryfallError> {
             Ok(b"png".to_vec())
         }
+
+        fn send(&self, req: &Raw) -> Result<(u16, Vec<u8>), ScryfallError> {
+            let (url, query) = (req.url, req.query);
+            let q = query.iter().find(|(k, _)| *k == "q").map_or("", |p| p.1);
+            self.gets.borrow_mut().push(format!("{url} {q}"));
+            let (status, body) = if url.ends_with("page=2") {
+                (200, json!({ "total_cards": 3, "has_more": false, "data": [card("Goblin Guide", "zen", "126")] }))
+            } else {
+                match q {
+                    "t:goblin" => (
+                        200,
+                        json!({
+                            "total_cards": 3, "has_more": true, "next_page": "https://api/cards/search?page=2",
+                            "warnings": ["Invalid expression \"x:y\" was ignored."],
+                            "data": [
+                                card("Goblin Bushwhacker", "zen", "125"),
+                                {
+                                    "id": "dfc", "name": "Delver of Secrets // Insectile Aberration", "set": "isd", "set_name": "Innistrad",
+                                    "collector_number": "51",
+                                    "card_faces": [
+                                        { "name": "Delver of Secrets", "image_uris": { "png": "https://img/51a.png", "normal": "https://img/51a.jpg" } },
+                                        { "name": "Insectile Aberration", "image_uris": { "png": "https://img/51b.png", "normal": "https://img/51b.jpg" } }
+                                    ]
+                                },
+                                { "name": "No id" }
+                            ]
+                        }),
+                    ),
+                    "bad(" => (400, json!({ "object": "error", "details": "All of your terms were ignored." })),
+                    _ => (404, json!({ "object": "error", "details": "Your query didn't match any cards." })),
+                }
+            };
+            Ok((status, serde_json::to_vec(&body).unwrap()))
+        }
     }
 
     #[test]
@@ -350,8 +666,7 @@ mod tests {
         let deck = parse(
             "4 Lightning Bolt\n1 Sol Ring (C21) 263\n1 Brazen Borrower // Petty Theft\n1 Delver of Secrets\n2 Lightnig Helix\n1 Nonsense Card\n2 Lightning Bolt\n",
         );
-        let mock = Mock { posts: RefCell::new(vec![]), gets: RefCell::new(vec![]) };
-        let mut c = Client::with_http(mock, "https://api", None);
+        let mut c = Client::with_http(mock(), "https://api", None);
         let (found, missing) = c.resolve(&deck.cards, |_, _| {}).unwrap();
         assert_eq!(found.iter().map(|f| f.line).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4, 6]);
         assert_eq!(missing, vec![5]);
@@ -364,17 +679,16 @@ mod tests {
 
     #[test]
     fn identifiers_prefer_set_and_number() {
-        let l = DeckLine { count: 1, name: "Sol Ring".into(), set: Some("c21".into()), number: Some("263".into()) };
+        let l = DeckLine { count: 1, name: "Sol Ring".into(), set: Some("c21".into()), number: Some("263".into()), id: None };
         assert_eq!(identifier(&l), json!({ "set": "c21", "collector_number": "263" }));
-        let l = DeckLine { count: 1, name: "Fire // Ice".into(), set: None, number: None };
+        let l = DeckLine { count: 1, name: "Fire // Ice".into(), set: None, number: None, id: None };
         assert_eq!(identifier(&l), json!({ "name": "Fire" }));
     }
 
     #[test]
     fn images_are_cached() {
         let dir = std::env::temp_dir().join(format!("mtgpp-test-{}", std::process::id()));
-        let mock = Mock { posts: RefCell::new(vec![]), gets: RefCell::new(vec![]) };
-        let mut c = Client::with_http(mock, "https://api", Some(dir.clone()));
+        let mut c = Client::with_http(mock(), "https://api", Some(dir.clone()));
         let face = Face { name: "X".into(), set: "plst".into(), number: "M19/261★".into(), face: 1, image_url: "u".into() };
         let p = c.image(&face).unwrap();
         assert_eq!(p.file_name().unwrap(), "plst-M19_261_-1.png");

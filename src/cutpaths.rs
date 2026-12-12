@@ -123,16 +123,50 @@ impl std::fmt::Display for OutOfBounds {
 
 impl std::error::Error for OutOfBounds {}
 
-/// Express page-coordinate paths relative to the registration origin, adding the calibration
-/// offsets (positive moves the cut right and down).
-pub fn to_cutter_coords(paths: &[Path], marks: &RegMarks, offset_x: f64, offset_y: f64) -> Result<Vec<Path>, OutOfBounds> {
+/// The calibration: where cuts are moved to make up for printer and cutter error, measured from
+/// the registration origin (where the cutter measures from). A shift, plus a little stretch and
+/// skew: `stretch` is [across per across, across per down, down per across, down per down], so
+/// 0.001 in the last place stretches cuts by 0.1% down the sheet.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Correction {
+    /// Positive moves cuts right.
+    pub dx: f64,
+    /// Positive moves cuts down.
+    pub dy: f64,
+    pub stretch: [f64; 4],
+}
+
+impl Correction {
+    pub fn shift(dx: f64, dy: f64) -> Self {
+        Self { dx, dy, stretch: [0.0; 4] }
+    }
+
+    pub fn has_stretch(&self) -> bool {
+        self.stretch.iter().any(|s| s.abs() > 1e-9)
+    }
+
+    /// Where to cut, from the registration origin, for a cut meant at (u, v).
+    pub fn apply(&self, u: f64, v: f64) -> (f64, f64) {
+        let [xx, xy, yx, yy] = self.stretch;
+        (u + self.dx + xx * u + xy * v, v + self.dy + yx * u + yy * v)
+    }
+
+    /// The same for a point in page coordinates.
+    pub fn apply_on_page(&self, marks: &RegMarks, x: f64, y: f64) -> (f64, f64) {
+        let (u, v) = self.apply(x - marks.x, y - marks.y);
+        (u + marks.x, v + marks.y)
+    }
+}
+
+/// Express page-coordinate paths relative to the registration origin, with the calibration applied.
+pub fn to_cutter_coords(paths: &[Path], marks: &RegMarks, correction: &Correction) -> Result<Vec<Path>, OutOfBounds> {
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
         let mut converted = Vec::with_capacity(path.len());
         for &(x, y) in path {
-            let (cx, cy) = (x - marks.x + offset_x, y - marks.y + offset_y);
+            let (cx, cy) = correction.apply(x - marks.x, y - marks.y);
             if cx < -1e-6 || cy < -1e-6 || cx > marks.width + 1e-6 || cy > marks.height + 1e-6 {
-                return Err(OutOfBounds { x: x + offset_x, y: y + offset_y });
+                return Err(OutOfBounds { x: cx + marks.x, y: cy + marks.y });
             }
             converted.push((cx, cy));
         }
@@ -201,11 +235,11 @@ mod tests {
     fn cutter_coordinates_start_at_the_square() {
         let l = compute_layout(&LayoutSettings::default()).unwrap();
         let paths = sheet_cut_paths(&l, &[0], 1, 0.0);
-        let c = to_cutter_coords(&paths, &l.marks, 0.5, -0.25).unwrap();
+        let c = to_cutter_coords(&paths, &l.marks, &Correction::shift(0.5, -0.25)).unwrap();
         let (x, y) = c[0][0];
         let slot = l.slots[0];
         assert!((x - (slot.trim.x + 31.5 - l.marks.x + 0.5)).abs() < 1e-9);
         assert!((y - (slot.trim.y - l.marks.y - 0.25)).abs() < 1e-9);
-        assert!(to_cutter_coords(&paths, &l.marks, -50.0, 0.0).is_err());
+        assert!(to_cutter_coords(&paths, &l.marks, &Correction::shift(-50.0, 0.0)).is_err());
     }
 }

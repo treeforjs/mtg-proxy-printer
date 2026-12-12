@@ -8,6 +8,8 @@ use craft_ui::{EmptyState, Tip, Tokens, Variant};
 use super::App;
 use super::commands::Mode;
 use super::thumbs::Thumb;
+use crate::calibration;
+use crate::cutpaths::Correction;
 use crate::cutter::gpgl::Mat;
 use crate::layout::{CARD_SIZES, LayoutSettings, Orientation, PAPER_SIZES};
 use crate::printing::{MEDIA_TYPES, Quality};
@@ -32,11 +34,33 @@ fn note(ui: &mut Ui, text: &str, t: &Tokens) {
     ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
 }
 
-fn warning(ui: &mut Ui, text: &str, t: &Tokens) {
+pub(super) fn warning(ui: &mut Ui, text: &str, t: &Tokens) {
     ui.horizontal_top(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
         craft_ui::icons::paint(ui, r, "triangle-alert", t.warning);
         ui.add(egui::Label::new(RichText::new(text).size(type_size::SMALL).color(t.text)).wrap());
+    });
+}
+
+/// One row per target: where its slits crossed the X and Y rulers.
+fn reading(v: &mut f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(v).range(-4.0..=4.0).speed(0.05).min_decimals(2).max_decimals(2)
+}
+
+fn readings_table(ui: &mut Ui, readings: &mut [(f64, f64); 5], t: &Tokens) {
+    egui::Grid::new("calibration_readings").num_columns(3).spacing(vec2(space::SM, space::XS)).show(ui, |ui| {
+        let head = |text: &str| RichText::new(text).size(type_size::SMALL).color(t.text_muted);
+        ui.label(head("Target"));
+        ui.label(head("X, mm"));
+        ui.label(head("Y, mm"));
+        ui.end_row();
+        for (i, (name, r)) in calibration::TARGET_NAMES.iter().zip(readings.iter_mut()).enumerate() {
+            ui.label(RichText::new(format!("{} {name}", i + 1)).size(type_size::BODY).color(t.text_muted));
+            let size = vec2(64.0, t.control_height());
+            ui.add_sized(size, reading(&mut r.0)).on_hover_text("Positive: the slit crossed right of zero.");
+            ui.add_sized(size, reading(&mut r.1)).on_hover_text("Positive: the slit crossed below zero.");
+            ui.end_row();
+        }
     });
 }
 
@@ -59,23 +83,30 @@ impl App {
 
     fn cards_panel(&mut self, ui: &mut Ui, t: &Tokens) {
         let now = ui.input(|i| i.time);
-        let Some(doc) = self.docs.get_mut(self.active) else { return };
-        let total = doc.project.total_cards();
+        let Some(doc) = self.docs.get(self.active) else { return };
+        let (total, sheets) = (doc.project.total_cards(), doc.sheets());
         ui.horizontal(|ui| {
             craft_ui::panel_header(ui, "Cards");
             if total > 0 {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let sheets = doc.sheets();
                     let text = format!("{total} cards, {sheets} {}", if sheets == 1 { "sheet" } else { "sheets" });
                     ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
                 });
             }
         });
+        self.search_field(ui, t);
+        ui.add_space(space::SM);
+        if self.search.active() {
+            self.search_results(ui, t);
+            return;
+        }
+        let Some(doc) = self.docs.get_mut(self.active) else { return };
         if doc.project.cards.is_empty() {
             let e = EmptyState {
                 icon: Some("clipboard-paste"),
                 title: "Start with a deck list",
-                body: "Paste a list like 4 Lightning Bolt and the card images come from Scryfall. You can also drop image files here.",
+                body: "Paste a list, or a Moxfield, Cube Cobra or Scryfall link, and the card images come from Scryfall. \
+                       You can also search above or drop image files here.",
                 action: None,
             };
             craft_ui::empty_state(ui, &e);
@@ -317,6 +348,7 @@ impl App {
                 ui.checkbox(&mut self.dry_run, "Dry run").on_hover_text("Go through a cut without a cutter, to try the app out.");
             });
         });
+        let bleed = self.doc().map(|d| d.project.layout.bleed_mm).unwrap_or_else(|| LayoutSettings::default().bleed_mm);
         let s = &mut self.settings.cut;
         craft_ui::section(ui, "blade", "Blade", true, |ui| {
             row(ui, "Blade", t, |ui| {
@@ -355,8 +387,16 @@ impl App {
             changed |=
                 row(ui, "Across", t, |ui| ui.add(mm(&mut s.offset_x_mm, -5.0..=5.0, 0.01))).on_hover_text("Positive moves cuts right.").changed();
             changed |= row(ui, "Down", t, |ui| ui.add(mm(&mut s.offset_y_mm, -5.0..=5.0, 0.01))).on_hover_text("Positive moves cuts down.").changed();
+            let correction = s.correction();
+            if correction.has_stretch() {
+                let stretch = Correction { dx: 0.0, dy: 0.0, ..correction };
+                note(ui, &format!("Also corrects for the sheet feed: {}.", calibration::describe(&stretch)), t);
+            }
+            if correction != Correction::default() && craft_ui::button(ui, "Reset calibration", Variant::Ghost).clicked() {
+                self.pending.push("cut.reset_calibration".into());
+            }
             ui.add_space(space::XS);
-            note(ui, "To measure them, print the calibration sheet, cut it, and enter where the slits cross the rulers.", t);
+            note(ui, "To measure, print the calibration sheet and cut it. At each numbered target, read the tick each slit crosses.", t);
             // The icon button is taller than the buttons: centre them all on one line.
             let row_size = egui::vec2(ui.available_width(), t.density.tool_size());
             ui.allocate_ui_with_layout(row_size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -370,13 +410,27 @@ impl App {
                     self.pending.push("cut.calibration_pdf".into());
                 }
             });
-            row(ui, "X reading", t, |ui| ui.add(egui::DragValue::new(&mut self.readings.0).range(-4.0..=4.0).speed(0.05).max_decimals(2)));
-            row(ui, "Y reading", t, |ui| ui.add(egui::DragValue::new(&mut self.readings.1).range(-4.0..=4.0).speed(0.05).max_decimals(2)));
-            ui.add_enabled_ui(self.readings != (0.0, 0.0), |ui| {
+            readings_table(ui, &mut self.readings, t);
+            ui.add_enabled_ui(self.readings.iter().any(|r| *r != (0.0, 0.0)), |ui| {
                 if craft_ui::button(ui, "Apply readings", Variant::Secondary).clicked() {
                     self.pending.push("cut.apply_readings".into());
                 }
             });
+            if let Some(fit) = &self.last_fit {
+                let left = fit.leftover_mm;
+                if left > bleed {
+                    warning(
+                        ui,
+                        &format!(
+                            "The targets disagree by up to {left:.2} mm that no correction explains, more than the {bleed:.2} mm bleed. \
+                             Cards may show thin white edges. Check the readings, and that the sheet sits flat and square on the mat."
+                        ),
+                        t,
+                    );
+                } else {
+                    note(ui, &format!("The targets agree to within {left:.2} mm after correcting, inside the {bleed:.2} mm bleed."), t);
+                }
+            }
         });
         craft_ui::section(ui, "advanced", "Advanced", false, |ui| {
             changed |= row(ui, "Blade offset", t, |ui| ui.add(mm(&mut s.blade_offset_mm, 0.0..=2.0, 0.01)))

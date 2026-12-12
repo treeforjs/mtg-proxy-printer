@@ -307,8 +307,7 @@ pub enum Progress {
 /// Cut one sheet: set up the mat and blade, read the registration marks, cut, go home.
 pub fn run_job<T: Transport>(transport: T, job: &CutJob, cancel: &AtomicBool, mut progress: impl FnMut(Progress)) -> Result<(), CutterError> {
     let s = &job.settings;
-    let paths =
-        crate::cutpaths::to_cutter_coords(&job.paths, &job.marks, s.offset_x_mm, s.offset_y_mm).map_err(|e| CutterError::Io(e.to_string()))?;
+    let paths = crate::cutpaths::to_cutter_coords(&job.paths, &job.marks, &s.correction()).map_err(|e| CutterError::Io(e.to_string()))?;
     let stream = gpgl::encode(&gpgl::path_commands(&paths));
 
     let mut c = Cameo::new(transport);

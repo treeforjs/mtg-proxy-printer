@@ -5,9 +5,9 @@ use std::sync::atomic::AtomicBool;
 
 use crate::cutter::{self, CutJob, DryRunTransport, Progress, UsbTransport};
 use crate::layout::{LayoutSettings, compute_layout, paper_size};
-use crate::project::{self, CardEntry, Project};
+use crate::project::{self, Project};
 use crate::settings::Settings;
-use crate::{cutpaths, deck, pdf, printing, scryfall};
+use crate::{cutpaths, pdf, printing, scryfall};
 
 pub const USAGE: &str = "\
 MTG Proxy Printer: print card proxies and cut them out on a Silhouette Cameo.
@@ -15,14 +15,21 @@ MTG Proxy Printer: print card proxies and cut them out on a Silhouette Cameo.
 Usage:
   mtg-proxy-printer [PROJECT.mtgproxy]       Open the app
   mtg-proxy-printer devices                  List cutters and printers
-  mtg-proxy-printer import DECK.txt OUT.mtgproxy
-                                             Look up a deck list on Scryfall and save a project
+  mtg-proxy-printer import LIST|LINK OUT.mtgproxy
+                                             Look up a deck list or CSV card list file, or a deck
+                                             link (Moxfield, Archidekt, MTGGoldfish, Deckstats,
+                                             TappedOut, AetherHub, Scryfall, Cube Cobra), and
+                                             save a project
   mtg-proxy-printer pdf PROJECT OUT.pdf      Write the print sheets
   mtg-proxy-printer print PROJECT            Print the sheets at 100%
   mtg-proxy-printer cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                              Cut one printed sheet (sheets count from 1)
   mtg-proxy-printer calibration-pdf OUT.pdf [--paper letter|a4|legal]
   mtg-proxy-printer cut-calibration [--paper letter|a4|legal] [--dry-run]
+  mtg-proxy-printer calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
+                                             Enter where the slits crossed the rulers at
+                                             targets 1 to 5 (right and down are positive)
+  mtg-proxy-printer calibrate --reset        Forget the calibration
   mtg-proxy-printer --help | --version
 
 Blade, printer and calibration settings are shared with the app.";
@@ -31,7 +38,21 @@ Blade, printer and calibration settings are shared with the app.";
 pub fn is_command(args: &[String]) -> bool {
     matches!(
         args.first().map(String::as_str),
-        Some("devices" | "import" | "pdf" | "print" | "cut" | "calibration-pdf" | "cut-calibration" | "--help" | "-h" | "help" | "--version" | "-V")
+        Some(
+            "devices"
+                | "import"
+                | "pdf"
+                | "print"
+                | "cut"
+                | "calibration-pdf"
+                | "cut-calibration"
+                | "calibrate"
+                | "--help"
+                | "-h"
+                | "help"
+                | "--version"
+                | "-V"
+        )
     )
 }
 
@@ -103,7 +124,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         "devices" => devices(),
         "import" => {
             let a = Args::parse(&rest, &[]);
-            import(Path::new(a.arg(0, "the deck list")?), Path::new(a.arg(1, "the project file to write")?))
+            import(a.arg(0, "the deck list or link")?, Path::new(a.arg(1, "the project file to write")?))
         }
         "pdf" => {
             let a = Args::parse(&rest, &[]);
@@ -145,6 +166,12 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let layout = compute_layout(&calibration_layout(a.value("--paper"))?).map_err(|e| e.to_string())?;
             cut(&project::calibration_job(&layout, &Settings::load().cut), a.flag("--dry-run"))
         }
+        "calibrate" => {
+            let a = Args::parse(&rest, &["--paper"]);
+            a.unknown_flags(&["--reset"])?;
+            let layout = compute_layout(&calibration_layout(a.value("--paper"))?).map_err(|e| e.to_string())?;
+            calibrate(&layout, &a.positional, a.flag("--reset"))
+        }
         other => Err(format!("Unknown command {other}.\n\n{USAGE}")),
     }
 }
@@ -155,6 +182,31 @@ fn calibration_layout(paper: Option<&str>) -> Result<LayoutSettings, String> {
         return Err(format!("Unknown paper {paper}. Use letter, a4 or legal."));
     }
     Ok(LayoutSettings { paper: paper.into(), ..Default::default() })
+}
+
+/// Fold a calibration sheet's readings into the saved calibration.
+fn calibrate(layout: &crate::layout::PageLayout, readings: &[String], reset: bool) -> Result<(), String> {
+    let mut settings = Settings::load();
+    let correction = if reset {
+        cutpaths::Correction::default()
+    } else {
+        let pair = |s: &String| -> Result<(f64, f64), String> {
+            let bad = || format!("Readings look like 0.5,-0.25 (X then Y). Couldn't read {s}.");
+            let (x, y) = s.split_once(',').ok_or_else(bad)?;
+            Ok((x.trim().parse().map_err(|_| bad())?, y.trim().parse().map_err(|_| bad())?))
+        };
+        if readings.len() != crate::calibration::TARGET_NAMES.len() {
+            return Err(format!("Give a reading for each of the 5 targets, in the order they're numbered.\n\n{USAGE}"));
+        }
+        let readings = readings.iter().map(pair).collect::<Result<Vec<_>, _>>()?;
+        let fit = crate::calibration::fit_readings(layout, &settings.cut.correction(), &readings)?;
+        println!("The targets agree to within {:.2} mm after correcting.", fit.leftover_mm);
+        fit.correction
+    };
+    settings.cut.set_correction(&correction);
+    settings.save().map_err(|e| format!("Couldn't save settings: {e}"))?;
+    println!("Calibration: {}.", crate::calibration::describe(&correction));
+    Ok(())
 }
 
 fn title_of(path: &Path) -> String {
@@ -185,36 +237,32 @@ fn devices() -> Result<(), String> {
     Ok(())
 }
 
-fn import(deck_path: &Path, out: &Path) -> Result<(), String> {
-    let text = std::fs::read_to_string(deck_path).map_err(|e| format!("Couldn't open {}: {e}", deck_path.display()))?;
-    let parsed = deck::parse(&text);
-    for (n, line) in &parsed.skipped {
+fn import(source: &str, out: &Path) -> Result<(), String> {
+    let text = if crate::import::detect(source).is_some() || crate::import::looks_like_link(source) {
+        source.to_owned()
+    } else {
+        crate::import::read_list_file(Path::new(source)).map_err(|e| e.to_string())?
+    };
+    let mut client = scryfall::Client::new();
+    let mut last = String::new();
+    let mut progress = |line: String, _: Option<f32>| {
+        // Downloads report one line per card; the rest only when the step changes.
+        if line != last {
+            eprintln!("{line}");
+            last = line;
+        }
+    };
+    let got = crate::import::gather(&text, &mut client, &mut progress, &|| false).map_err(|e| e.to_string())?;
+    for (n, line) in &got.skipped {
         eprintln!("Skipped line {n}: {line}");
     }
-    let mut client = scryfall::Client::new();
-    let (found, missing) = client.resolve(&parsed.cards, |done, total| eprintln!("Looking up cards {done}/{total}")).map_err(|e| e.to_string())?;
-    let mut project = Project::default();
-    for f in &found {
-        let Some(line) = parsed.cards.get(f.line) else { continue };
-        for face in &f.faces {
-            eprintln!("Downloading {}", face.name);
-            let image = client.image(face).map_err(|e| e.to_string())?;
-            project.cards.push(CardEntry {
-                name: face.name.clone(),
-                image,
-                copies: line.count,
-                set: Some(face.set.clone()),
-                number: Some(face.number.clone()),
-            });
-        }
+    for name in &got.missing {
+        eprintln!("Not found on Scryfall: {name}");
     }
-    for i in &missing {
-        if let Some(l) = parsed.cards.get(*i) {
-            eprintln!("Not found on Scryfall: {}", l.name);
-        }
-    }
+    let project = Project { cards: got.entries, ..Project::default() };
     project.save(out).map_err(|e| e.to_string())?;
-    println!("Saved {} cards to {}", project.total_cards(), out.display());
+    let from = got.title.map(|t| format!(" from {t}")).unwrap_or_default();
+    println!("Saved {} cards{from} to {}", project.total_cards(), out.display());
     Ok(())
 }
 
@@ -301,5 +349,14 @@ mod tests {
     fn dry_run_calibration_cut_succeeds() {
         assert_eq!(run(&s(&["cut-calibration", "--paper", "a4", "--dry-run"])), 0);
         assert_eq!(run(&s(&["cut-calibration", "--paper", "tabloid"])), 1);
+    }
+
+    #[test]
+    fn calibrate_checks_its_readings() {
+        // Each of these stops before the settings are touched.
+        assert_eq!(run(&s(&["calibrate", "0.5,0"])), 1);
+        assert_eq!(run(&s(&["calibrate", "a,b", "0,0", "0,0", "0,0", "0,0"])), 1);
+        assert_eq!(run(&s(&["calibrate", "-4,0", "4,0", "0,0", "-4,0", "4,0"])), 1, "too far apart to be printer error");
+        assert_eq!(run(&s(&["calibrate", "--paper", "tabloid", "--reset"])), 1);
     }
 }

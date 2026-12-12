@@ -1,0 +1,1253 @@
+//! Card lists from links and files: decks on Moxfield, Archidekt, MTGGoldfish, Deckstats,
+//! TappedOut, AetherHub and Scryfall, Cube Cobra cubes, Scryfall searches and single cards, and
+//! CSV card lists from any of the usual apps. Each becomes deck lines, which the Scryfall client
+//! then finds as usual, so a link, a file and a pasted list behave the same from there on.
+//!
+//! The sites' formats follow what they answered in 2026 (see mtg_parser's recorded responses).
+//! MTGGoldfish, Deckstats and AetherHub sit behind Cloudflare, which may turn the app away: then
+//! the message says to use the site's own export and paste that.
+
+use serde_json::Value;
+
+use crate::deck::{self, DeckLine, MAX_COPIES};
+use crate::project::CardEntry;
+use crate::scryfall::{Client, Face, Http, Raw, ScryfallError, SearchCard};
+
+const SCRYFALL_DECKS: &str = "https://api.scryfall.com/decks/";
+const MOXFIELD_DECKS: &str = "https://api.moxfield.com/v2/decks/all/";
+const CUBECOBRA_CUBES: &str = "https://cubecobra.com/cube/api/cubeJSON/";
+const ARCHIDEKT_DECKS: &str = "https://archidekt.com/api/decks/";
+const MTGGOLDFISH_DECKS: &str = "https://www.mtggoldfish.com/deck/component";
+const DECKSTATS_DECKS: &str = "https://deckstats.net/decks/";
+const TAPPEDOUT_WIDGET: &str = "https://tappedout.net/api/deck/widget/";
+const AETHERHUB_DECKS: &str = "https://aetherhub.com/Deck/";
+const AETHERHUB_JSON: &str = "https://aetherhub.com/Deck/FetchMtgaDeckJson";
+/// Card list files the app reads: CSV exports, and deck lists saved as text.
+pub const LIST_EXTENSIONS: [&str; 4] = ["csv", "tsv", "txt", "dec"];
+/// Bigger than any card list: a file this size is something else.
+const MAX_LIST_BYTES: u64 = 8 * 1024 * 1024;
+/// The most cards a search link may bring in at once.
+pub const SEARCH_LIMIT: usize = 500;
+
+/// What to say about a link from a site the app can't read.
+pub const UNSUPPORTED_LINK: &str = "Links from that site aren't supported. Use Moxfield, Archidekt, MTGGoldfish, Deckstats, TappedOut, \
+     AetherHub, Cube Cobra or Scryfall, or export the deck as text or CSV and paste it.";
+
+const MOXFIELD_REFUSED: &str = "Moxfield didn't let the app download this deck. \
+     In Moxfield, use Export on the deck to copy it as text, then paste the list here instead.";
+
+/// A link the app knows how to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Link {
+    ScryfallDeck(String),
+    ScryfallSearch(String),
+    ScryfallCard {
+        set: String,
+        number: String,
+    },
+    Moxfield(String),
+    CubeCobra(String),
+    Archidekt(String),
+    MtgGoldfish(String),
+    Deckstats {
+        user: String,
+        deck: String,
+    },
+    TappedOut(String),
+    /// The path after /Deck/: a name like "mono-red-aggro-123", or Public/123.
+    AetherHub(String),
+}
+
+impl Link {
+    /// What the link points at, in a few words.
+    pub fn describe(&self) -> String {
+        match self {
+            Link::ScryfallDeck(_) => "Scryfall deck".into(),
+            Link::ScryfallSearch(q) => format!("Scryfall search for \u{201c}{q}\u{201d}"),
+            Link::ScryfallCard { set, number } => format!("Scryfall card {} {number}", set.to_ascii_uppercase()),
+            Link::Moxfield(_) => "Moxfield deck".into(),
+            Link::CubeCobra(_) => "Cube Cobra cube".into(),
+            Link::Archidekt(_) => "Archidekt deck".into(),
+            Link::MtgGoldfish(_) => "MTGGoldfish deck".into(),
+            Link::Deckstats { .. } => "Deckstats deck".into(),
+            Link::TappedOut(_) => "TappedOut deck".into(),
+            Link::AetherHub(_) => "AetherHub deck".into(),
+        }
+    }
+
+    fn site(&self) -> &'static str {
+        match self {
+            Link::ScryfallDeck(_) | Link::ScryfallSearch(_) | Link::ScryfallCard { .. } => "Scryfall",
+            Link::Moxfield(_) => "Moxfield",
+            Link::CubeCobra(_) => "Cube Cobra",
+            Link::Archidekt(_) => "Archidekt",
+            Link::MtgGoldfish(_) => "MTGGoldfish",
+            Link::Deckstats { .. } => "Deckstats",
+            Link::TappedOut(_) => "TappedOut",
+            Link::AetherHub(_) => "AetherHub",
+        }
+    }
+}
+
+/// What a link held.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Imported {
+    /// The deck or cube's name, when the site has one.
+    pub title: Option<String>,
+    pub cards: Vec<DeckLine>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportError(pub String);
+
+impl std::fmt::Display for ImportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ImportError {}
+
+impl From<ScryfallError> for ImportError {
+    fn from(e: ScryfallError) -> Self {
+        ImportError(e.0)
+    }
+}
+
+fn err<T>(message: impl Into<String>) -> Result<T, ImportError> {
+    Err(ImportError(message.into()))
+}
+
+fn is_uuid(s: &str) -> bool {
+    let groups: Vec<&str> = s.split('-').collect();
+    groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn is_number(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 20 && s.chars().all(|c| c.is_ascii_digit())
+}
+
+fn is_slug(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Undo %XX escapes (and + for space in queries). Broken escapes stay as they are.
+fn percent_decode(s: &str, plus_is_space: bool) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        let hex = |j: usize| bytes.get(j).and_then(|c| (*c as char).to_digit(16));
+        match (b, hex(i + 1), hex(i + 2)) {
+            (b'%', Some(hi), Some(lo)) => {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+            }
+            (b'+', _, _) if plus_is_space => {
+                out.push(b' ');
+                i += 1;
+            }
+            _ => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    query.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| percent_decode(v, true))
+}
+
+/// Recognise a pasted link. Anything else (a deck list, say) is None.
+pub fn detect(text: &str) -> Option<Link> {
+    let s = text.trim();
+    if s.is_empty() || s.contains(char::is_whitespace) {
+        return None;
+    }
+    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://")).unwrap_or(s);
+    let rest = rest.split('#').next().unwrap_or(rest);
+    let (location, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let mut parts = location.split('/').filter(|p| !p.is_empty());
+    let host = parts.next()?.to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    let path: Vec<&str> = parts.collect();
+    match (host, path.as_slice()) {
+        ("scryfall.com", [user, "decks", id, ..]) if user.starts_with('@') && is_uuid(id) => Some(Link::ScryfallDeck(id.to_ascii_lowercase())),
+        ("scryfall.com", ["search", ..]) => query_param(query, "q").map(|q| q.trim().to_owned()).filter(|q| !q.is_empty()).map(Link::ScryfallSearch),
+        ("scryfall.com", ["card", set, number, ..]) if is_slug(set) => {
+            Some(Link::ScryfallCard { set: set.to_ascii_lowercase(), number: percent_decode(number, false) })
+        }
+        ("moxfield.com", ["decks", id, ..]) if is_slug(id) => Some(Link::Moxfield((*id).to_owned())),
+        // Cube pages are /cube/<page>/<id>; /c/<id> is the short form. /cube/deck/… is a drafted deck.
+        ("cubecobra.com", ["cube", page, id, ..]) if *page != "deck" && is_slug(id) => Some(Link::CubeCobra((*id).to_owned())),
+        ("cubecobra.com", ["c", id, ..]) if is_slug(id) => Some(Link::CubeCobra((*id).to_owned())),
+        ("archidekt.com", ["decks", id, ..]) if is_number(id) => Some(Link::Archidekt((*id).to_owned())),
+        ("mtggoldfish.com", ["deck", id, ..] | ["deck", "download" | "arena_download", id, ..]) if is_number(id) => {
+            Some(Link::MtgGoldfish((*id).to_owned()))
+        }
+        // Deck pages are /decks/<user>/<number>-<name>/, older ones /decks/<user>/<number>/.
+        ("deckstats.net", ["decks", user, deck, ..])
+            if is_number(user)
+                && deck.split('-').next().is_some_and(is_number)
+                && deck.chars().all(|c| c.is_ascii_alphanumeric() || "-_%.".contains(c)) =>
+        {
+            Some(Link::Deckstats { user: (*user).to_owned(), deck: (*deck).to_owned() })
+        }
+        ("tappedout.net", ["mtg-decks", slug, ..]) if is_slug(slug) && *slug != "search" => Some(Link::TappedOut((*slug).to_owned())),
+        ("aetherhub.com", [d, rest @ ..])
+            if d.eq_ignore_ascii_case("deck")
+                && !rest.is_empty()
+                && rest.len() <= 2
+                && rest.iter().all(|p| is_slug(p))
+                && !rest.iter().any(|p| p.eq_ignore_ascii_case("FetchMtgaDeckJson") || p.eq_ignore_ascii_case("MyDecks")) =>
+        {
+            Some(Link::AetherHub(rest.join("/")))
+        }
+        _ => None,
+    }
+}
+
+/// A single web address, supported or not.
+pub fn looks_like_link(text: &str) -> bool {
+    let s = text.trim();
+    !s.contains(char::is_whitespace) && (s.starts_with("http://") || s.starts_with("https://") || s.starts_with("www."))
+}
+
+/// Download what a link points at. `progress` gets short status lines.
+pub fn fetch<H: Http>(link: &Link, client: &mut Client<H>, progress: &mut dyn FnMut(String)) -> Result<Imported, ImportError> {
+    let imported = match link {
+        Link::ScryfallDeck(id) => {
+            progress("Downloading the Scryfall deck".into());
+            let (status, body) = client.get_raw(&format!("{SCRYFALL_DECKS}{id}/export/csv"), &[])?;
+            match status {
+                200..=299 => card_list_csv(&String::from_utf8_lossy(&body))
+                    .ok_or_else(|| ImportError("Scryfall's deck export changed and couldn't be read. Paste the deck list instead.".into()))?,
+                404 => return err("That Scryfall deck wasn't found. Check the link, and that the deck is public."),
+                s => return err(answered("Scryfall", s)),
+            }
+        }
+        Link::ScryfallSearch(q) => {
+            progress(format!("Searching Scryfall for {q}"));
+            let mut page = client.search(q, false)?;
+            if page.total > SEARCH_LIMIT {
+                return err(format!(
+                    "That search finds {} cards. Narrow it to {SEARCH_LIMIT} or fewer, or pick cards from the search in the Cards panel.",
+                    page.total
+                ));
+            }
+            let mut cards: Vec<DeckLine> = Vec::new();
+            loop {
+                cards.extend(page.cards.iter().map(search_line));
+                match page.next.take() {
+                    Some(next) if cards.len() < SEARCH_LIMIT => {
+                        progress(format!("Searching Scryfall ({} of {} cards)", cards.len(), page.total));
+                        page = client.search_more(&next)?;
+                    }
+                    _ => break,
+                }
+            }
+            Imported { title: None, cards }
+        }
+        Link::ScryfallCard { set, number } => {
+            let name = format!("{} {number}", set.to_ascii_uppercase());
+            Imported { title: None, cards: vec![DeckLine { count: 1, name, set: Some(set.clone()), number: Some(number.clone()), id: None }] }
+        }
+        Link::Moxfield(id) => {
+            progress("Downloading the Moxfield deck".into());
+            let (status, body) = client.get_raw(&format!("{MOXFIELD_DECKS}{id}"), &[])?;
+            match status {
+                200..=299 => {}
+                404 => return err("That Moxfield deck wasn't found. Check the link, and that the deck is public or unlisted."),
+                401 | 403 | 503 => return err(MOXFIELD_REFUSED),
+                429 => return err("Moxfield asked us to slow down. Wait a minute and try again."),
+                s => return err(answered("Moxfield", s)),
+            }
+            // A challenge page instead of JSON means the same as a refusal.
+            let v: Value = serde_json::from_slice(&body).map_err(|_| ImportError(MOXFIELD_REFUSED.into()))?;
+            moxfield_deck(&v)
+        }
+        Link::CubeCobra(id) => {
+            progress("Downloading the Cube Cobra cube".into());
+            let (status, body) = client.get_raw(&format!("{CUBECOBRA_CUBES}{id}"), &[])?;
+            match status {
+                200..=299 => {}
+                404 => return err("That Cube Cobra cube wasn't found. Check the link, and that the cube is public."),
+                429 => return err("Cube Cobra asked us to slow down. Wait a minute and try again."),
+                s => return err(answered("Cube Cobra", s)),
+            }
+            let v: Value = serde_json::from_slice(&body).map_err(|_| ImportError("Cube Cobra sent a cube that couldn't be read.".into()))?;
+            cubecobra_cube(&v)
+        }
+        Link::Archidekt(id) => {
+            progress("Downloading the Archidekt deck".into());
+            let body = site_get(client, link, &Raw::get(&format!("{ARCHIDEKT_DECKS}{id}/")))?;
+            archidekt_deck(&json_of(link, &body)?)
+        }
+        Link::MtgGoldfish(id) => {
+            progress("Downloading the MTGGoldfish deck".into());
+            // The deck table the deck page loads for itself.
+            let query = [("id", id.as_str())];
+            let req = Raw::get(MTGGOLDFISH_DECKS).query(&query).page().headers(&[("X-Requested-With", "XMLHttpRequest")]);
+            let body = site_get(client, link, &req)?;
+            mtggoldfish_deck(&String::from_utf8_lossy(&body)).ok_or_else(|| unreadable(link))?
+        }
+        Link::Deckstats { user, deck } => {
+            progress("Downloading the Deckstats deck".into());
+            let body = site_get(client, link, &Raw::get(&format!("{DECKSTATS_DECKS}{user}/{deck}")).page())?;
+            deckstats_deck(&String::from_utf8_lossy(&body)).ok_or_else(|| unreadable(link))?
+        }
+        Link::TappedOut(slug) => {
+            progress("Downloading the TappedOut deck".into());
+            let query = [("deck", slug.as_str()), ("cols", "1")];
+            let req = Raw::get(TAPPEDOUT_WIDGET).query(&query).post_form("");
+            let body = site_get(client, link, &req)?;
+            tappedout_deck(&json_of(link, &body)?)
+        }
+        Link::AetherHub(path) => {
+            progress("Downloading the AetherHub deck".into());
+            let page = site_get(client, link, &Raw::get(&format!("{AETHERHUB_DECKS}{path}")).page())?;
+            let id = aetherhub_deck_id(&String::from_utf8_lossy(&page)).ok_or_else(|| unreadable(link))?;
+            let query = [("deckId", id.as_str()), ("langId", "0"), ("simple", "False")];
+            let req = Raw::get(AETHERHUB_JSON).query(&query);
+            let body = site_get(client, link, &req)?;
+            aetherhub_deck(&json_of(link, &body)?)
+        }
+    };
+    if imported.cards.is_empty() {
+        return err(format!("The {} has no cards in it.", link.describe()));
+    }
+    Ok(imported)
+}
+
+/// Whether a path looks like a card list file.
+pub fn is_list_file(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| LIST_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// A card list file's text.
+pub fn read_list_file(path: &std::path::Path) -> Result<String, ImportError> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let size = std::fs::metadata(path).map_err(|e| ImportError(format!("Couldn't open {name}: {e}")))?.len();
+    if size > MAX_LIST_BYTES {
+        return err(format!("{name} is too big to be a card list."));
+    }
+    let bytes = std::fs::read(path).map_err(|e| ImportError(format!("Couldn't read {name}: {e}")))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Cards ready to add, their images on disk.
+#[derive(Clone, Debug, Default)]
+pub struct Gathered {
+    /// The deck or cube's name, when it came from a link that has one.
+    pub title: Option<String>,
+    pub entries: Vec<CardEntry>,
+    /// Names Scryfall didn't know.
+    pub missing: Vec<String>,
+    /// Lines of a pasted list that weren't cards: (line number, text).
+    pub skipped: Vec<(usize, String)>,
+}
+
+/// A project entry for one downloaded face.
+pub fn entry_for(face: &Face, image: std::path::PathBuf, copies: u32) -> CardEntry {
+    CardEntry { name: face.name.clone(), image, copies, set: Some(face.set.clone()), number: Some(face.number.clone()) }
+}
+
+/// From pasted text (a supported link or a deck list) to card images on disk.
+/// `progress` gets a status line and, when known, how far along (0 to 1).
+pub fn gather<H: Http>(
+    text: &str,
+    client: &mut Client<H>,
+    progress: &mut dyn FnMut(String, Option<f32>),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Gathered, ImportError> {
+    let (title, lines, skipped) = if let Some(link) = detect(text) {
+        let imported = fetch(&link, client, &mut |s| progress(s, None))?;
+        (imported.title, imported.cards, Vec::new())
+    } else if looks_like_link(text) {
+        return err(UNSUPPORTED_LINK);
+    } else if let Some(imported) = card_list_csv(text) {
+        if imported.cards.is_empty() {
+            return err("That CSV file has no cards in it.");
+        }
+        (imported.title, imported.cards, Vec::new())
+    } else {
+        let parsed = deck::parse(text);
+        if parsed.cards.is_empty() {
+            return err("That list has no cards in it. Write one card per line, like 4 Lightning Bolt.");
+        }
+        (None, parsed.cards, parsed.skipped)
+    };
+    progress("Looking up cards on Scryfall".into(), None);
+    let (found, missing) =
+        client.resolve(&lines, |d, t| progress(format!("Looking up cards ({d} of {t})"), Some(d as f32 / t.max(1) as f32 * 0.2)))?;
+    let total: usize = found.iter().map(|f| f.faces.len()).sum();
+    let mut entries = Vec::new();
+    for f in &found {
+        let Some(line) = lines.get(f.line) else { continue };
+        for face in &f.faces {
+            if cancelled() {
+                return err("Stopped finding cards.");
+            }
+            progress(format!("Downloading {}", face.name), Some(0.2 + 0.8 * entries.len() as f32 / total.max(1) as f32));
+            entries.push(entry_for(face, client.image(face)?, line.count));
+        }
+    }
+    let missing = missing.iter().filter_map(|i| lines.get(*i)).map(|l| l.name.clone()).collect();
+    Ok(Gathered { title, entries, missing, skipped })
+}
+
+/// A deck site's answer, with the usual explanations for the usual failures.
+fn site_get<H: Http>(client: &mut Client<H>, link: &Link, req: &Raw) -> Result<Vec<u8>, ImportError> {
+    let site = link.site();
+    let (status, body) = client.send(req)?;
+    match status {
+        200..=299 => Ok(body),
+        404 => err(format!("That {} wasn't found. Check the link, and that the deck is public.", link.describe())),
+        // Cloudflare's checks for browsers answer 403 or 503.
+        401 | 403 | 503 => err(format!(
+            "{site} didn't let the app download this deck. On the deck's page, use {site}'s export to copy the list as text, \
+             then paste it here instead."
+        )),
+        429 => err(format!("{site} asked us to slow down. Wait a minute and try again.")),
+        s => err(answered(site, s)),
+    }
+}
+
+fn unreadable(link: &Link) -> ImportError {
+    let site = link.site();
+    ImportError(format!(
+        "{site} sent a page the app couldn't read; the site may have changed. Use {site}'s export to copy the deck as text, then paste it here."
+    ))
+}
+
+fn json_of(link: &Link, body: &[u8]) -> Result<Value, ImportError> {
+    serde_json::from_slice(body).map_err(|_| unreadable(link))
+}
+
+fn answered(site: &str, status: u16) -> String {
+    format!("{site} answered with an error ({status}). Try again in a little while.")
+}
+
+fn search_line(card: &SearchCard) -> DeckLine {
+    DeckLine { count: 1, name: card.name.clone(), set: Some(card.set.clone()), number: Some(card.number.clone()), id: Some(card.id.clone()) }
+}
+
+fn clamp_count(n: u64) -> u32 {
+    u32::try_from(n).unwrap_or(MAX_COPIES).clamp(1, MAX_COPIES)
+}
+
+fn text(v: Option<&Value>, key: &str) -> Option<String> {
+    v?.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+}
+
+/// Add a line, or more copies to an earlier line for the same printing.
+fn push_merged(cards: &mut Vec<DeckLine>, line: DeckLine) {
+    let same = |c: &&mut DeckLine| match (&c.id, &line.id) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => c.name == line.name && c.set == line.set && c.number == line.number,
+        _ => false,
+    };
+    match cards.iter_mut().find(|c| same(c)) {
+        Some(c) => c.count = (c.count + line.count).min(MAX_COPIES),
+        None => cards.push(line),
+    }
+}
+
+/// Rows of a CSV file split on `delimiter`: quoted fields, doubled quotes and line breaks
+/// inside quotes.
+fn csv_rows(text: &str, delimiter: char) -> Vec<Vec<String>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let (mut rows, mut row, mut field) = (Vec::new(), Vec::new(), String::new());
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quoted, c) {
+            (true, '"') if chars.peek() == Some(&'"') => {
+                field.push('"');
+                chars.next();
+            }
+            (true, '"') => quoted = false,
+            (true, c) => field.push(c),
+            (false, '"') => quoted = true,
+            (false, c) if c == delimiter => row.push(std::mem::take(&mut field)),
+            (false, '\r') => {}
+            (false, '\n') => {
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+            }
+            (false, c) => field.push(c),
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows.retain(|r: &Vec<String>| r.iter().any(|f| !f.trim().is_empty()));
+    rows
+}
+
+// What card-list columns are called in exports from Moxfield, Archidekt, Deckbox, ManaBox,
+// Dragon Shield, TCGplayer, Cube Cobra and Scryfall: lower case, with spaces for _ and -.
+// The first name found wins, so TCGplayer's "Simple Name" beats its decorated "Name".
+const NAME_COLUMNS: [&str; 5] = ["simple name", "name", "card name", "cardname", "card"];
+const COUNT_COLUMNS: [&str; 5] = ["count", "quantity", "qty", "amount", "copies"];
+const SET_CODE_COLUMNS: [&str; 4] = ["set code", "edition code", "setcode", "expansion code"];
+/// Sometimes a set code, sometimes the set's full name: used only when the value looks like a code.
+const SET_COLUMNS: [&str; 3] = ["set", "edition", "expansion"];
+const NUMBER_COLUMNS: [&str; 5] = ["collector number", "card number", "collector no", "cn", "number"];
+const ID_COLUMNS: [&str; 3] = ["scryfall id", "scryfallid", "scryfall uuid"];
+/// Rows whose board or section mentions "maybe" are left out, as is Cube Cobra's maybeboard.
+const BOARD_COLUMNS: [&str; 5] = ["section", "board", "category", "categories", "zone"];
+
+fn column_key(header: &str) -> String {
+    header.trim().to_lowercase().replace(['_', '-'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn looks_like_set_code(s: &str) -> bool {
+    (2..=6).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// The delimiter of a CSV file's header line: commas, semicolons (spreadsheets in many
+/// countries) or tabs. A single column uses tabs, so names with commas stay whole.
+fn csv_delimiter(header_line: &str) -> char {
+    let count = |d: char| header_line.matches(d).count();
+    let (commas, semis, tabs) = (count(','), count(';'), count('\t'));
+    if commas == 0 && semis == 0 {
+        '\t'
+    } else if semis > commas && semis >= tabs {
+        ';'
+    } else if tabs > commas {
+        '\t'
+    } else {
+        ','
+    }
+}
+
+/// A card list as CSV, from a deck site, a collection app or a spreadsheet: a header row with
+/// a name column, then a row per card. None when the text isn't one (a plain deck list, say).
+pub fn card_list_csv(text: &str) -> Option<Imported> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let header_line = text.lines().find(|l| !l.trim().is_empty())?;
+    let rows = csv_rows(text, csv_delimiter(header_line));
+    let (header, data) = rows.split_first()?;
+    let keys: Vec<String> = header.iter().map(|h| column_key(h)).collect();
+    let find = |names: &[&str]| names.iter().find_map(|n| keys.iter().position(|k| k == n));
+    let find_all = |names: &[&str]| names.iter().filter_map(|n| keys.iter().position(|k| k == n)).collect::<Vec<_>>();
+    let name_col = find(&NAME_COLUMNS)?;
+    let count_col = find(&COUNT_COLUMNS);
+    let (code_cols, loose_set_cols) = (find_all(&SET_CODE_COLUMNS), find_all(&SET_COLUMNS));
+    let (number_col, id_col) = (find(&NUMBER_COLUMNS), find(&ID_COLUMNS));
+    let board_cols = find_all(&BOARD_COLUMNS);
+    let maybe_col = keys.iter().position(|k| k == "maybeboard");
+    let mut cards = Vec::new();
+    for row in data {
+        let get = |c: usize| row.get(c).map(|s| s.trim()).filter(|s| !s.is_empty());
+        let maybe = board_cols.iter().filter_map(|c| get(*c)).any(|b| b.to_lowercase().contains("maybe"))
+            || maybe_col.and_then(get).is_some_and(|m| matches!(m.to_lowercase().as_str(), "true" | "yes" | "1"));
+        let Some(name) = get(name_col) else { continue };
+        if maybe {
+            continue;
+        }
+        let count = match count_col.and_then(get).map(|c| c.trim_end_matches(['x', 'X']).trim().parse::<u64>()) {
+            Some(Ok(0)) => continue,
+            Some(Ok(n)) => clamp_count(n),
+            _ => 1,
+        };
+        let set = code_cols
+            .iter()
+            .find_map(|c| get(*c))
+            .filter(|s| looks_like_set_code(s))
+            .or_else(|| if code_cols.is_empty() { loose_set_cols.iter().filter_map(|c| get(*c)).find(|s| looks_like_set_code(s)) } else { None })
+            .map(str::to_ascii_lowercase);
+        let line = DeckLine {
+            count,
+            name: name.to_owned(),
+            number: set.as_ref().and(number_col.and_then(get)).map(str::to_owned),
+            set,
+            id: id_col.and_then(get).filter(|i| is_uuid(i)).map(str::to_ascii_lowercase),
+        };
+        push_merged(&mut cards, line);
+    }
+    Some(Imported { title: None, cards })
+}
+
+/// A Moxfield deck, in the v2 shape (boards at the top) or v3 (under "boards").
+fn moxfield_deck(v: &Value) -> Imported {
+    const BOARDS: [&str; 4] = ["commanders", "companions", "mainboard", "sideboard"];
+    let mut cards = Vec::new();
+    let mut add = |entry: &Value| {
+        let card = entry.get("card");
+        let Some(name) = text(card, "name") else { return };
+        let count = entry.get("quantity").and_then(Value::as_u64).map_or(1, clamp_count);
+        let id = text(card, "scryfall_id").filter(|i| is_uuid(i));
+        push_merged(&mut cards, DeckLine { count, name, set: text(card, "set").map(|s| s.to_ascii_lowercase()), number: text(card, "cn"), id });
+    };
+    for board in BOARDS {
+        let entries = v.get("boards").and_then(|b| b.get(board)).and_then(|b| b.get("cards")).or_else(|| v.get(board));
+        let Some(entries) = entries.and_then(Value::as_object) else { continue };
+        for entry in entries.values() {
+            match entry.get("printingData").and_then(Value::as_array) {
+                Some(printings) => printings.iter().for_each(&mut add),
+                None => add(entry),
+            }
+        }
+    }
+    Imported { title: text(Some(v), "name"), cards }
+}
+
+/// An Archidekt deck: the cards in categories that count towards the deck, and the sideboard.
+/// Cards without a category are in the deck too.
+fn archidekt_deck(v: &Value) -> Imported {
+    let counted: Vec<String> = v
+        .get("categories")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let name = text(Some(c), "name")?;
+            let in_deck = c.get("includedInDeck").and_then(Value::as_bool).unwrap_or(false);
+            (in_deck || name.eq_ignore_ascii_case("sideboard")).then_some(name)
+        })
+        .collect();
+    let mut cards = Vec::new();
+    for entry in v.get("cards").and_then(Value::as_array).into_iter().flatten() {
+        let categories: Vec<&str> = entry.get("categories").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        if !categories.is_empty() && !categories.iter().any(|c| counted.iter().any(|k| k == c)) {
+            continue;
+        }
+        let card = entry.get("card");
+        let Some(name) = text(card.and_then(|c| c.get("oracleCard")), "name").or_else(|| text(card, "name")) else { continue };
+        let count = entry.get("quantity").and_then(Value::as_u64).map_or(1, clamp_count);
+        let set = text(card.and_then(|c| c.get("edition")), "editioncode").map(|s| s.to_ascii_lowercase());
+        let number = set.as_ref().and(text(card, "collectorNumber"));
+        push_merged(&mut cards, DeckLine { count, name, set, number, id: None });
+    }
+    Imported { title: text(Some(v), "name"), cards }
+}
+
+/// Undo HTML's character references: &amp;, &#39;, &#x27; and the like.
+fn html_unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(rest.get(..i).unwrap_or_default());
+        let after = rest.get(i + 1..).unwrap_or_default();
+        let entity = after.find(';').filter(|n| *n <= 10).and_then(|n| after.get(..n));
+        let ch = entity.and_then(|e| match e {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some(' '),
+            _ => {
+                let n = e.strip_prefix("#x").or_else(|| e.strip_prefix("#X")).map(|h| u32::from_str_radix(h, 16));
+                let n = n.or_else(|| e.strip_prefix('#').map(str::parse::<u32>));
+                n.and_then(Result::ok).and_then(char::from_u32)
+            }
+        });
+        match (ch, entity) {
+            (Some(c), Some(e)) => {
+                out.push(c);
+                rest = after.get(e.len() + 1..).unwrap_or_default();
+            }
+            _ => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The text of some HTML: tags dropped, references undone, space tidied.
+fn html_text(s: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in s.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    html_unescape(&out).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// An attribute's value in an HTML tag, quoted either way.
+fn html_attr(tag: &str, name: &str) -> Option<String> {
+    let mut search = tag;
+    while let Some(i) = search.find(name) {
+        let before = search.get(..i).and_then(|b| b.chars().last());
+        let after = search.get(i + name.len()..).unwrap_or_default();
+        if before.is_none_or(|c| c.is_whitespace())
+            && let Some(v) = after.strip_prefix('=')
+        {
+            let quote = v.chars().next().filter(|q| *q == '"' || *q == '\'')?;
+            let v = v.get(1..)?;
+            return v.find(quote).and_then(|end| v.get(..end)).map(html_unescape);
+        }
+        search = after;
+    }
+    None
+}
+
+/// Boards that aren't part of the deck.
+fn is_maybe_board(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.contains("maybe") || n.contains("acquire") || n.contains("wishlist") || n.contains("considering")
+}
+
+/// An MTGGoldfish deck table, as the deck page loads it: script that fills in HTML, with a row
+/// per card carrying data-card-name and data-card-quantity, and the set in data-card-id.
+fn mtggoldfish_deck(script: &str) -> Option<Imported> {
+    let html = script.replace("\\'", "'").replace("\\\"", "\"").replace("\\/", "/").replace("\\n", "\n");
+    let table = html.find("deck-view-deck-table").and_then(|i| html.get(i..))?;
+    let mut cards = Vec::new();
+    let mut skipping = false;
+    for row in table.split("<tr").skip(1) {
+        let (open, inner) = row.split_once('>').unwrap_or((row, ""));
+        if open.contains("deck-category-header") {
+            skipping = is_maybe_board(&html_text(inner.split("</tr>").next().unwrap_or_default()));
+            continue;
+        }
+        let Some(name) = html_attr(open, "data-card-name").filter(|n| !n.trim().is_empty()) else { continue };
+        if skipping {
+            continue;
+        }
+        let count = html_attr(open, "data-card-quantity").and_then(|q| q.trim().parse::<u64>().ok()).map_or(1, clamp_count);
+        let set = html_attr(inner, "data-card-id")
+            .and_then(|id| id.rsplit_once('[').and_then(|(_, s)| s.split_once(']')).map(|(s, _)| s.trim().to_ascii_lowercase()))
+            .filter(|s| looks_like_set_code(s));
+        push_merged(&mut cards, DeckLine { count, name: name.trim().to_owned(), set, number: None, id: None });
+    }
+    Some(Imported { title: None, cards })
+}
+
+/// A Deckstats deck page: its data sits in a JSON script tag, a printing per entry.
+fn deckstats_deck(page: &str) -> Option<Imported> {
+    let start = page.find("data-page=\"app\"")?;
+    let from = page.get(start..)?;
+    let json = from.get(from.find('>')? + 1..)?;
+    let json = json.get(..json.find("</script>")?)?;
+    let v: Value = serde_json::from_str(json.trim()).ok()?;
+    let props = v.get("props")?;
+    let mut cards = Vec::new();
+    for e in props.get("entries")?.as_array()? {
+        if text(Some(e), "zone").is_some_and(|z| is_maybe_board(&z)) {
+            continue;
+        }
+        let Some(name) = text(Some(e), "name") else { continue };
+        let printing = e.get("printing");
+        let set = text(printing, "set_abbr").map(|s| s.to_ascii_lowercase()).filter(|s| looks_like_set_code(s));
+        let line = DeckLine {
+            count: e.get("amount").and_then(Value::as_u64).map_or(1, clamp_count),
+            name,
+            number: set.as_ref().and(text(printing, "collector_number")),
+            set,
+            id: text(printing, "scryfall_id").filter(|i| is_uuid(i)).map(|i| i.to_ascii_lowercase()),
+        };
+        push_merged(&mut cards, line);
+    }
+    Some(Imported { title: text(props.get("deck"), "name"), cards })
+}
+
+/// TappedOut's deck widget: the boards as HTML, a heading and a list of "2x Name" each.
+fn tappedout_deck(v: &Value) -> Imported {
+    let board = v.get("board").and_then(Value::as_str).unwrap_or_default();
+    let mut cards = Vec::new();
+    for section in board.split("<h3").skip(1) {
+        let heading = html_text(section.split_once('>').map_or("", |(_, r)| r).split("</h3>").next().unwrap_or_default());
+        if is_maybe_board(&heading) {
+            continue;
+        }
+        for item in section.split("<li").skip(1).filter(|i| i.contains("tappedout-member")) {
+            let inner = item.split_once('>').map_or("", |(_, r)| r);
+            let count = inner.split_whitespace().next().and_then(|q| q.trim_end_matches(['x', 'X']).parse::<u64>().ok()).map_or(1, clamp_count);
+            let name = inner
+                .find("<a ")
+                .and_then(|i| inner.get(i..))
+                .and_then(|a| a.split_once('>'))
+                .map(|(_, r)| html_text(r.split("</a>").next().unwrap_or_default()));
+            let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
+            push_merged(&mut cards, DeckLine { count, name, set: None, number: None, id: None });
+        }
+    }
+    Imported { title: text(Some(v), "title"), cards }
+}
+
+/// The number AetherHub knows a deck by, from its page.
+fn aetherhub_deck_id(page: &str) -> Option<String> {
+    page.match_indices("data-deckid=\"").find_map(|(i, m)| {
+        let v = page.get(i + m.len()..)?;
+        let v = v.get(..v.find('"')?)?;
+        is_number(v).then(|| v.to_owned())
+    })
+}
+
+/// AetherHub's deck JSON: entries with a quantity are cards, those without head a section.
+fn aetherhub_deck(v: &Value) -> Imported {
+    let mut cards = Vec::new();
+    let mut skipping = false;
+    for e in v.get("convertedDeck").and_then(Value::as_array).into_iter().flatten() {
+        let name = text(Some(e), "name");
+        match (e.get("quantity").and_then(Value::as_u64).filter(|q| *q > 0), name) {
+            (None, Some(section)) => skipping = is_maybe_board(&section),
+            (Some(q), Some(name)) if !skipping => {
+                let set = text(Some(e), "set").map(|s| s.to_ascii_lowercase()).filter(|s| looks_like_set_code(s));
+                let number = set.as_ref().and(text(Some(e), "number"));
+                push_merged(&mut cards, DeckLine { count: clamp_count(q), name, set, number, id: None });
+            }
+            _ => {}
+        }
+    }
+    Imported { title: None, cards }
+}
+
+/// A Cube Cobra cube: the mainboard, one line per card with Scryfall's id.
+fn cubecobra_cube(v: &Value) -> Imported {
+    let cards_value = v.get("cards");
+    let board = cards_value.and_then(Value::as_array).or_else(|| cards_value.and_then(|c| c.get("mainboard")).and_then(Value::as_array));
+    let mut cards = Vec::new();
+    for c in board.into_iter().flatten() {
+        let details = c.get("details");
+        let id = text(Some(c), "cardID").or_else(|| text(details, "scryfall_id")).filter(|i| is_uuid(i)).map(|i| i.to_ascii_lowercase());
+        let name = text(details, "name").or_else(|| text(Some(c), "custom_name")).or_else(|| text(Some(c), "name"));
+        let Some(name) = name.or_else(|| id.as_ref().map(|i| format!("Card {i}"))) else { continue };
+        let line =
+            DeckLine { count: 1, name, set: text(details, "set").map(|s| s.to_ascii_lowercase()), number: text(details, "collector_number"), id };
+        push_merged(&mut cards, line);
+    }
+    Imported { title: text(Some(v), "name"), cards }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::cell::RefCell;
+
+    const BOLT: &str = "77c6fa74-5543-42ac-9ead-0e890b188e99";
+    const RING: &str = "1499d0f3-0c76-4b1c-95fb-a1fa5d7d2e6e";
+
+    #[test]
+    fn detects_supported_links() {
+        assert_eq!(detect("https://www.moxfield.com/decks/oEWXWHM5eEGMmopExLWRCA"), Some(Link::Moxfield("oEWXWHM5eEGMmopExLWRCA".into())));
+        assert_eq!(detect(" moxfield.com/decks/a-b_c/primer \n"), Some(Link::Moxfield("a-b_c".into())));
+        assert_eq!(detect("https://cubecobra.com/cube/list/vintagecube?view=spoiler"), Some(Link::CubeCobra("vintagecube".into())));
+        assert_eq!(detect("https://cubecobra.com/cube/overview/1fdv1"), Some(Link::CubeCobra("1fdv1".into())));
+        assert_eq!(detect("https://cubecobra.com/c/1fdv1"), Some(Link::CubeCobra("1fdv1".into())));
+        assert_eq!(detect("https://cubecobra.com/cube/deck/abc"), None, "a drafted deck isn't a cube");
+        assert_eq!(
+            detect("https://scryfall.com/@someone/decks/3E3F8810-6143-4036-A5A7-9C9F07A5E2E3/"),
+            Some(Link::ScryfallDeck("3e3f8810-6143-4036-a5a7-9c9f07a5e2e3".into()))
+        );
+        assert_eq!(
+            detect("https://scryfall.com/search?as=grid&q=t%3Agoblin+cmc%3C%3D2&order=name"),
+            Some(Link::ScryfallSearch("t:goblin cmc<=2".into()))
+        );
+        assert_eq!(
+            detect("https://scryfall.com/card/sld/1494%E2%98%85/sol-ring"),
+            Some(Link::ScryfallCard { set: "sld".into(), number: "1494\u{2605}".into() })
+        );
+        assert_eq!(detect("https://scryfall.com/search?q="), None);
+        assert_eq!(detect("4 Lightning Bolt"), None);
+        assert_eq!(detect("https://example.com/decks/x"), None);
+        assert_eq!(detect("https://www.moxfield.com/decks/x\n4 Lightning Bolt"), None, "a list that mentions a link is still a list");
+        assert!(looks_like_link(" https://archidekt.com/decks/1 "));
+        assert!(!looks_like_link("4 Lightning Bolt"));
+    }
+
+    #[test]
+    fn csv_handles_quotes_and_line_breaks() {
+        let rows = csv_rows("\u{feff}a,b,c\r\n\"Ezuri, Renegade Leader\",\"say \"\"hi\"\"\",\"two\nlines\"\n\n1,,3", ',');
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1], vec!["Ezuri, Renegade Leader", "say \"hi\"", "two\nlines"]);
+        assert_eq!(rows[2], vec!["1", "", "3"]);
+    }
+
+    #[test]
+    fn reads_scryfall_deck_exports() {
+        let csv = format!(
+            "section,count,name,mana_cost,type,set,set_code,collector_number,scryfall_id\n\
+             commanders,1,\"Atraxa, Praetors' Voice\",,,Commander,cm2,10,\n\
+             mainboard,4,Lightning Bolt,{{R}},Instant,Magic 2010,M10,146,{BOLT}\n\
+             maybeboard,1,Opt,,,,xln,65,\n\
+             sideboard,2,Lightning Bolt,{{R}},Instant,Magic 2010,M10,146,{BOLT}\n"
+        );
+        let d = card_list_csv(&csv).unwrap();
+        assert_eq!(d.cards.len(), 2, "maybeboard skipped, repeats merged");
+        assert_eq!(d.cards[0].name, "Atraxa, Praetors' Voice");
+        assert_eq!((d.cards[0].set.as_deref(), d.cards[0].number.as_deref(), &d.cards[0].id), (Some("cm2"), Some("10"), &None));
+        assert_eq!((d.cards[1].count, d.cards[1].id.as_deref()), (6, Some(BOLT)));
+        assert!(card_list_csv("count,set\n1,abc\n").is_none(), "no name column");
+    }
+
+    /// (count, name, set, number) of each card.
+    fn summary(csv: &str) -> Vec<(u32, String, Option<String>, Option<String>)> {
+        card_list_csv(csv).unwrap().cards.into_iter().map(|c| (c.count, c.name, c.set, c.number)).collect()
+    }
+
+    fn card(count: u32, name: &str, set: Option<&str>, number: Option<&str>) -> (u32, String, Option<String>, Option<String>) {
+        (count, name.into(), set.map(Into::into), number.map(Into::into))
+    }
+
+    #[test]
+    fn reads_card_list_exports() {
+        // Moxfield collection export.
+        let moxfield = "\"Count\",\"Tradelist Count\",\"Name\",\"Edition\",\"Condition\",\"Language\",\"Foil\",\"Tags\",\"Last Modified\",\"Collector Number\"\n\
+                        \"2\",\"0\",\"Sol Ring\",\"c21\",\"Near Mint\",\"English\",\"\",\"\",\"2024-01-01\",\"263\"\n\
+                        \"1\",\"0\",\"Sol Ring\",\"c21\",\"Near Mint\",\"English\",\"foil\",\"\",\"2024-01-01\",\"263\"\n";
+        assert_eq!(summary(moxfield), vec![card(3, "Sol Ring", Some("c21"), Some("263"))], "foil and non-foil copies merge");
+        // ManaBox, with a Scryfall id.
+        let manabox = format!(
+            "Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall ID\nLightning Bolt,M10,Magic 2010,146,normal,common,4,123,{BOLT}\n"
+        );
+        let d = card_list_csv(&manabox).unwrap();
+        assert_eq!((d.cards[0].count, d.cards[0].set.as_deref(), d.cards[0].id.as_deref()), (4, Some("m10"), Some(BOLT)));
+        // Deckbox: the edition is a full name, so it's left to Scryfall.
+        let deckbox = "Count,Tradelist Count,Name,Edition,Card Number,Condition\n1,0,Black Lotus,Limited Edition Alpha,232,Good\n";
+        assert_eq!(summary(deckbox), vec![card(1, "Black Lotus", None, None)]);
+        // TCGplayer: the simple name, and the code over the set's name.
+        let tcg = "Quantity,Name,Simple Name,Set,Card Number,Set Code\n1,Opt (Showcase),Opt,Ixalan,65,XLN\n";
+        assert_eq!(summary(tcg), vec![card(1, "Opt", Some("xln"), Some("65"))]);
+        // Cube Cobra: the set column holds codes; its maybeboard is left out.
+        let cube = "name,CMC,Type,Color,Set,Collector Number,Rarity,Color Category,status,Finish,board,maybeboard\n\
+                    Opt,1,Instant,U,xln,65,common,u,Owned,Non-foil,mainboard,false\n\
+                    Ponder,1,Sorcery,U,lrw,79,common,u,Owned,Non-foil,maybeboard,true\n";
+        assert_eq!(summary(cube), vec![card(1, "Opt", Some("xln"), Some("65"))]);
+        // A spreadsheet saved with semicolons, counts like 4x, and an empty line.
+        let semis = "Card Name;Qty;Set\nJace, the Mind Sculptor;2x;WWK\n\nBrainstorm;;\nForest;0;\n";
+        assert_eq!(summary(semis), vec![card(2, "Jace, the Mind Sculptor", Some("wwk"), None), card(1, "Brainstorm", None, None)]);
+        // A name column alone keeps commas in names.
+        assert_eq!(summary("Name\nJace, the Mind Sculptor\n"), vec![card(1, "Jace, the Mind Sculptor", None, None)]);
+        // Archidekt: categories mark the maybeboard.
+        let archidekt = "Quantity,Name,Edition Code,Collector Number,Categories\n1,Opt,xln,65,Draw\n1,Ponder,lrw,79,Maybeboard\n";
+        assert_eq!(summary(archidekt), vec![card(1, "Opt", Some("xln"), Some("65"))]);
+    }
+
+    #[test]
+    fn deck_lists_arent_mistaken_for_csv() {
+        for list in ["4 Lightning Bolt\n2 Counterspell", "1 Jace, the Mind Sculptor\n1 Opt", "Deck\n4 Opt", "", "\n\n"] {
+            assert!(card_list_csv(list).is_none(), "{list:?}");
+        }
+    }
+
+    #[test]
+    fn reads_moxfield_v2_and_v3() {
+        let entry = |q: u64, name: &str, set: &str, cn: &str, id: &str| json!({ "quantity": q, "card": { "name": name, "set": set, "cn": cn, "scryfall_id": id } });
+        let v2 = json!({
+            "name": "Burn",
+            "commanders": { "Sol Ring": entry(1, "Sol Ring", "C21", "263", RING) },
+            "mainboard": {
+                "Lightning Bolt": entry(4, "Lightning Bolt", "m10", "146", BOLT),
+                "Island": { "printingData": [entry(2, "Island", "unf", "240", ""), entry(3, "Island", "neo", "296", "")] }
+            },
+            "maybeboard": { "Opt": entry(1, "Opt", "xln", "65", "") },
+            "tokens": [{ "name": "Goblin" }]
+        });
+        let d = moxfield_deck(&v2);
+        assert_eq!(d.title.as_deref(), Some("Burn"));
+        let names: Vec<(&str, u32)> = d.cards.iter().map(|c| (c.name.as_str(), c.count)).collect();
+        assert_eq!(names, vec![("Sol Ring", 1), ("Island", 2), ("Island", 3), ("Lightning Bolt", 4)]);
+        assert_eq!(d.cards[0].set.as_deref(), Some("c21"));
+        assert_eq!(d.cards[0].id.as_deref(), Some(RING));
+        assert_eq!(d.cards[1].id, None, "an empty id isn't kept");
+
+        let v3 =
+            json!({ "name": "Burn", "boards": { "mainboard": { "count": 4, "cards": { "x": entry(4, "Lightning Bolt", "m10", "146", BOLT) } } } });
+        assert_eq!(moxfield_deck(&v3).cards.len(), 1);
+    }
+
+    #[test]
+    fn reads_cube_cobra_cubes() {
+        let v = json!({
+            "name": "My Vintage Cube",
+            "cards": {
+                "mainboard": [
+                    { "cardID": BOLT, "details": { "name": "Lightning Bolt", "set": "M10", "collector_number": "146" } },
+                    { "cardID": BOLT },
+                    { "cardID": RING },
+                    { "cardID": "custom-card", "custom_name": "Homebrew" },
+                    { "tags": [] }
+                ],
+                "maybeboard": [{ "cardID": RING }]
+            }
+        });
+        let d = cubecobra_cube(&v);
+        assert_eq!(d.title.as_deref(), Some("My Vintage Cube"));
+        assert_eq!(d.cards.len(), 3);
+        assert_eq!((d.cards[0].name.as_str(), d.cards[0].count, d.cards[0].set.as_deref()), ("Lightning Bolt", 2, Some("m10")));
+        assert_eq!(d.cards[1].name, format!("Card {RING}"));
+        assert_eq!((d.cards[2].name.as_str(), &d.cards[2].id), ("Homebrew", &None));
+        let old = json!({ "cards": [{ "cardID": BOLT }] });
+        assert_eq!(cubecobra_cube(&old).cards.len(), 1, "older exports have a flat card list");
+    }
+
+    struct Sites {
+        asked: RefCell<Vec<String>>,
+        status: u16,
+    }
+
+    impl Http for Sites {
+        fn post_json(&self, _url: &str, _body: &Value) -> Result<Value, ScryfallError> {
+            Ok(json!({ "data": [] }))
+        }
+        fn get_json(&self, _url: &str, _query: &[(&str, &str)]) -> Result<Option<Value>, ScryfallError> {
+            Ok(None)
+        }
+        fn get_bytes(&self, _url: &str) -> Result<Vec<u8>, ScryfallError> {
+            Ok(Vec::new())
+        }
+        fn send(&self, req: &Raw) -> Result<(u16, Vec<u8>), ScryfallError> {
+            let (url, query) = (req.url, req.query);
+            let method = if req.form.is_some() { "POST " } else { "" };
+            let shown: Vec<String> = query.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            let headers: Vec<String> = req.headers.iter().map(|(k, v)| format!(" [{k}: {v}]")).collect();
+            let sep = if shown.is_empty() { "" } else { "?" };
+            self.asked.borrow_mut().push(format!("{method}{url}{sep}{}{}", shown.join("&"), headers.concat()));
+            if self.status != 200 {
+                return Ok((self.status, b"<html>Just a moment...</html>".to_vec()));
+            }
+            let page = |s: &str| Ok((200, s.as_bytes().to_vec()));
+            if url.starts_with(MTGGOLDFISH_DECKS) {
+                return page(GOLDFISH);
+            } else if url.starts_with(DECKSTATS_DECKS) {
+                return page(DECKSTATS);
+            } else if url == format!("{AETHERHUB_DECKS}mono-red") {
+                return page(r##"<a href="#embed" data-deckid="mono-red"></a><a class="mtgaExport" data-deckid="495763">"##);
+            }
+            let body = if url.starts_with(MOXFIELD_DECKS) {
+                json!({ "name": "Burn", "mainboard": { "b": { "quantity": 4, "card": { "name": "Lightning Bolt" } } } })
+            } else if url.starts_with(CUBECOBRA_CUBES) {
+                json!({ "name": "Cube", "cards": { "mainboard": [] } })
+            } else if url.starts_with(ARCHIDEKT_DECKS) {
+                json!({ "name": "Archie", "categories": [], "cards": [{ "quantity": 1, "categories": [], "card": { "oracleCard": { "name": "Opt" } } }] })
+            } else if url.starts_with(TAPPEDOUT_WIDGET) {
+                json!({ "title": "Tapped", "board": TAPPEDOUT_BOARD })
+            } else if url.starts_with(AETHERHUB_JSON) {
+                json!({ "convertedDeck": [{ "quantity": null, "name": "Deck" }, { "quantity": 2, "name": "Opt", "set": "XLN", "number": "65" }] })
+            } else if url.ends_with("/cards/search") {
+                let total = if query.iter().any(|(_, v)| *v == "t:goblin") { 3 } else { 5000 };
+                json!({ "total_cards": total, "has_more": false, "data": [{ "id": BOLT, "name": "Goblin Guide", "set": "zen", "collector_number": "126" }] })
+            } else {
+                return page("section,count,name\nmainboard,2,Opt\n");
+            };
+            Ok((200, serde_json::to_vec(&body).unwrap()))
+        }
+    }
+
+    fn client(status: u16) -> Client<Sites> {
+        Client::with_http(Sites { asked: RefCell::new(Vec::new()), status }, "https://api.scryfall.com", None)
+    }
+
+    #[test]
+    fn fetches_each_site() {
+        let mut c = client(200);
+        let mut said = Vec::new();
+        let d = fetch(&Link::Moxfield("abc".into()), &mut c, &mut |s| said.push(s)).unwrap();
+        assert_eq!((d.title.as_deref(), d.cards.len()), (Some("Burn"), 1));
+        assert_eq!(said, vec!["Downloading the Moxfield deck"]);
+        let d = fetch(&Link::ScryfallDeck(BOLT.into()), &mut c, &mut |_| {}).unwrap();
+        assert_eq!(d.cards[0].count, 2);
+        let d = fetch(&Link::ScryfallSearch("t:goblin".into()), &mut c, &mut |_| {}).unwrap();
+        assert_eq!(d.cards[0].id.as_deref(), Some(BOLT));
+        let d = fetch(&Link::ScryfallCard { set: "lea".into(), number: "161".into() }, &mut c, &mut |_| {}).unwrap();
+        assert_eq!(d.cards[0].name, "LEA 161");
+        assert_eq!(
+            *c.http_ref().asked.borrow(),
+            vec![
+                format!("{MOXFIELD_DECKS}abc"),
+                format!("{SCRYFALL_DECKS}{BOLT}/export/csv"),
+                "https://api.scryfall.com/cards/search?q=t:goblin&unique=cards&order=name".to_owned()
+            ]
+        );
+        let e = fetch(&Link::CubeCobra("x".into()), &mut c, &mut |_| {}).unwrap_err();
+        assert_eq!(e.0, "The Cube Cobra cube has no cards in it.");
+        let e = fetch(&Link::ScryfallSearch("t:creature".into()), &mut c, &mut |_| {}).unwrap_err();
+        assert!(e.0.starts_with("That search finds 5000 cards."), "{e}");
+    }
+
+    #[test]
+    fn explains_refusals() {
+        let e = fetch(&Link::Moxfield("abc".into()), &mut client(403), &mut |_| {}).unwrap_err();
+        assert_eq!(e.0, MOXFIELD_REFUSED);
+        let e = fetch(&Link::CubeCobra("x".into()), &mut client(404), &mut |_| {}).unwrap_err();
+        assert!(e.0.starts_with("That Cube Cobra cube wasn't found"));
+        let e = fetch(&Link::ScryfallDeck(BOLT.into()), &mut client(500), &mut |_| {}).unwrap_err();
+        assert_eq!(e.0, "Scryfall answered with an error (500). Try again in a little while.");
+    }
+
+    /// Shaped like the script MTGGoldfish's deck page loads: escaped HTML for a deck table.
+    const GOLDFISH: &str = r#" (function() {
+  var elem = document.getElementById('x');
+  elem.innerHTML = '<div class=\'deck-table-container\'>\n<table class=\'deck-view-deck-table\'>\n<tr class=\'deck-category-header deck-maindeck-summary-header\'>\n<th colspan=\'4\'>\nMaindeck (61)\n<\/th>\n<\/tr>\n<tr class=\'deck-category-header\'>\n<th colspan=\'4\'>\nCommander\n<\/th>\n<\/tr>\n<tr data-card-name=\'Kraum, Ludevic&#39;s Opus\' data-card-quantity=\'1\' data-card-uuid=\'x\'>\n<td class=\'text-end\'>\n1\n<\/td>\n<td class=\'\'>\n<span class=\'card_id card_name\'><a data-card-id=\"Kraum, Ludevic&#39;s Opus &lt;Barnabas Tharmr&gt; [FCA]\" href=\"/price/x\">Kraum, Ludevic&#39;s Opus<\/a><\/span>\n<\/td>\n<\/tr>\n<tr class=\'deck-category-header\'>\n<th colspan=\'4\'>\nLands\n(60)\n<\/th>\n<\/tr>\n<tr data-card-name=\'Island\' data-card-quantity=\'60\'>\n<td>60<\/td>\n<td><span><a data-card-id=\"Island &lt;285&gt; [PRM-ARENA]\">Island<\/a><\/span><\/td>\n<\/tr>\n<tr class=\'deck-category-header\'>\n<th colspan=\'4\'>\nMaybeboard\n<\/th>\n<\/tr>\n<tr data-card-name=\'Opt\' data-card-quantity=\'1\'>\n<td>1<\/td>\n<\/tr>\n<tr class=\'deck-category-header\'>\n<th colspan=\'4\'>\n62 Cards Total\n<\/th>\n<\/tr>\n<\/table>\n<\/div>';
+})();"#;
+
+    /// Shaped like a Deckstats deck page: the deck's data in a JSON script tag.
+    const DECKSTATS: &str = r#"<!DOCTYPE html><html><head><script>window.__APP_BASE__ = "";</script></head><body>
+<script data-page="app" type="application/json">{"component":"Deck","props":{"deck":{"name":"Three Friends"},"entries":[
+ {"zone":"commander","amount":1,"name":"Vial Smasher the Fierce","is_commander":true,"printing":{"set_abbr":"DSC","collector_number":"239","scryfall_id":"0d2e5a8a-7c5d-4c3e-9a6b-1f0e2d3c4b5a"}},
+ {"zone":"main","amount":4,"name":"Ad Nauseam","printing":{"set_abbr":"2XM","collector_number":"76","scryfall_id":"not-an-id"}},
+ {"zone":"sideboard","amount":1,"name":"Obosh, the Preypiercer","comment":"!Companion"},
+ {"zone":"maybeboard","amount":1,"name":"Opt"}
+]},"url":"/decks/1/2-x","version":"abc"}</script></body></html>"#;
+
+    /// Shaped like TappedOut's deck widget board.
+    const TAPPEDOUT_BOARD: &str = r#"<div class="tappedout-board-col">
+    <h3>Sideboard</h3>
+    <ul class="tappedout-boardlist">
+        <li class="tappedout-member" id="tappedout-boardContainer-obosh">
+            1x
+<span class="card-type-creature"><a rel="popover" class="card-link" href="http://tappedout.net/mtg-card/obosh/" data-card-alt="MTG Card: Obosh, the Preypiercer">Obosh, the Preypiercer</a><span class="screen hide image-box"></span></span>
+        </li>
+    </ul>
+    <h3 class="tappedout-margin;">Commander</h3>
+    <ul class="tappedout-boardlist">
+        <li class="tappedout-member" id="tappedout-boardContainer-kraum">
+            1x
+<span><a rel="popover" class="card-link" href="http://tappedout.net/mtg-card/kraum/">Kraum, Ludevic&#x27;s Opus</a></span>
+        </li>
+    </ul>
+    <h3 class="tappedout-margin;">Land (5)</h3>
+    <ul class="tappedout-boardlist">
+        <li class="tappedout-member" id="tappedout-boardContainer-snow-covered-island">
+            5x
+<span><a rel="popover" class="card-link" href="http://tappedout.net/mtg-card/snow-covered-island/">Snow-Covered Island</a></span>
+        </li>
+    </ul>
+    <h3>Maybeboard</h3>
+    <ul class="tappedout-boardlist">
+        <li class="tappedout-member" id="tappedout-boardContainer-opt">
+            1x
+<span><a class="card-link" href="http://tappedout.net/mtg-card/opt/">Opt</a></span>
+        </li>
+    </ul>
+</div>"#;
+
+    fn names(d: &Imported) -> Vec<(u32, &str, Option<&str>)> {
+        d.cards.iter().map(|c| (c.count, c.name.as_str(), c.set.as_deref())).collect()
+    }
+
+    #[test]
+    fn detects_more_deck_sites() {
+        assert_eq!(detect("https://archidekt.com/decks/1365846/3-amigos"), Some(Link::Archidekt("1365846".into())));
+        assert_eq!(detect("https://www.mtggoldfish.com/deck/3935836#paper"), Some(Link::MtgGoldfish("3935836".into())));
+        assert_eq!(detect("https://www.mtggoldfish.com/deck/download/3935836"), Some(Link::MtgGoldfish("3935836".into())));
+        assert_eq!(detect("https://www.mtggoldfish.com/archetype/modern-burn"), None);
+        assert_eq!(
+            detect("https://deckstats.net/decks/30198/2034245--mtg-parser-3-amigos/en"),
+            Some(Link::Deckstats { user: "30198".into(), deck: "2034245--mtg-parser-3-amigos".into() })
+        );
+        assert_eq!(detect("https://deckstats.net/decks/30198/"), None);
+        assert_eq!(detect("https://tappedout.net/mtg-decks/mtg-parser-3-amigos/"), Some(Link::TappedOut("mtg-parser-3-amigos".into())));
+        assert_eq!(detect("https://tappedout.net/mtg-decks/search/"), None);
+        assert_eq!(detect("https://aetherhub.com/Deck/mtg-parser-3-amigos"), Some(Link::AetherHub("mtg-parser-3-amigos".into())));
+        assert_eq!(detect("https://aetherhub.com/Deck/Public/495763"), Some(Link::AetherHub("Public/495763".into())));
+        assert_eq!(detect("https://aetherhub.com/Decks/Standard"), None);
+    }
+
+    #[test]
+    fn reads_mtggoldfish_tables() {
+        let d = mtggoldfish_deck(GOLDFISH).unwrap();
+        assert_eq!(names(&d), vec![(1, "Kraum, Ludevic's Opus", Some("fca")), (60, "Island", None)], "maybeboard left out");
+        assert!(mtggoldfish_deck("<html>Just a moment...</html>").is_none());
+    }
+
+    #[test]
+    fn reads_deckstats_pages() {
+        let d = deckstats_deck(DECKSTATS).unwrap();
+        assert_eq!(d.title.as_deref(), Some("Three Friends"));
+        assert_eq!(names(&d), vec![(1, "Vial Smasher the Fierce", Some("dsc")), (4, "Ad Nauseam", Some("2xm")), (1, "Obosh, the Preypiercer", None)]);
+        assert_eq!(d.cards[0].id.as_deref(), Some("0d2e5a8a-7c5d-4c3e-9a6b-1f0e2d3c4b5a"));
+        assert_eq!((d.cards[1].number.as_deref(), &d.cards[1].id), (Some("76"), &None));
+        assert!(deckstats_deck("<html></html>").is_none());
+    }
+
+    #[test]
+    fn reads_tappedout_boards() {
+        let d = tappedout_deck(&json!({ "title": "3 Amigos", "board": TAPPEDOUT_BOARD }));
+        assert_eq!(d.title.as_deref(), Some("3 Amigos"));
+        assert_eq!(names(&d), vec![(1, "Obosh, the Preypiercer", None), (1, "Kraum, Ludevic's Opus", None), (5, "Snow-Covered Island", None)]);
+    }
+
+    #[test]
+    fn reads_aetherhub_and_archidekt() {
+        assert_eq!(aetherhub_deck_id(r#"<a data-deckid="mtg-x"></a> <a data-deckid="495763">"#).as_deref(), Some("495763"));
+        let v = json!({ "convertedDeck": [
+            { "quantity": null, "name": "Commander", "set": "", "number": "" },
+            { "quantity": 1, "name": "Kraum, Ludevic's Opus", "set": "CMR", "number": "523" },
+            { "quantity": null, "name": "", "set": "", "number": "" },
+            { "quantity": null, "name": "Maybeboard" },
+            { "quantity": 1, "name": "Opt", "set": "XLN", "number": "65" },
+            { "quantity": null, "name": "Sideboard" },
+            { "quantity": 2, "name": "Duress", "set": "", "number": "" }
+        ]});
+        let d = aetherhub_deck(&v);
+        assert_eq!(names(&d), vec![(1, "Kraum, Ludevic's Opus", Some("cmr")), (2, "Duress", None)]);
+        assert_eq!(d.cards[0].number.as_deref(), Some("523"));
+        let v = json!({
+            "name": "3 Amigos",
+            "categories": [
+                { "name": "Commander", "includedInDeck": true }, { "name": "Land", "includedInDeck": true },
+                { "name": "Sideboard", "includedInDeck": false }, { "name": "Maybeboard", "includedInDeck": false }
+            ],
+            "cards": [
+                { "quantity": 1, "categories": ["Commander"], "card": { "oracleCard": { "name": "Kraum, Ludevic's Opus" }, "edition": { "editioncode": "cmr" }, "collectorNumber": "523" } },
+                { "quantity": 5, "categories": ["Land"], "card": { "oracleCard": { "name": "Snow-Covered Island" }, "edition": { "editioncode": "khm" }, "collectorNumber": "277" } },
+                { "quantity": 1, "categories": ["Sideboard"], "card": { "oracleCard": { "name": "Duress" } } },
+                { "quantity": 1, "categories": ["Maybeboard"], "card": { "oracleCard": { "name": "Opt" } } },
+                { "quantity": 1, "categories": [], "card": { "oracleCard": { "name": "Sol Ring" } } }
+            ]
+        });
+        let d = archidekt_deck(&v);
+        assert_eq!(d.title.as_deref(), Some("3 Amigos"));
+        assert_eq!(
+            names(&d),
+            vec![(1, "Kraum, Ludevic's Opus", Some("cmr")), (5, "Snow-Covered Island", Some("khm")), (1, "Duress", None), (1, "Sol Ring", None)]
+        );
+    }
+
+    #[test]
+    fn fetches_more_deck_sites() {
+        let mut c = client(200);
+        let get = |c: &mut Client<Sites>, url: &str| fetch(&detect(url).unwrap(), c, &mut |_| {}).unwrap();
+        assert_eq!(get(&mut c, "https://archidekt.com/decks/12/x").title.as_deref(), Some("Archie"));
+        assert_eq!(get(&mut c, "https://www.mtggoldfish.com/deck/3935836").cards.len(), 2);
+        assert_eq!(get(&mut c, "https://deckstats.net/decks/1/2-x/en").title.as_deref(), Some("Three Friends"));
+        assert_eq!(get(&mut c, "https://tappedout.net/mtg-decks/three/").cards.len(), 3);
+        assert_eq!(get(&mut c, "https://aetherhub.com/Deck/mono-red").cards[0].count, 2);
+        assert_eq!(
+            *c.http_ref().asked.borrow(),
+            vec![
+                format!("{ARCHIDEKT_DECKS}12/"),
+                format!("{MTGGOLDFISH_DECKS}?id=3935836 [X-Requested-With: XMLHttpRequest]"),
+                format!("{DECKSTATS_DECKS}1/2-x"),
+                format!("POST {TAPPEDOUT_WIDGET}?deck=three&cols=1"),
+                format!("{AETHERHUB_DECKS}mono-red"),
+                format!("{AETHERHUB_JSON}?deckId=495763&langId=0&simple=False"),
+            ]
+        );
+        // Turned away by Cloudflare: say what to do instead.
+        let e = fetch(&Link::MtgGoldfish("1".into()), &mut client(403), &mut |_| {}).unwrap_err();
+        assert!(e.0.starts_with("MTGGoldfish didn't let the app download this deck. On the deck's page, use MTGGoldfish's export"), "{e}");
+        let e = fetch(&Link::TappedOut("x".into()), &mut client(404), &mut |_| {}).unwrap_err();
+        assert_eq!(e.0, "That TappedOut deck wasn't found. Check the link, and that the deck is public.");
+    }
+
+    #[test]
+    fn html_helpers() {
+        assert_eq!(
+            html_unescape("Kraum, Ludevic&#39;s &amp; &#x27;Opus&#X27; &lt;b&gt; &bogus; & done &#99999999;"),
+            "Kraum, Ludevic's & 'Opus' <b> &bogus; & done &#99999999;"
+        );
+        assert_eq!(html_text("<td>\n  4\n</td><a>Opt</a>"), "4 Opt");
+        assert_eq!(html_attr(r#"<tr data-card-name='A &amp; B' data-card-quantity="2">"#, "data-card-name").as_deref(), Some("A & B"));
+        assert_eq!(html_attr(r#"<tr xdata-card-name='no' data-card-name='yes'>"#, "data-card-name").as_deref(), Some("yes"));
+        assert_eq!(html_attr("<tr data-card-name=bare>", "data-card-name"), None);
+    }
+}

@@ -14,6 +14,8 @@ pub struct Doc {
     pub id: u64,
     pub project: Project,
     pub path: Option<PathBuf>,
+    /// A name for an unsaved project, such as the deck it was imported from.
+    pub name: Option<String>,
     pub dirty: bool,
     undo: Vec<Project>,
     redo: Vec<Project>,
@@ -35,6 +37,7 @@ impl Doc {
             id,
             project,
             path,
+            name: None,
             dirty: false,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -52,7 +55,12 @@ impl Doc {
     }
 
     pub fn title(&self) -> String {
-        self.path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled".into())
+        self.path
+            .as_ref()
+            .and_then(|p| p.file_stem())
+            .map(|s| s.to_string_lossy().into_owned())
+            .or_else(|| self.name.clone())
+            .unwrap_or_else(|| "Untitled".into())
     }
 
     pub fn sheets(&self) -> usize {

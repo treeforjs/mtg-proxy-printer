@@ -295,10 +295,11 @@ pub fn calibration_pdf(layout: &PageLayout, printer_margin: f64) -> Vec<u8> {
     draw_marks(&mut cv, layout);
     let centres = target_centres(layout);
     let line = 0.15;
-    for &(cx, cy) in &centres {
-        // A small cross marks the target's reference point.
+    for (n, &(cx, cy)) in centres.iter().enumerate() {
+        // A small cross marks the target's reference point, numbered as in the app.
         cv.polyline(&[(cx - 1.0, cy), (cx + 1.0, cy)], line, 0.0);
         cv.polyline(&[(cx, cy - 1.0), (cx, cy + 1.0)], line, 0.0);
+        cv.text(cx - 2.0, cy + 1.2, 9.0, &(n + 1).to_string(), Align::Right, true);
         for t in ticks() {
             let major = (t.round() - t).abs() < 1e-9;
             let len = if major { TICK_LEN_MAJOR_MM } else { TICK_LEN_MM };
@@ -323,8 +324,10 @@ pub fn calibration_pdf(layout: &PageLayout, printer_margin: f64) -> Vec<u8> {
             ("Cutter calibration", true),
             ("1. Print this page at 100% (actual size), never fit to page.", false),
             ("2. Put it on the mat with this corner at the top left, load the mat and choose Cut calibration sheet.", false),
-            ("3. At each target, read the tick where the slit crosses the X ruler and the Y ruler. Right and down are positive.", false),
-            ("4. Enter the average readings under Calibration. The app subtracts them from the current offsets.", false),
+            ("3. At each numbered target, read the tick where the slit crosses the X ruler and the Y ruler.", false),
+            ("    Right and down are positive. Halfway between ticks is fine: 0.25.", false),
+            ("4. Enter all ten readings under Calibration and choose Apply readings. The app corrects the", false),
+            ("    shift, and any stretch from the sheet feed, then tells you how closely the targets agree.", false),
         ];
         let widest = lines.iter().map(|(s, _)| text_width_mm(s, 7.0)).fold(0.0, f64::max);
         let size = if widest > x1 - x0 && widest > 0.0 { 7.0 * (x1 - x0) / widest } else { 7.0 };

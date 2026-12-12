@@ -10,12 +10,14 @@
 //!
 //! Section headers (Deck, Sideboard, Commander…), blank lines and comments are skipped.
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct DeckLine {
     pub count: u32,
     pub name: String,
     pub set: Option<String>,
     pub number: Option<String>,
+    /// Scryfall's id for an exact printing, when a site gave one.
+    pub id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -61,6 +63,16 @@ pub fn parse_line(line: &str) -> Option<DeckLine> {
     if count == 0 || count > MAX_COPIES {
         return None;
     }
+    // Deckstats puts the printing first: "1 [2XM#310] Ash Barrens".
+    let (rest, printing) = match rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((code, name)) if code.contains('#') && !name.trim().is_empty() => {
+            let (set, number) = code.split_once('#').unwrap_or((code, ""));
+            let set = set.trim().to_ascii_lowercase();
+            let number = number.trim().to_owned();
+            (name.trim(), Some(((!set.is_empty()).then_some(set), (!number.is_empty()).then_some(number))))
+        }
+        _ => (rest, None),
+    };
     // Trailing markers: foil/etched tags like *F* or *E*, and Arena-style [tags].
     let mut rest = rest.to_owned();
     loop {
@@ -96,7 +108,12 @@ pub fn parse_line(line: &str) -> Option<DeckLine> {
     if name.is_empty() || !name.chars().any(char::is_alphabetic) {
         return None;
     }
-    Some(DeckLine { count, name, set, number })
+    if let Some((s, n)) = printing
+        && set.is_none()
+    {
+        (set, number) = (s, n);
+    }
+    Some(DeckLine { count, name, set, number, id: None })
 }
 
 pub fn parse(text: &str) -> ParsedDeck {
@@ -124,7 +141,7 @@ mod tests {
     use super::*;
 
     fn line(count: u32, name: &str, set: Option<&str>, number: Option<&str>) -> DeckLine {
-        DeckLine { count, name: name.into(), set: set.map(Into::into), number: number.map(Into::into) }
+        DeckLine { count, name: name.into(), set: set.map(Into::into), number: number.map(Into::into), id: None }
     }
 
     #[test]
@@ -139,6 +156,9 @@ mod tests {
         assert_eq!(parse_line("SB: 2 Pyroblast"), Some(line(2, "Pyroblast", None, None)));
         assert_eq!(parse_line("1 Plains (PLST) M19-261"), Some(line(1, "Plains", Some("plst"), Some("M19-261"))));
         assert_eq!(parse_line("3 Thraben Inspector [Cheap]"), Some(line(3, "Thraben Inspector", None, None)));
+        assert_eq!(parse_line("1 [2XM#310] Ash Barrens"), Some(line(1, "Ash Barrens", Some("2xm"), Some("310"))));
+        assert_eq!(parse_line("1 [SLD#1494★] Sol Ring"), Some(line(1, "Sol Ring", Some("sld"), Some("1494★"))));
+        assert_eq!(parse_line("1 [#12] Odd"), Some(line(1, "Odd", None, Some("12"))));
     }
 
     #[test]

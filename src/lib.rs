@@ -8,6 +8,7 @@ pub mod cutpaths;
 pub mod cutter;
 pub mod deck;
 pub mod images;
+pub mod import;
 pub mod layout;
 pub mod paths;
 pub mod pdf;

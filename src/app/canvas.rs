@@ -153,8 +153,15 @@ pub fn show(ui: &mut Ui, doc: &Doc, thumbs: &mut Thumbs, mode: Mode, cut: &CutSe
         let on_sheet = layout.cards_on_sheet(doc.sheet, doc.project.total_cards()).len();
         let slots: Vec<usize> = (0..on_sheet).collect();
         let stroke = Stroke::new(1.5, t.accent);
+        let correction = cut.correction();
         for path in cutpaths::sheet_cut_paths(layout, &slots, 1, 0.0) {
-            let pts: Vec<Pos2> = path.iter().map(|&(x, y)| m.pos(x + cut.offset_x_mm, y + cut.offset_y_mm)).collect();
+            let pts: Vec<Pos2> = path
+                .iter()
+                .map(|&(x, y)| {
+                    let (cx, cy) = correction.apply_on_page(&layout.marks, x, y);
+                    m.pos(cx, cy)
+                })
+                .collect();
             painter.add(egui::Shape::line(pts, stroke));
         }
     }

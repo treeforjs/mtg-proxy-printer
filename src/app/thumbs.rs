@@ -1,6 +1,7 @@
-//! Card thumbnails, decoded on worker threads and uploaded as textures.
+//! Card thumbnails, decoded on worker threads and uploaded as textures. Search previews are
+//! downloaded into the cache first, on the same workers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -8,6 +9,10 @@ use std::sync::{Arc, Mutex};
 /// Tall enough to stay sharp on a large high-DPI canvas.
 const THUMB_HEIGHT: u32 = 560;
 const WORKERS: usize = 2;
+/// Search previews show smaller; decoding them smaller keeps long searches light.
+const PREVIEW_HEIGHT: u32 = 420;
+/// Previews kept as textures; older ones reload from the disk cache when scrolled back to.
+const MAX_PREVIEWS: usize = 240;
 
 pub enum Thumb {
     Loading,
@@ -17,15 +22,34 @@ pub enum Thumb {
 
 type Decoded = (PathBuf, Result<egui::ColorImage, String>);
 
+/// A file to decode, downloading it from `url` first if it isn't there yet.
+struct Request {
+    path: PathBuf,
+    url: Option<String>,
+}
+
+fn load(req: &Request, http: &mut Option<crate::scryfall::UreqHttp>) -> Result<egui::ColorImage, String> {
+    if let Some(url) = &req.url
+        && !req.path.is_file()
+    {
+        let http = http.get_or_insert_with(crate::scryfall::UreqHttp::new);
+        crate::scryfall::download_to(http, url, &req.path).map_err(|e| e.to_string())?;
+    }
+    let height = if req.url.is_some() { PREVIEW_HEIGHT } else { THUMB_HEIGHT };
+    let t = crate::images::thumbnail(&req.path, height).map_err(|e| e.to_string())?;
+    Ok(egui::ColorImage::from_rgba_unmultiplied([t.width() as usize, t.height() as usize], t.as_raw()))
+}
+
 pub struct Thumbs {
     map: HashMap<PathBuf, Thumb>,
-    tx: Option<Sender<PathBuf>>,
+    previews: VecDeque<PathBuf>,
+    tx: Option<Sender<Request>>,
     rx: Receiver<Decoded>,
 }
 
 impl Thumbs {
     pub fn new(ctx: &egui::Context) -> Self {
-        let (req_tx, req_rx) = channel::<PathBuf>();
+        let (req_tx, req_rx) = channel::<Request>();
         let (done_tx, done_rx) = channel::<Decoded>();
         let req_rx = Arc::new(Mutex::new(req_rx));
         let mut ok = false;
@@ -34,13 +58,12 @@ impl Thumbs {
             ok |= std::thread::Builder::new()
                 .name(format!("thumbs-{i}"))
                 .spawn(move || {
+                    let mut http = None;
                     loop {
                         let next = rx.lock().ok().and_then(|r| r.recv().ok());
-                        let Some(path) = next else { break };
-                        let img = crate::images::thumbnail(&path, THUMB_HEIGHT)
-                            .map_err(|e| e.to_string())
-                            .map(|t| egui::ColorImage::from_rgba_unmultiplied([t.width() as usize, t.height() as usize], t.as_raw()));
-                        if tx.send((path, img)).is_err() {
+                        let Some(req) = next else { break };
+                        let img = load(&req, &mut http);
+                        if tx.send((req.path, img)).is_err() {
                             break;
                         }
                         ctx.request_repaint();
@@ -48,7 +71,7 @@ impl Thumbs {
                 })
                 .is_ok();
         }
-        Self { map: HashMap::new(), tx: ok.then_some(req_tx), rx: done_rx }
+        Self { map: HashMap::new(), previews: VecDeque::new(), tx: ok.then_some(req_tx), rx: done_rx }
     }
 
     /// Turn finished decodes into textures. Call once per frame.
@@ -62,18 +85,39 @@ impl Thumbs {
                 }
                 Err(_) => Thumb::Failed,
             };
-            self.map.insert(path, thumb);
+            // Only if still wanted: forgotten or evicted while loading means drop it.
+            if let Some(slot) = self.map.get_mut(&path) {
+                *slot = thumb;
+            }
         }
     }
 
     /// The thumbnail for `path`, starting to load it if needed.
     pub fn get(&mut self, path: &Path) -> &Thumb {
+        self.request(path, None)
+    }
+
+    /// The thumbnail of an image on the web, kept at `path` once downloaded.
+    pub fn get_remote(&mut self, url: &str, path: &Path) -> &Thumb {
+        self.request(path, Some(url))
+    }
+
+    fn request(&mut self, path: &Path, url: Option<&str>) -> &Thumb {
         if !self.map.contains_key(path) {
+            let req = Request { path: path.to_path_buf(), url: url.map(str::to_owned) };
             let state = match &self.tx {
-                Some(tx) if tx.send(path.to_path_buf()).is_ok() => Thumb::Loading,
+                Some(tx) if tx.send(req).is_ok() => Thumb::Loading,
                 _ => Thumb::Failed,
             };
             self.map.insert(path.to_path_buf(), state);
+            if url.is_some() {
+                self.previews.push_back(path.to_path_buf());
+                while self.previews.len() > MAX_PREVIEWS {
+                    if let Some(old) = self.previews.pop_front() {
+                        self.map.remove(&old);
+                    }
+                }
+            }
         }
         self.map.get(path).unwrap_or(&Thumb::Failed)
     }

@@ -14,6 +14,13 @@ const STEPS: [(&str, &str, &str); 4] = [
     ("ruler", "Calibrate once", "If cuts land a little off, print and cut the calibration sheet and enter what you read."),
 ];
 
+/// A supported link, or a list with at least one card.
+fn ready_to_find(text: &str) -> bool {
+    use crate::import::{card_list_csv, detect, looks_like_link};
+    detect(text).is_some()
+        || (!looks_like_link(text) && (card_list_csv(text).is_some_and(|l| !l.cards.is_empty()) || crate::deck::parse(text).total() > 0))
+}
+
 fn modal_frame(t: &Tokens) -> egui::Frame {
     egui::Frame::NONE
         .fill(t.surface_raised)
@@ -244,14 +251,17 @@ impl App {
             ui.set_width(520.0);
             title(ui, "Add cards", t);
             ui.label(
-                RichText::new("Paste a deck list, one card per line. Set codes and collector numbers pick an exact printing.")
-                    .size(type_size::BODY)
-                    .color(t.text_muted),
+                RichText::new(
+                    "Paste a deck list, one card per line, a CSV card list, or a link to a deck on Moxfield, Archidekt, \
+                     MTGGoldfish, Deckstats, TappedOut, AetherHub or Scryfall, or a Cube Cobra cube.",
+                )
+                .size(type_size::BODY)
+                .color(t.text_muted),
             );
             ui.add_space(space::SM);
             let edit = egui::TextEdit::multiline(&mut dlg.text)
                 .font(egui::TextStyle::Monospace)
-                .hint_text("4 Lightning Bolt\n1 Sol Ring (C21) 263\n2 Counterspell")
+                .hint_text("4 Lightning Bolt\n1 Sol Ring (C21) 263\n2 Counterspell\n\nor https://www.moxfield.com/decks/…")
                 .desired_rows(12)
                 .desired_width(f32::INFINITY)
                 .interactive(!busy);
@@ -268,6 +278,19 @@ impl App {
                     };
                     ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
                 });
+            } else if let Some(link) = crate::import::detect(&dlg.text) {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                    craft_ui::icons::paint(ui, r, "circle-check", t.success);
+                    let text = format!("{} link. Find cards downloads the list.", link.describe());
+                    ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
+                });
+            } else if crate::import::looks_like_link(&dlg.text) {
+                super::inspector::warning(ui, crate::import::UNSUPPORTED_LINK, t);
+            } else if let Some(list) = crate::import::card_list_csv(&dlg.text) {
+                let n: u32 = list.cards.iter().map(|c| c.count).sum();
+                let text = if n == 0 { "That CSV list has no cards in it yet.".to_owned() } else { format!("CSV card list: {n} cards") };
+                ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
             } else {
                 let parsed = crate::deck::parse(&dlg.text);
                 let n = parsed.total();
@@ -281,7 +304,13 @@ impl App {
             ui.add_space(space::MD);
             let mut action = None;
             ui.horizontal(|ui| {
-                if craft_ui::button_with_icon(ui, Some("image-plus"), "Add images instead", Variant::Ghost)
+                if craft_ui::button_with_icon(ui, Some("folder-open"), "Open a list", Variant::Ghost)
+                    .on_hover_text(format!("Choose a card list file ({})", crate::import::LIST_EXTENSIONS.join(", ")))
+                    .clicked()
+                {
+                    action = Some("file");
+                }
+                if craft_ui::button_with_icon(ui, Some("image-plus"), "Add images", Variant::Ghost)
                     .on_hover_text(format!("Choose image files ({})", IMAGE_EXTENSIONS.join(", ")))
                     .clicked()
                 {
@@ -293,7 +322,7 @@ impl App {
                             action = Some("stop");
                         }
                     } else {
-                        let ready = crate::deck::parse(&dlg.text).total() > 0;
+                        let ready = ready_to_find(&dlg.text);
                         ui.add_enabled_ui(ready, |ui| {
                             if craft_ui::button(ui, "Find cards", Variant::Primary).clicked() {
                                 action = Some("find");
@@ -314,7 +343,7 @@ impl App {
         match action {
             Some("find") => {
                 let (doc, text) = (dlg.doc, dlg.text.clone());
-                if crate::deck::parse(&text).total() > 0 {
+                if ready_to_find(&text) {
                     self.find_cards(ctx, doc, text);
                 }
             }
@@ -326,6 +355,10 @@ impl App {
             Some("images") => {
                 self.add_dialog = None;
                 self.pending.push("cards.add_images".into());
+            }
+            Some("file") => {
+                self.add_dialog = None;
+                self.pending.push("cards.import_file".into());
             }
             Some("cancel") => self.add_dialog = None,
             _ => {}

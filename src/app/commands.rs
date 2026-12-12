@@ -70,8 +70,16 @@ pub const COMMANDS: &[Command] = &[
     cmd("mode.cards", "Cards", "Step 1", Some("layout-grid")),
     cmd("mode.print", "Print", "Step 2", Some("printer")),
     cmd("mode.cut", "Cut", "Step 3", Some("scissors")),
-    kw(cmd("cards.add_deck", "Add cards from a deck list", "Cards", Some("clipboard-paste")), "scryfall paste import decklist"),
+    kw(
+        cmd("cards.add_deck", "Add cards from a deck list or link", "Cards", Some("clipboard-paste")),
+        "scryfall moxfield cube cobra url paste import decklist",
+    ),
     kw(cmd("cards.add_images", "Add card images", "Cards", Some("image-plus")), "files png jpg import"),
+    kw(
+        cmd("cards.import_file", "Import a card list file", "Cards", Some("folder-open")),
+        "csv txt dec spreadsheet collection export manabox deckbox archidekt moxfield dragon shield tcgplayer",
+    ),
+    with_key(kw(cmd("cards.search", "Search Scryfall", "Cards", Some("search")), "find card lookup printing"), Modifiers::COMMAND, Key::F),
     with_key(kw(cmd("cards.remove", "Remove selected card", "Cards", Some("trash-2")), "delete"), Modifiers::NONE, Key::Delete),
     cmd("cards.replace_image", "Replace image of selected card", "Cards", Some("replace")),
     kw(cmd("cards.clear", "Remove all cards", "Cards", Some("trash-2")), "clear empty"),

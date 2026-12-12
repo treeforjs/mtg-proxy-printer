@@ -8,6 +8,7 @@ mod dialogs;
 mod doc;
 mod inspector;
 mod jobs;
+mod search;
 mod thumbs;
 
 use std::path::{Path, PathBuf};
@@ -18,12 +19,13 @@ use egui::{Rect, Ui, UiBuilder, vec2};
 use craft_ui::tokens::{space, type_size};
 use craft_ui::{Palette, PaletteItem, Toast, Toasts, Variant};
 
+use crate::cutpaths::Correction;
 use crate::cutter::{self, CutterInfo, DryRunTransport, FoundCutter, Progress, UsbTransport};
 use crate::layout::{PageLayout, compute_layout};
 use crate::printing::{self, Printers};
 use crate::project::{self, CardEntry, Project};
 use crate::settings::Settings;
-use crate::{calibration, deck, pdf, scryfall};
+use crate::{calibration, deck, import, pdf, scryfall};
 use commands::{COMMANDS, Mode};
 use doc::Doc;
 use jobs::{DialogPurpose, Jobs, Msg};
@@ -68,15 +70,24 @@ pub struct App {
     cutter_info: Option<CutterInfo>,
     dry_run: bool,
     add_dialog: Option<AddDialog>,
+    search: search::Search,
     settings_open: bool,
     help_open: bool,
     confirm_quit: bool,
     allow_quit: bool,
-    readings: (f64, f64),
-    previous_offsets: Option<(f64, f64)>,
+    /// What the calibration sheet's rulers read, (X, Y) per target.
+    readings: [(f64, f64); 5],
+    previous_correction: Option<Correction>,
+    last_fit: Option<calibration::Fit>,
     pending: Vec<String>,
     screenshot: Option<Screenshot>,
     title: String,
+}
+
+/// Where a list of cards comes from.
+enum Source {
+    Text(String),
+    File(PathBuf),
 }
 
 /// Open the window. Returns the process exit code.
@@ -88,6 +99,13 @@ pub fn run(open: Option<PathBuf>) -> i32 {
         .with_min_inner_size([900.0, 560.0]);
     if let Some(icon) = assets::app_icon() {
         viewport = viewport.with_icon(icon);
+    }
+    // Screenshots of what sits below the fold at the usual size.
+    if let Some((w, h)) = std::env::var("MTGPP_WINDOW").ok().and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        viewport = viewport.with_inner_size([w, h]);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let result = eframe::run_native(APP_NAME, options, Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, open)))));
@@ -128,12 +146,14 @@ impl App {
             cutter_info: None,
             dry_run: false,
             add_dialog: None,
+            search: search::Search::default(),
             settings_open: false,
             help_open: false,
             confirm_quit: false,
             allow_quit: false,
-            readings: (0.0, 0.0),
-            previous_offsets: None,
+            readings: [(0.0, 0.0); 5],
+            previous_correction: None,
+            last_fit: None,
             pending: Vec::new(),
             screenshot: std::env::var_os("MTGPP_SCREENSHOT").map(|p| Screenshot { path: p.into(), frame: 0, requested: false }),
             title: String::new(),
@@ -262,7 +282,7 @@ impl App {
             .iter()
             .map(|c| {
                 let enabled = match c.id {
-                    "file.save" | "file.save_as" | "file.close" | "cards.add_deck" | "cards.add_images" => has_doc,
+                    "file.save" | "file.save_as" | "file.close" | "cards.add_deck" | "cards.add_images" | "cards.import_file" => has_doc,
                     "file.export" | "print.print" | "cards.clear" => has_cards,
                     "cut.sheet" => has_cards && !self.cutting(),
                     "cut.stop" => self.cutting(),
@@ -365,6 +385,14 @@ impl App {
                     self.add_dialog = Some(AddDialog { doc: d.id, text: String::new() });
                 }
             }
+            "cards.search" => {
+                if self.doc().is_none() {
+                    self.new_project();
+                }
+                self.home = false;
+                self.mode = Mode::Cards;
+                self.search.focus = true;
+            }
             "cards.add_images" => {
                 if self.doc().is_none() {
                     self.new_project();
@@ -372,6 +400,21 @@ impl App {
                 if let Some(doc) = self.doc().map(|d| d.id) {
                     self.jobs.dialog(ctx, DialogPurpose::AddImages { doc }, || {
                         rfd::FileDialog::new().set_title("Add card images").add_filter("Images", &IMAGE_EXTENSIONS).pick_files().unwrap_or_default()
+                    });
+                }
+            }
+            "cards.import_file" => {
+                if self.doc().is_none() {
+                    self.new_project();
+                }
+                if let Some(doc) = self.doc().map(|d| d.id) {
+                    self.jobs.dialog(ctx, DialogPurpose::ImportList { doc }, || {
+                        rfd::FileDialog::new()
+                            .set_title("Import a card list")
+                            .add_filter("Card lists", &import::LIST_EXTENSIONS)
+                            .pick_file()
+                            .into_iter()
+                            .collect()
                     });
                 }
             }
@@ -432,20 +475,37 @@ impl App {
             }
             "cut.calibration_print" => self.print_calibration(ctx),
             "cut.apply_readings" => {
-                let current = (self.settings.cut.offset_x_mm, self.settings.cut.offset_y_mm);
-                let (x, y) = calibration::corrected_offsets(current, self.readings);
-                self.previous_offsets = Some(current);
-                self.settings.cut.offset_x_mm = x;
-                self.settings.cut.offset_y_mm = y;
-                self.readings = (0.0, 0.0);
-                self.settings_touched(now);
-                self.toasts.push(Toast::info(format!("Offsets now {x:+.2} mm across, {y:+.2} mm down")).with_action("Undo", "cut.undo_readings"));
+                let current = self.settings.cut.correction();
+                let fit = self.calibration_layout().and_then(|l| calibration::fit_readings(&l, &current, &self.readings));
+                match fit {
+                    Ok(fit) => {
+                        self.previous_correction = Some(current);
+                        self.settings.cut.set_correction(&fit.correction);
+                        self.readings = [(0.0, 0.0); 5];
+                        self.last_fit = Some(fit);
+                        self.settings_touched(now);
+                        let what = if fit.stretched { "Calibration now corrects" } else { "Cuts now move" };
+                        let toast = Toast::info(format!("{what} {}.", calibration::describe(&fit.correction)));
+                        self.toasts.push(toast.with_action("Undo", "cut.undo_readings"));
+                    }
+                    Err(e) => self.toasts.push(Toast::error(e)),
+                }
             }
             "cut.undo_readings" => {
-                if let Some((x, y)) = self.previous_offsets.take() {
-                    self.settings.cut.offset_x_mm = x;
-                    self.settings.cut.offset_y_mm = y;
+                if let Some(c) = self.previous_correction.take() {
+                    self.settings.cut.set_correction(&c);
+                    self.last_fit = None;
                     self.settings_touched(now);
+                }
+            }
+            "cut.reset_calibration" => {
+                let current = self.settings.cut.correction();
+                if current != Correction::default() {
+                    self.previous_correction = Some(current);
+                    self.settings.cut.set_correction(&Correction::default());
+                    self.last_fit = None;
+                    self.settings_touched(now);
+                    self.toasts.push(Toast::info("Calibration reset. Cuts follow the marks exactly.").with_action("Undo", "cut.undo_readings"));
                 }
             }
             "app.settings" => self.settings_open = true,
@@ -530,39 +590,25 @@ impl App {
     }
 
     fn find_cards(&mut self, ctx: &egui::Context, doc: u64, text: String) {
+        self.find_cards_in(ctx, doc, Source::Text(text));
+    }
+
+    /// Find the cards a pasted list, a link or a card list file names, then add them to `doc`.
+    fn find_cards_in(&mut self, ctx: &egui::Context, doc: u64, source: Source) {
         self.jobs.spawn(ctx, "Finding cards", true, move |r| {
-            let parsed = deck::parse(&text);
-            if parsed.cards.is_empty() {
-                return Err("That list has no cards in it. Write one card per line, like 4 Lightning Bolt.".into());
-            }
-            let mut client = scryfall::Client::new();
-            r.progress("Looking up cards on Scryfall", None);
-            let (found, missing) = client
-                .resolve(&parsed.cards, |d, t| r.progress(format!("Looking up cards ({d} of {t})"), Some(d as f32 / t.max(1) as f32 * 0.2)))
-                .map_err(|e| e.to_string())?;
-            let total: usize = found.iter().map(|f| f.faces.len()).sum();
-            let mut entries = Vec::new();
-            let mut done = 0;
-            for f in &found {
-                let Some(line) = parsed.cards.get(f.line) else { continue };
-                for face in &f.faces {
-                    if r.cancelled() {
-                        return Err("Stopped finding cards.".into());
-                    }
-                    r.progress(format!("Downloading {}", face.name), Some(0.2 + 0.8 * done as f32 / total.max(1) as f32));
-                    let image = client.image(face).map_err(|e| e.to_string())?;
-                    entries.push(CardEntry {
-                        name: face.name.clone(),
-                        image,
-                        copies: line.count,
-                        set: Some(face.set.clone()),
-                        number: Some(face.number.clone()),
-                    });
-                    done += 1;
+            let (text, file_title) = match source {
+                Source::Text(text) => (text, None),
+                Source::File(path) => {
+                    r.progress(format!("Reading {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()), None);
+                    let text = import::read_list_file(&path).map_err(|e| e.to_string())?;
+                    (text, path.file_stem().map(|s| s.to_string_lossy().into_owned()))
                 }
-            }
-            let missing = missing.iter().filter_map(|i| parsed.cards.get(*i)).map(|l| l.name.clone()).collect();
-            r.send(Msg::CardsFound { doc, entries, missing, skipped: parsed.skipped.len() });
+            };
+            let mut client = scryfall::Client::new();
+            let got =
+                import::gather(&text, &mut client, &mut |line, fraction| r.progress(line, fraction), &|| r.cancelled()).map_err(|e| e.to_string())?;
+            let skipped = got.skipped.len();
+            r.send(Msg::CardsFound { doc, entries: got.entries, missing: got.missing, skipped, title: got.title.or(file_title) });
             Ok(())
         });
     }
@@ -646,13 +692,33 @@ impl App {
         let now = ctx.input(|i| i.time);
         for m in self.jobs.drain() {
             match m {
-                Msg::Progress { .. } | Msg::Finished { .. } => {}
-                Msg::Failed { message, .. } => self.toasts.push(Toast::error(message)),
-                Msg::CardsFound { doc, entries, missing, skipped } => {
+                Msg::Progress { .. } => {}
+                Msg::Finished { job } => {
+                    self.search.adding.remove(&job);
+                }
+                Msg::Failed { job, message } => {
+                    self.search.adding.remove(&job);
+                    self.toasts.push(Toast::error(message));
+                }
+                Msg::SearchResults { generation, page, more } => self.search.receive(generation, page, more),
+                Msg::SearchFailed { generation, message } => self.search.fail(generation, message),
+                Msg::SearchAdded { doc, entries } => {
+                    self.add_entries(doc, entries, now);
+                }
+                Msg::CardsFound { doc, entries, missing, skipped, title } => {
                     self.add_dialog = None;
+                    let was_empty = self.doc_by_id(doc).is_some_and(|d| d.project.cards.is_empty());
                     let added = self.add_entries(doc, entries, now);
+                    if let (Some(name), Some(d)) = (&title, self.doc_by_id(doc))
+                        && was_empty
+                        && d.path.is_none()
+                    {
+                        d.name = Some(name.clone());
+                    }
                     if added > 0 {
-                        self.toasts.push(Toast::undo(if added == 1 { "Added 1 card".to_owned() } else { format!("Added {added} cards") }));
+                        let what = if added == 1 { "1 card".to_owned() } else { format!("{added} cards") };
+                        let from = title.map(|t| format!(" from {t}")).unwrap_or_default();
+                        self.toasts.push(Toast::undo(format!("Added {what}{from}")));
                     }
                     if !missing.is_empty() {
                         let list = missing.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
@@ -719,6 +785,7 @@ impl App {
                 let n = self.add_entries(doc, entries, now);
                 self.toasts.push(Toast::undo(if n == 1 { "Added 1 card".to_owned() } else { format!("Added {n} cards") }));
             }
+            DialogPurpose::ImportList { doc } => self.find_cards_in(ctx, doc, Source::File(first)),
             DialogPurpose::ReplaceImage { doc, entry } => {
                 self.thumbs.forget(&first);
                 if let Some(d) = self.doc_by_id(doc) {
@@ -769,6 +836,21 @@ impl App {
             |p: &PathBuf| p.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
         for p in dropped.iter().filter(|p| p.extension().is_some_and(|e| e == project::EXTENSION)) {
             self.open_project(p);
+        }
+        let lists: Vec<&PathBuf> = dropped.iter().filter(|p| import::is_list_file(p)).collect();
+        if !lists.is_empty() && self.doc().is_none() {
+            self.new_project();
+        }
+        if let Some(doc) = self.doc().map(|d| d.id) {
+            if self.jobs.is_running("Finding cards") && !lists.is_empty() {
+                self.toasts.push(Toast::info("Still finding cards. Drop the list again when that's done."));
+            } else if let Some(first) = lists.first() {
+                // One at a time: each list is its own job, and they'd race for the same project.
+                self.find_cards_in(ctx, doc, Source::File((*first).clone()));
+                if lists.len() > 1 {
+                    self.toasts.push(Toast::info("Importing the first list. Drop the others one at a time."));
+                }
+            }
         }
         let images: Vec<CardEntry> = dropped.iter().filter(|p| is_image(p)).map(|p| CardEntry::from_image(p)).collect();
         if !images.is_empty() {
@@ -1112,8 +1194,26 @@ impl App {
             if let Ok(cmd) = std::env::var("MTGPP_COMMAND") {
                 self.pending.push(cmd);
             }
+            // Calibration readings, "X,Y" per target separated by spaces.
+            if let Ok(r) = std::env::var("MTGPP_READINGS") {
+                for (slot, pair) in self.readings.iter_mut().zip(r.split_whitespace()) {
+                    if let Some((x, y)) = pair.split_once(',') {
+                        *slot = (x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
+                    }
+                }
+            }
             if let (Some(d), Ok(sel)) = (self.docs.get_mut(self.active), std::env::var("MTGPP_SELECT")) {
                 d.selected = sel.parse().ok();
+            }
+            // Saved search results (Scryfall's JSON), for screenshots without the network.
+            if let Some(page) =
+                std::env::var_os("MTGPP_SEARCH_FIXTURE").and_then(|p| std::fs::read(p).ok()).and_then(|b| scryfall::search_page(&b).ok())
+            {
+                let query = std::env::var("MTGPP_SEARCH").unwrap_or_else(|_| "lightning".into());
+                self.search.input.clone_from(&query);
+                self.search.query = query;
+                let generation = self.search.generation;
+                self.search.receive(generation, page, false);
             }
         }
         if frame == 7
@@ -1193,19 +1293,92 @@ mod tests {
                     }
                     frames(&ctx, &mut app, size, 2);
                 }
-                for cmd in ["cards.add_deck", "app.settings", "help.workflow", "app.home", "file.new", "file.close", "file.reopen"] {
+                // Search results (no previews: tests stay off the network), then a failed search.
+                app.mode = Mode::Cards;
+                let card = |id: &str| scryfall::SearchCard {
+                    id: id.into(),
+                    name: "Lightning Bolt".into(),
+                    set: "lea".into(),
+                    set_name: "Limited Edition Alpha".into(),
+                    number: "161".into(),
+                    preview_url: None,
+                    faces: Vec::new(),
+                };
+                app.search.query = "bolt".into();
+                let page = scryfall::SearchPage {
+                    cards: vec![card("a"), card("b"), card("c")],
+                    total: 1234,
+                    next: Some("https://api.scryfall.com/cards/search?page=2".into()),
+                    warnings: vec!["Invalid expression was ignored.".into()],
+                };
+                let generation = app.search.generation;
+                app.search.receive(generation, page, false);
+                frames(&ctx, &mut app, size, 2);
+                app.search.fail(generation, "Scryfall didn't understand that search.".into());
+                frames(&ctx, &mut app, size, 2);
+                app.search.clear();
+                app.pending.push("cards.add_deck".into());
+                frames(&ctx, &mut app, size, 1);
+                for text in [
+                    "https://www.moxfield.com/decks/abc",
+                    "https://archidekt.com/decks/1",
+                    "https://example.com/deck/1",
+                    "Name,Quantity,Set code\nOpt,4,XLN\n",
+                ] {
+                    if let Some(d) = &mut app.add_dialog {
+                        d.text = text.into();
+                    }
+                    frames(&ctx, &mut app, size, 1);
+                }
+                app.add_dialog = None;
+                for cmd in ["cards.search", "cards.add_deck", "app.settings", "help.workflow", "app.home", "file.new", "file.close", "file.reopen"] {
                     app.pending.push(cmd.into());
                     frames(&ctx, &mut app, size, 2);
                     app.add_dialog = None;
                     app.settings_open = false;
                     app.help_open = false;
                 }
+                // Calibration with stretch, filled-in readings and a fit that still scatters.
+                app.mode = Mode::Cut;
+                app.settings.cut.stretch = [0.0, 0.0, 0.0, -0.0015];
+                app.readings = [(0.25, -0.5), (0.0, 0.0), (0.5, 0.25), (-0.25, 0.0), (0.0, 1.0)];
+                app.last_fit = Some(calibration::Fit { correction: app.settings.cut.correction(), stretched: true, leftover_mm: 2.0 });
+                frames(&ctx, &mut app, size, 2);
+                app.last_fit = app.last_fit.map(|f| calibration::Fit { leftover_mm: 0.1, ..f });
+                frames(&ctx, &mut app, size, 1);
                 app.palette.open();
                 app.confirm_quit = true;
                 frames(&ctx, &mut app, size, 2);
             }
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn readings_apply_and_undo() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, None);
+        let before = app.settings.cut.correction();
+        // Every cut landed 0.5 mm right and 0.25 mm high.
+        app.readings = [(0.5, -0.25); 5];
+        app.run(&ctx, "cut.apply_readings");
+        app.settings_changed_at = None; // Keep the test from saving anyone's settings.
+        let after = app.settings.cut.correction();
+        assert!((after.dx - (before.dx - 0.5)).abs() < 1e-9 && (after.dy - (before.dy + 0.25)).abs() < 1e-9, "{after:?}");
+        assert_eq!(app.readings, [(0.0, 0.0); 5]);
+        assert!(app.last_fit.is_some_and(|f| !f.stretched));
+        app.run(&ctx, "cut.undo_readings");
+        app.settings_changed_at = None;
+        assert_eq!(app.settings.cut.correction(), before);
+        app.settings.cut.stretch = [0.001, 0.0, 0.0, 0.0];
+        app.run(&ctx, "cut.reset_calibration");
+        app.settings_changed_at = None;
+        assert_eq!(app.settings.cut.correction(), Correction::default());
+        // Readings that can't be printer error leave the calibration alone.
+        app.readings = [(-4.0, 0.0), (4.0, 0.0), (0.0, 0.0), (-4.0, 0.0), (4.0, 0.0)];
+        app.run(&ctx, "cut.apply_readings");
+        app.settings_changed_at = None;
+        assert_eq!(app.settings.cut.correction(), Correction::default());
     }
 
     #[test]

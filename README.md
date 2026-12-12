@@ -13,10 +13,13 @@ out with rounded corners. No Silhouette Studio, no Windows.
 
 ## What it does
 
-- **Add cards** by pasting a deck list. The images come from
-  [Scryfall](https://scryfall.com) and are cached on disk. You can also add your own
-  images (PNG, JPEG, WebP, BMP, GIF, TIFF). Images that already have a 1/8 in bleed
-  (the usual "MPC" size) are detected and trimmed correctly.
+- **Add cards** by pasting a deck list, a link to a deck (Moxfield, Archidekt,
+  MTGGoldfish, Deckstats, TappedOut, AetherHub, Scryfall) or a Cube Cobra cube, or by
+  opening a CSV card list. Or **search Scryfall** from the Cards panel and click the
+  printings you want. Images come from [Scryfall](https://scryfall.com) and are
+  cached on disk. You can also add your own images (PNG, JPEG, WebP, BMP, GIF, TIFF).
+  Images that already have a 1/8 in bleed (the usual "MPC" size) are detected and
+  trimmed correctly.
 - **Lay out sheets** on Letter, A4 or Legal paper, portrait or landscape, with
   standard (63 × 88 mm), poker or Japanese small cards. The app adds bleed, mirrors
   the card edges into it and fills transparent corners so cuts never show white.
@@ -26,8 +29,9 @@ out with rounded corners. No Silhouette Studio, no Windows.
   quality and paper type. You can also save the sheets as a PDF.
 - **Cut** each printed sheet on the Cameo over USB. The cutter finds the marks, cuts
   each card's rounded rectangle with a little overcut, and parks the blade.
-- **Calibrate** once with a printable target sheet, so cuts land exactly on the card
-  edges for your printer.
+- **Calibrate** once with a printable target sheet. Five targets measure the
+  printer's shift and any stretch from the paper feed, so cuts land on the card edges
+  across the whole sheet.
 - Several projects open in tabs, undo for every edit, a command palette (Ctrl+K),
   and light and dark appearances. A command line covers the same jobs for scripts.
 
@@ -104,6 +108,40 @@ A set code and collector number pick that exact printing. Without them you get t
 default printing. Section headers (Deck, Sideboard, Commander…), comments and blank
 lines are skipped. Double-faced cards get both faces.
 
+**Links.** Paste a deck's address instead of its list:
+
+| Site | Link looks like |
+| --- | --- |
+| Moxfield | `https://www.moxfield.com/decks/…` |
+| Archidekt | `https://archidekt.com/decks/1234567/…` |
+| MTGGoldfish | `https://www.mtggoldfish.com/deck/1234567` |
+| Deckstats | `https://deckstats.net/decks/123/4567-name/` |
+| TappedOut | `https://tappedout.net/mtg-decks/name/` |
+| AetherHub | `https://aetherhub.com/Deck/name` |
+| Scryfall | a deck (`https://scryfall.com/@user/decks/…`), a search (up to 500 cards) or a card |
+| Cube Cobra | `https://cubecobra.com/cube/overview/…` |
+
+The deck's own printings are kept where the site says which they are, the
+sideboard and commanders come along, and maybeboards are left out. Decks must be
+public or unlisted. Some sites turn away apps (Moxfield, and MTGGoldfish, Deckstats
+and AetherHub, which check for a browser): the message then says so, and the site's
+**Export** button gives a text list you can paste instead.
+
+**CSV card lists.** Choose **Open a list** in the Add cards dialog, use
+**Import a card list file** from the command palette, drop a `.csv` or `.txt` file
+onto the window, or paste the CSV. The app finds the columns by name, so exports from
+Moxfield, Archidekt, ManaBox, Deckbox, Dragon Shield, TCGplayer, Cube Cobra and
+Scryfall work, as do your own spreadsheets: a column called *Name* (or *Card name*)
+is all it needs, with *Count* or *Quantity*, *Set code* and *Collector number* if you
+have them. Commas, semicolons and tabs all work as separators.
+
+**Search.** Type in the search bar at the top of the Cards panel (Ctrl+F) using
+[Scryfall's syntax](https://scryfall.com/docs/syntax), like `t:goblin cmc<=2` or
+`!"Lightning Bolt"`. Click a card to add it. Turn on **All printings** to choose a
+particular printing.
+
+![Scryfall search in the Cards panel](docs/images/search-light.png)
+
 Or choose **Add images**, or drop image files onto the window. Select a card on the
 sheet to change its copies, replace its image or remove it.
 
@@ -132,20 +170,30 @@ a spare sheet first.
 
 ### 4. Calibrate (once per printer)
 
-Printers rarely put ink exactly where the PDF says, so cuts can land a fraction of a
-millimetre off. To correct that:
+Printers rarely put ink exactly where the PDF says, and feed rollers can stretch a
+sheet slightly from top to bottom, so cuts can land a fraction of a millimetre off.
+To correct that:
 
 1. In the Cut view, open **Calibration** and choose **Print** (or save the PDF and
    print it at 100%).
 2. Put the page on the mat as described above and choose **Cut**. The cutter
-   cuts a short slit across each of the five rulers.
+   cuts a short slit across each ruler of the five numbered targets.
 3. At each target, read where the vertical slit crosses the **X** ruler and where
    the horizontal slit crosses the **Y** ruler, in millimetres. Right and down are
-   positive.
-4. Enter the average readings and choose **Apply readings**. The offsets update,
-   and you can undo the change from the notification.
+   positive; halfway between ticks is 0.25.
+4. Enter all ten readings in the table and choose **Apply readings**. You can undo
+   the change from the notification, or start over with **Reset calibration**.
 
-Cut the calibration sheet again to check: both readings should be close to 0.
+The app fits the readings by least squares. A shift that's the same everywhere
+moves every cut. If the targets disagree in a pattern, for example cuts drifting
+lower down the sheet, it also corrects that stretch or skew, but only when the
+pattern is clearly bigger than reading error. It then says how closely the targets
+agree after correcting. If they still disagree by more than the bleed, cards may show
+white slivers; the cause is usually a misread ruler, or a sheet that isn't flat and
+square on the mat.
+
+Cut the calibration sheet again to check: every reading should be close to 0. Each
+sheet refines the last.
 
 ## Command line
 
@@ -155,14 +203,18 @@ calibration settings.
 ```text
 mtg-proxy-printer [PROJECT.mtgproxy]       Open the app
 mtg-proxy-printer devices                  List cutters and printers
-mtg-proxy-printer import DECK.txt OUT.mtgproxy
-                                           Look up a deck list on Scryfall and save a project
+mtg-proxy-printer import LIST|LINK OUT.mtgproxy
+                                           Look up a deck list or CSV card list file, or a
+                                           deck link, and save a project
 mtg-proxy-printer pdf PROJECT OUT.pdf      Write the print sheets
 mtg-proxy-printer print PROJECT            Print the sheets at 100%
 mtg-proxy-printer cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                            Cut one printed sheet (sheets count from 1)
 mtg-proxy-printer calibration-pdf OUT.pdf [--paper letter|a4|legal]
 mtg-proxy-printer cut-calibration [--paper letter|a4|legal] [--dry-run]
+mtg-proxy-printer calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
+                                           Enter the readings at targets 1 to 5
+mtg-proxy-printer calibrate --reset        Forget the calibration
 ```
 
 `--svg` writes the cut paths over the marks, so you can check a job by eye before
@@ -196,8 +248,13 @@ Close that program, or delete the queue in your printer settings.
 - Try a thicker mark line or a larger inset under **Print › Registration marks**.
 
 **Cuts are consistently off in one direction.** Run the calibration (above). If the
-error grows across the sheet, the printer is scaling: check the print dialog and the
-driver's settings for any "fit" or "borderless expansion" option.
+error grows across the sheet by more than a few tenths of a millimetre, the printer
+is probably scaling: check the print dialog and the driver's settings for any "fit"
+or "borderless expansion" option. Calibration corrects up to 2% of stretch; more
+than that is refused, because it's a setting to fix rather than an error to measure.
+
+**A deck link doesn't work.** Check that the deck is public or unlisted. If the site
+turned the app away, use the site's export to copy the list as text and paste that.
 
 **Cuts wander or the card stock slips.** Use a mat that's still sticky, turn on
 **Track enhancing** under Cut › Advanced, and slow the speed down.
@@ -222,6 +279,9 @@ using the app.
   [silhouette-card-maker](https://github.com/Alan-Cha/silhouette-card-maker).
   No code was copied from them.
 - Card data and images: [Scryfall](https://scryfall.com).
+- Deck site formats were worked out with the help of
+  [mtg_parser](https://github.com/lheyberger/mtg-parser)'s recorded responses. No
+  code was copied from it.
 - Design system: [craft-ui](https://github.com/treeforjs/craftworks).
 - Fonts: [Inter](https://rsms.me/inter/) and
   [JetBrains Mono](https://www.jetbrains.com/lp/mono/), SIL Open Font License.
@@ -231,7 +291,7 @@ using the app.
 
 Proxies are for casual and playtest games, not for sale or for sanctioned play. This
 project isn't affiliated with or endorsed by Wizards of the Coast, Silhouette
-America, Epson or Scryfall. Magic: The Gathering is a trademark of Wizards of the
+America, Epson, Scryfall or any of the deck sites it reads. Magic: The Gathering is a trademark of Wizards of the
 Coast LLC. Please follow
 [Scryfall's API guidelines](https://scryfall.com/docs/api); the app limits its
 request rate and caches images to keep the load light.

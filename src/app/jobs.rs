@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use crate::cutter::{CutterInfo, FoundCutter};
 use crate::printing::Printers;
 use crate::project::CardEntry;
+use crate::scryfall::SearchPage;
 
 /// What a dialog was opened for, so its answer goes to the right place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +17,7 @@ pub enum DialogPurpose {
     OpenProject,
     SaveProject { doc: u64, then_close: bool },
     AddImages { doc: u64 },
+    ImportList { doc: u64 },
     ReplaceImage { doc: u64, entry: usize },
     SavePdf { doc: u64 },
     SaveCalibrationPdf { doc: u64 },
@@ -23,18 +25,59 @@ pub enum DialogPurpose {
 
 #[derive(Debug)]
 pub enum Msg {
-    Progress { job: u64, text: String, fraction: Option<f32> },
-    Finished { job: u64 },
-    Failed { job: u64, message: String },
-    CardsFound { doc: u64, entries: Vec<CardEntry>, missing: Vec<String>, skipped: usize },
-    Saved { message: String },
-    Printed { doc: u64, message: String },
+    Progress {
+        job: u64,
+        text: String,
+        fraction: Option<f32>,
+    },
+    Finished {
+        job: u64,
+    },
+    Failed {
+        job: u64,
+        message: String,
+    },
+    CardsFound {
+        doc: u64,
+        entries: Vec<CardEntry>,
+        missing: Vec<String>,
+        skipped: usize,
+        title: Option<String>,
+    },
+    /// A page of Scryfall search results; `generation` tells stale answers apart.
+    SearchResults {
+        generation: u64,
+        page: SearchPage,
+        more: bool,
+    },
+    SearchFailed {
+        generation: u64,
+        message: String,
+    },
+    /// A card picked from search results, its images downloaded.
+    SearchAdded {
+        doc: u64,
+        entries: Vec<CardEntry>,
+    },
+    Saved {
+        message: String,
+    },
+    Printed {
+        doc: u64,
+        message: String,
+    },
     CutterConnected(CutterInfo),
     LoadMedia,
-    SheetCut { doc: u64, sheet: Option<usize> },
+    SheetCut {
+        doc: u64,
+        sheet: Option<usize>,
+    },
     Cutters(Result<Vec<FoundCutter>, String>),
     Printers(Result<Printers, String>),
-    Dialog { purpose: DialogPurpose, paths: Vec<PathBuf> },
+    Dialog {
+        purpose: DialogPurpose,
+        paths: Vec<PathBuf>,
+    },
 }
 
 #[derive(Clone, Debug)]
