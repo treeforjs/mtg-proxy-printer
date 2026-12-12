@@ -610,8 +610,8 @@ fn scan(out: &Path, device: Option<&str>) -> Result<(), String> {
             first.device.clone()
         }
     };
-    crate::scanner::scan(&device, out)?;
-    println!("Wrote {}", out.display());
+    let bits = crate::scanner::scan(&device, out)?;
+    println!("Wrote {} ({bits} bits per colour)", out.display());
     Ok(())
 }
 

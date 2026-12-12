@@ -22,10 +22,9 @@
 //! only measures down and twist afresh, since the lamp's warmth and the sheet's flatness
 //! change from scan to scan.
 
-use image::RgbImage;
 use serde::{Deserialize, Serialize};
 
-use crate::colorcal::{enc, lin, median, trimmed_mean};
+use crate::colorcal::{EIGHT_BITS, ScanImage, bits_of, enc, level, lin, median, trimmed_mean};
 
 /// Light that varies more than this over the glass is more than a lamp's own: usually an open
 /// lid or a sheet that isn't flat. Without a calibration it's left alone unless asked to even
@@ -445,7 +444,7 @@ impl LampMap {
 
 /// Measure the lamp from a scan of a blank sheet over the whole glass. Returns the calibration
 /// and what it found, in plain sentences.
-pub fn calibrate(img: &RgbImage, now: u64) -> Result<(LampMap, Vec<String>), String> {
+pub fn calibrate(img: &ScanImage, now: u64) -> Result<(LampMap, Vec<String>), String> {
     let (w, h) = img.dimensions();
     if w < 100 || h < 100 {
         return Err("That scan is too small to calibrate the lamp from.".into());
@@ -462,7 +461,7 @@ pub fn calibrate(img: &RgbImage, now: u64) -> Result<(LampMap, Vec<String>), Str
                 for x in (x0..x1).step_by(2) {
                     if let Some(p) = img.get_pixel_checked(x, y) {
                         for (v, p) in ch.iter_mut().zip(p.0) {
-                            v.push(f64::from(p));
+                            v.push(level(p));
                         }
                     }
                 }
@@ -517,6 +516,9 @@ pub fn calibrate(img: &RgbImage, now: u64) -> Result<(LampMap, Vec<String>), Str
     };
     let [r, g, b] = lamp.white.map(f64::round);
     let mut report = vec![format!("The blank sheet read {r}, {g}, {b} (red, green, blue) under the lamp.")];
+    if bits_of(img) < 16 {
+        report.push(EIGHT_BITS.into());
+    }
     if lamp.white.iter().any(|v| *v >= 252.0) {
         report.push("It read at the very top of the scale, so the scanner may be brightening its scans. Turn off its automatic adjustments, or scan from MagicCraft, which turns them off.".into());
     }
@@ -625,7 +627,7 @@ mod tests {
         let (wf, hf) = (f64::from(w), f64::from(h));
         // A blank sheet a little short of the glass: the lid shows past its end. Dust on the
         // glass.
-        let blank = RgbImage::from_fn(w, h, |x, y| {
+        let blank = ScanImage::from_fn(w, h, |x, y| {
             let (xf, yf) = (f64::from(x), f64::from(y));
             let k = hash(x, y);
             let mut l = 0.86 * bar(xf, wf) * down(xf, yf, wf, hf);
@@ -636,13 +638,13 @@ mod tests {
                 l *= 0.3;
             }
             let jitter = f64::from(k % 3) - 1.0;
-            let px = |f: f64| (enc(l * f) + jitter).round().clamp(0.0, 255.0) as u8;
+            let px = |f: f64| (257.0 * (enc(l * f) + jitter)).round().clamp(0.0, 65535.0) as u16;
             image::Rgb([px(1.0), px(0.97), px(0.93)])
         });
         let (map, report) = calibrate(&blank, 1_796_000_000).unwrap();
         let report = report.join("\n");
         assert!((0.1..0.25).contains(&map.unevenness), "{}", map.unevenness);
-        assert!(report.contains("Along the scanner's lamp") && report.contains("wasn't bare paper"), "{report}");
+        assert!(report.contains("Along the scanner's lamp") && report.contains("wasn't bare paper") && !report.contains("8 bits"), "{report}");
         // The bar's pattern everywhere along it, give or take a smooth bowl across the glass
         // (the blank sheet's own, which each later scan measures afresh).
         let xs: Vec<f64> = (0..=60).map(|i| wf * (0.004 + 0.992 * f64::from(i) / 60.0)).collect();
@@ -691,12 +693,16 @@ mod tests {
 
     #[test]
     fn blank_scans_that_arent_are_refused() {
-        let dark = RgbImage::from_pixel(400, 500, image::Rgb([20, 20, 20]));
+        let widen = |img: image::RgbImage| image::DynamicImage::ImageRgb8(img).into_rgb16();
+        let dark = widen(image::RgbImage::from_pixel(400, 500, image::Rgb([20, 20, 20])));
         assert!(calibrate(&dark, 0).unwrap_err().contains("dark"));
-        let busy = RgbImage::from_fn(400, 500, |x, y| {
+        let busy = widen(image::RgbImage::from_fn(400, 500, |x, y| {
             let v = if (x / 40 + y / 40) % 2 == 0 { 240 } else { 120 };
             image::Rgb([v, v, v])
-        });
+        }));
+        // An 8-bit blank sheet still calibrates, and says it could be finer.
+        let even = widen(image::RgbImage::from_pixel(400, 500, image::Rgb([230, 226, 220])));
+        assert!(calibrate(&even, 0).unwrap().1.join("\n").contains("8 bits"));
         assert!(calibrate(&busy, 0).is_err());
     }
 }

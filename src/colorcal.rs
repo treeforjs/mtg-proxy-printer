@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-use image::{Rgb, RgbImage, imageops};
+use image::{ImageBuffer, Rgb, RgbImage, imageops};
 use serde::{Deserialize, Serialize};
 
 use crate::cutpaths;
@@ -161,9 +161,23 @@ pub fn chart_for(project: &Project, entries: &[usize], check: ColorAdjust) -> Re
     Ok(record)
 }
 
+/// A scan, at 16 bits per colour: 8-bit scans are widened to it.
+pub type ScanImage = ImageBuffer<Rgb<u16>, Vec<u16>>;
+
+/// Said of scans made with 8 bits per colour.
+pub(crate) const EIGHT_BITS: &str = "A scan had only 8 bits per colour. Scanners read finer than that: scanning from MagicCraft asks for the most the scanner's driver gives, usually 16.";
+
+/// One 8-bit level in 16 bits.
+const LEVEL: u16 = 257;
+
+/// A scan value as a level, 0 to 255, keeping the fraction 16 bits give.
+pub(crate) fn level(v: u16) -> f64 {
+    f64::from(v) / f64::from(LEVEL)
+}
+
 /// Read a scan from a file.
-pub fn load_scan(path: &Path) -> Result<RgbImage, String> {
-    image::open(path).map(|i| i.to_rgb8()).map_err(|e| format!("Couldn't read the scan {}: {e}", path.display()))
+pub fn load_scan(path: &Path) -> Result<ScanImage, String> {
+    image::open(path).map(image::DynamicImage::into_rgb16).map_err(|e| format!("Couldn't read the scan {}: {e}", path.display()))
 }
 
 fn prepared(img: &RgbImage) -> Result<PreparedImage, String> {
@@ -246,7 +260,7 @@ struct Small {
 }
 
 impl Small {
-    fn of(img: &RgbImage) -> Self {
+    fn of(img: &ScanImage) -> Self {
         let factor = (img.width().max(img.height()).div_ceil(SEARCH_SIDE)).max(1) as usize;
         let (w, h) = (img.width() as usize / factor, img.height() as usize / factor);
         let mut px = vec![[0f32; 3]; w * h];
@@ -258,7 +272,7 @@ impl Small {
                 for x in sx..sx + factor {
                     if let Some(p) = img.get_pixel_checked(x as u32, y as u32) {
                         for (s, v) in sum.iter_mut().zip(p.0) {
-                            *s += f32::from(v);
+                            *s += f32::from(v) / f32::from(LEVEL);
                         }
                     }
                 }
@@ -494,7 +508,7 @@ fn find_marks(small: &Small, layout: &PageLayout) -> Result<Affine, String> {
 
 /// The average colour inside the middle `keep` of a rectangle (mm, through `map`), leaving out
 /// the darkest and lightest pixels (dust, specks). None if it falls off the scan.
-fn sample(img: &RgbImage, map: &Affine, r: &Rect, keep: f64) -> Option<[f64; 3]> {
+fn sample(img: &ScanImage, map: &Affine, r: &Rect, keep: f64) -> Option<[f64; 3]> {
     let inner = Rect::new(r.x + r.w * (1.0 - keep) / 2.0, r.y + r.h * (1.0 - keep) / 2.0, r.w * keep, r.h * keep);
     let step = (1.0 / map.scale()).max(inner.w.max(inner.h) / 100.0);
     let mut channels: [Vec<f64>; 3] = Default::default();
@@ -508,7 +522,7 @@ fn sample(img: &RgbImage, map: &Affine, r: &Rect, keep: f64) -> Option<[f64; 3]>
             }
             let p = img.get_pixel_checked(px.round() as u32, py.round() as u32)?;
             for (c, v) in channels.iter_mut().zip(p.0) {
-                c.push(f64::from(v));
+                c.push(level(v));
             }
             x += step;
         }
@@ -533,7 +547,7 @@ pub(crate) fn trimmed_mean(v: &mut [f64]) -> Option<f64> {
 
 /// A scan, and the lamp's light across it when it's to be evened out.
 struct Scan<'a> {
-    img: &'a RgbImage,
+    img: &'a ScanImage,
     lamp: Option<Lamp>,
 }
 
@@ -608,6 +622,8 @@ pub struct ChartReading {
     pub calibrated: Option<u64>,
     /// Whether the paper's lamp calibration couldn't be used, the scan being another shape.
     pub calibration_unused: bool,
+    /// Bits per colour the scan was made with.
+    pub bits: u8,
 }
 
 /// The coarse grid cards are recognised on: centres in mm from the card's corner.
@@ -706,13 +722,20 @@ impl Evening<'_> {
     }
 }
 
-fn size_of(img: &RgbImage) -> (f64, f64) {
+fn size_of(img: &ScanImage) -> (f64, f64) {
     (f64::from(img.width()), f64::from(img.height()))
+}
+
+/// Bits per colour the scan was made with: 8 when every value is a whole 8-bit level, as an
+/// 8-bit scan's are once widened, and otherwise 16.
+pub fn bits_of(img: &ScanImage) -> u8 {
+    let step = (img.as_raw().len() / 20_000).max(1);
+    if img.as_raw().iter().step_by(step).all(|v| v % LEVEL == 0) { 8 } else { 16 }
 }
 
 /// Read a scan of the chart printed as `record` says, evening out the lamp's light as
 /// `evening` says.
-pub fn read_chart(img: &RgbImage, record: &ChartRecord, evening: &Evening) -> Result<ChartReading, String> {
+pub fn read_chart(img: &ScanImage, record: &ChartRecord, evening: &Evening) -> Result<ChartReading, String> {
     let layout = record.page()?;
     let map = find_marks(&Small::of(img), &layout)?;
     // The lamp, from the bare paper.
@@ -762,7 +785,7 @@ pub fn read_chart(img: &RgbImage, record: &ChartRecord, evening: &Evening) -> Re
         proxies.push(cells);
         looks.push(src.look(w, h));
     }
-    Ok(ChartReading { reference, check, proxies, looks, paper, unevenness, evened, patchiness, calibrated, calibration_unused })
+    Ok(ChartReading { reference, check, proxies, looks, paper, unevenness, evened, patchiness, calibrated, calibration_unused, bits: bits_of(img) })
 }
 
 /// A rectangle found in a scan: its centre, half-sizes and the unit vector along its length,
@@ -863,7 +886,7 @@ fn min_rect(h: &[(f64, f64)]) -> Option<Found> {
 
 /// Card-shaped things on a scan of cards laid on the glass (anything that stands out from the
 /// lid's white, roughly card-shaped), and the lamp's light on the lid round them.
-fn find_cards(img: &RgbImage, w_mm: f64, h_mm: f64, evening: &Evening) -> (Vec<Found>, Option<Lamp>, bool) {
+fn find_cards(img: &ScanImage, w_mm: f64, h_mm: f64, evening: &Evening) -> (Vec<Found>, Option<Lamp>, bool) {
     let small = Small::of(img);
     let (w, h) = (small.w, small.h);
     // The lid shows round the edge of the scan. Its light, carried across the glass, is what
@@ -1066,11 +1089,13 @@ pub struct CardsReading {
     pub lid_unevenness: Option<f64>,
     /// Whether the paper's lamp calibration couldn't be used, the scan being another shape.
     pub calibration_unused: bool,
+    /// Bits per colour the scan was made with.
+    pub bits: u8,
 }
 
 /// Read a scan of real cards with the reference card cut from the chart beside them, evening
 /// out the lamp's light as `evening` says.
-pub fn read_cards(img: &RgbImage, record: &ChartRecord, chart: &ChartReading, evening: &Evening) -> Result<CardsReading, String> {
+pub fn read_cards(img: &ScanImage, record: &ChartRecord, chart: &ChartReading, evening: &Evening) -> Result<CardsReading, String> {
     let layout = record.page()?;
     let (w, h) = (layout.card.width, layout.card.height);
     let (found, lamp, calibration_unused) = find_cards(img, w, h, evening);
@@ -1161,6 +1186,7 @@ pub fn read_cards(img: &RgbImage, record: &ChartRecord, chart: &ChartReading, ev
         uneven_lid,
         lid_unevenness,
         calibration_unused,
+        bits: bits_of(img),
     })
 }
 
@@ -1364,6 +1390,9 @@ pub fn fit(
     report.push(format!(
         "Under the scanner's lamp the bare paper read {r}, {g}, {b} (red, green, blue). Everything else was measured relative to it, so the lamp's light and the paper's own tint drop out."
     ));
+    if chart.bits < 16 || cards.is_some_and(|c| c.bits < 16) {
+        report.push(EIGHT_BITS.into());
+    }
     if chart.paper.iter().any(|v| *v >= 252.0) {
         report.push("The paper read at the very top of the scale, so the scanner may be brightening its scans. Turn off its automatic adjustments, or scan from MagicCraft, which turns them off.".into());
     }
@@ -1672,15 +1701,16 @@ mod tests {
     const EVEN: Scanner = Scanner { lamp: [1.0, 0.97, 1.04], falloff: 0.0, bowl: 0.0, leds: 0.0, curve: 1.0 };
 
     impl Scanner {
-        fn read(&self, light: [f64; 3], (x_mm, y_mm): (f64, f64), noise: u32) -> Rgb<u8> {
+        /// At 16 bits per colour, with about a level of noise.
+        fn read(&self, light: [f64; 3], (x_mm, y_mm): (f64, f64), noise: u32) -> Rgb<u16> {
             let (dx, dy) = ((x_mm - 108.0) / 108.0, (y_mm - 148.5) / 148.5);
             let fall = (1.0 - self.falloff * x_mm / 216.0 - self.bowl * (dx * dx + dy * dy) / 2.0)
                 * (1.0 - self.leds * (-((x_mm - 130.0) / 6.0).powi(2)).exp());
             let jitter = f64::from(noise % 3) - 1.0;
-            let mut out = [0u8; 3];
+            let mut out = [0u16; 3];
             for ((o, l), lamp) in out.iter_mut().zip(light).zip(self.lamp) {
                 let v = enc(l * lamp * fall) / 255.0;
-                *o = (255.0 * v.clamp(0.0, 1.0).powf(self.curve) + jitter).round().clamp(0.0, 255.0) as u8;
+                *o = (65535.0 * v.clamp(0.0, 1.0).powf(self.curve) + 257.0 * jitter).round().clamp(0.0, 65535.0) as u16;
             }
             Rgb(out)
         }
@@ -1719,9 +1749,9 @@ mod tests {
 
     /// Scan of a glass `w` × `h` mm at `ppm` pixels per mm, with things placed on it over a
     /// white lid.
-    fn scan(scanner: &Scanner, ppm: f64, things: &[Placed], lid: [f64; 3]) -> RgbImage {
+    fn scan(scanner: &Scanner, ppm: f64, things: &[Placed], lid: [f64; 3]) -> ScanImage {
         let (w, h) = (216.0, 297.0);
-        RgbImage::from_fn((w * ppm) as u32, (h * ppm) as u32, |px, py| {
+        ScanImage::from_fn((w * ppm) as u32, (h * ppm) as u32, |px, py| {
             let (gx, gy) = ((f64::from(px) + 0.5) / ppm, (f64::from(py) + 0.5) / ppm);
             let mut light = lid;
             for t in things {
@@ -1741,8 +1771,8 @@ mod tests {
 
     struct Fixture {
         record: ChartRecord,
-        chart: RgbImage,
-        cards: Option<RgbImage>,
+        chart: ScanImage,
+        cards: Option<ScanImage>,
     }
 
     /// The chart as `lamp1` scans it, and the real cards as `lamp2` does.
@@ -1878,7 +1908,7 @@ mod tests {
             cards_scan.save(format!("{out}/cards.png")).unwrap();
         }
         let chart = read_chart(&f.chart, &f.record, &Evening::default()).unwrap();
-        assert_eq!((chart.reference.len(), chart.check.len(), chart.proxies.len()), (32, 32, 2));
+        assert_eq!((chart.reference.len(), chart.check.len(), chart.proxies.len(), chart.bits), (32, 32, 2, 16));
         assert!(chart.proxies.iter().all(|cells| cells.len() > 300), "the flat parts of the art are measured");
         assert!((0.015..0.05).contains(&chart.unevenness), "the lamp's fall-off is seen: {}", chart.unevenness);
         assert!(chart.evened && chart.patchiness < 0.01, "{}", chart.patchiness);
@@ -1982,8 +2012,8 @@ mod tests {
         if std::env::var("COLORCAL_DEBUG").is_ok() {
             eprintln!("squares off by up to {:.4} left alone, {:.4} evened from the edges, {:.4} calibrated", off(&left), off(&evened), off(&exact));
         }
-        // From the edges alone, the dim LED is too narrow to see well.
-        assert!(off(&evened) < 0.022 && off(&left) > 4.0 * off(&evened), "evened {} vs left {}", off(&evened), off(&left));
+        // From the edges alone, the dim LED is harder to see.
+        assert!(off(&evened) < 0.006 && off(&left) > 10.0 * off(&evened), "evened {} vs left {}", off(&evened), off(&left));
         let report = fit(&uneven.record, &evened, None, None, 0).unwrap().reading.report.join("\n");
         assert!(report.contains("more than a lamp usually does, and was evened out"), "{report}");
         let cards = read_cards(cards_scan, &uneven.record, &evened, &any).unwrap();
@@ -1994,7 +2024,7 @@ mod tests {
 
         // With the lamp calibrated from the blank sheet: evened out without asking, and closer.
         assert!(exact.evened && exact.calibrated == Some(1_796_000_000) && !exact.calibration_unused);
-        assert!(off(&exact) < 0.009 && off(&exact) < 0.6 * off(&evened), "calibrated {} vs edges alone {}", off(&exact), off(&evened));
+        assert!(off(&exact) < 0.004 && off(&exact) < 0.8 * off(&evened), "calibrated {} vs edges alone {}", off(&exact), off(&evened));
         let report = fit(&uneven.record, &exact, None, None, 0).unwrap().reading.report.join("\n");
         assert!(report.contains("calibration of 30 Nov 2026"), "{report}");
         let cards = read_cards(cards_scan, &uneven.record, &exact, &calibrated).unwrap();
@@ -2014,12 +2044,25 @@ mod tests {
     #[test]
     fn blank_and_unrelated_scans_are_refused() {
         let record = ChartRecord::default();
-        let blank = RgbImage::from_pixel(400, 550, Rgb([240, 240, 240]));
+        let blank = widen(RgbImage::from_pixel(400, 550, Rgb([240, 240, 240])));
         assert!(read_chart(&blank, &record, &Evening::default()).unwrap_err().contains("almost blank"));
-        let noise = RgbImage::from_fn(400, 550, |x, y| {
+        let noise = widen(RgbImage::from_fn(400, 550, |x, y| {
             let v = (hash(x / 7, y / 7) % 256) as u8;
             Rgb([v, v, v])
-        });
+        }));
         assert!(read_chart(&noise, &record, &Evening::default()).unwrap_err().contains("registration marks"));
+    }
+
+    fn widen(img: RgbImage) -> ScanImage {
+        image::DynamicImage::ImageRgb8(img).into_rgb16()
+    }
+
+    #[test]
+    fn tells_8_bit_scans_from_16_bit_ones() {
+        let eight = widen(RgbImage::from_fn(300, 200, |x, y| Rgb([(x % 256) as u8, (y % 256) as u8, 7])));
+        assert_eq!(bits_of(&eight), 8);
+        let sixteen = ScanImage::from_fn(300, 200, |x, y| Rgb([(x * 211) as u16, (y * 307) as u16, 1000]));
+        assert_eq!(bits_of(&sixteen), 16);
+        assert!((level(32_896) - 128.0).abs() < 1e-9 && (level(32_900) - 128.0155).abs() < 1e-3);
     }
 }

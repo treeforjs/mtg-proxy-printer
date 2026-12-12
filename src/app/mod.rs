@@ -39,7 +39,7 @@ const APP_ID: &str = "magiccraft";
 const TOP_BAR_H: f32 = 48.0;
 const STATUS_H: f32 = 28.0;
 const INSPECTOR_W: f32 = 360.0;
-const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif"];
+const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"];
 
 /// The "Add cards" dialog.
 pub(crate) struct AddDialog {

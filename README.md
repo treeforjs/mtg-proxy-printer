@@ -269,8 +269,10 @@ inks sit differently on different stock.
    with the paper's current settings, and a proxy of each ticked card.
 3. **Scan the chart** once the ink is dry: the whole sheet on the glass, printed side
    down, lid closed. Scanning from the app turns off the scanner's automatic
-   brightness and contrast, so every scan is made the same way. If you scan another
-   way, turn those off and choose **Open a scan…**.
+   brightness and contrast, so every scan is made the same way, and asks for the most
+   bits per colour the driver gives (16 where it can, for readings 256 times finer
+   than 8). If you scan another way, turn those off, save a 16-bit PNG or TIFF if the
+   software can, and choose **Open a scan…**.
 4. **Scan the cards.** Choose **Cut it out** to cut the reference card from the chart
    with the Cameo (or cut it with scissors along its frame). Lay it on the glass with
    your real cards, any way up, and scan again. The reference card ties the two scans
@@ -406,8 +408,9 @@ magiccraft calibrate-lamp [BLANK_SCAN] [--device NAME] [--dry-run]
                                     Calibrate the scanner's lamp for the paper in
                                     the printer from a blank sheet of it
 magiccraft scan OUT.png [--device NAME]
-                                    Scan the glass at 300 dpi with the scanner's
-                                    automatic adjustments off
+                                    Scan the glass at 300 dpi and 16 bits per
+                                    colour where the driver allows, with the
+                                    scanner's automatic adjustments off
 magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run] [--even-any]
                                     Measure the paper's colour from the scans and
                                     save it for the paper. --even-any evens out
