@@ -522,8 +522,9 @@ GitHub Actions runs these on every push to main and every pull request, and chec
 still builds with the oldest Rust it supports (`rust-version` in `Cargo.toml`).
 
 To make a release: set the version in `Cargo.toml`, put the date in that version's
-heading in `CHANGELOG.md`, commit, and push a tag such as `v0.1.0`. The Release
-workflow tests the app, builds the `.deb` and the tarball (`packaging/bundle.sh`,
+heading in `CHANGELOG.md`, commit, and push a tag such as `v0.1.0`, or publish a
+release for a new tag on GitHub's website (leave its notes empty to get the
+changelog's). The Release workflow tests the app, builds the `.deb` and the tarball (`packaging/bundle.sh`,
 which you can run yourself with [cargo-deb](https://github.com/kornelski/cargo-deb)
 installed), installs both to try them, and publishes them with the changelog's
 section as the release notes. Run the workflow by hand to build the downloads without

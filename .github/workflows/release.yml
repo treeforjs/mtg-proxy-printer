@@ -1,11 +1,19 @@
 name: Release
 
-# Push a tag like v0.1.0 to build the downloads and publish them as a GitHub release.
-# Run it by hand (Actions, Release, Run workflow) to build the downloads without publishing.
+# Push a tag like v0.1.0, or publish a release for one on GitHub's website, to build the
+# downloads and attach them to the release. Run it by hand (Actions, Release, Run workflow)
+# to build the downloads without publishing.
 on:
   push:
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
+
+# A release made on the website also pushes its tag: build one at a time, not side by side.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -63,5 +71,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
-            --title "MagicCraft $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # Made on the website: attach the downloads, and the changelog's notes if it has none.
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            if [ -z "$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)" ]; then
+              gh release edit "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+              --title "MagicCraft $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
