@@ -357,7 +357,9 @@ impl App {
             changed |= row(ui, "Down", t, |ui| ui.add(mm(&mut s.offset_y_mm, -5.0..=5.0, 0.01))).on_hover_text("Positive moves cuts down.").changed();
             ui.add_space(space::XS);
             note(ui, "To measure them, print the calibration sheet, cut it, and enter where the slits cross the rulers.", t);
-            ui.horizontal_wrapped(|ui| {
+            // The icon button is taller than the buttons: centre them all on one line.
+            let row_size = egui::vec2(ui.available_width(), t.density.tool_size());
+            ui.allocate_ui_with_layout(row_size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 if craft_ui::button_with_icon(ui, Some("printer"), "Print", Variant::Secondary).on_hover_text("Print calibration sheet").clicked() {
                     self.pending.push("cut.calibration_print".into());
                 }

@@ -81,11 +81,14 @@ pub struct App {
 
 /// Open the window. Returns the process exit code.
 pub fn run(open: Option<PathBuf>) -> i32 {
-    let viewport = egui::ViewportBuilder::default()
+    let mut viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
         .with_app_id(APP_ID)
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([900.0, 560.0]);
+    if let Some(icon) = assets::app_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     let result = eframe::run_native(APP_NAME, options, Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, open)))));
     match result {
@@ -970,6 +973,13 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let _ = self.settings.save();
+    }
+
+    /// Screenshots ignore the pointer so wherever it rests nothing shows as hovered.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if self.screenshot.is_some() {
+            raw_input.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. }));
+        }
     }
 }
 

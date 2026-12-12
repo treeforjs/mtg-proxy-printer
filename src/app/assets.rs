@@ -83,6 +83,14 @@ fn white_icons() -> &'static HashMap<&'static str, Arc<[u8]>> {
     })
 }
 
+const APP_ICON: &[u8] = include_bytes!("../../assets/icon-128.png");
+
+/// The window icon (packaging/icons/mtg-proxy-printer.svg at 128 px).
+pub fn app_icon() -> Option<egui::IconData> {
+    let img = image::load_from_memory_with_format(APP_ICON, image::ImageFormat::Png).ok()?.into_rgba8();
+    Some(egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() })
+}
+
 #[cfg(test)]
 pub fn has_icon(name: &str) -> bool {
     white_icons().contains_key(name)
@@ -122,6 +130,13 @@ mod tests {
         for name in super::super::commands::ICONS_USED {
             assert!(has_icon(name), "missing icon {name}");
         }
+    }
+
+    #[test]
+    fn app_icon_decodes() {
+        let icon = app_icon().expect("icon");
+        assert_eq!((icon.width, icon.height), (128, 128));
+        assert_eq!(icon.rgba.len(), 128 * 128 * 4);
     }
 
     #[test]

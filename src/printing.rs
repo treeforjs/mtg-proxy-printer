@@ -53,7 +53,7 @@ impl Quality {
 pub const MEDIA_TYPES: [(&str, &str); 6] = [
     ("", "Printer default"),
     ("stationery", "Plain paper"),
-    ("stationery-heavyweight", "Heavy plain paper / card stock"),
+    ("stationery-heavyweight", "Card stock"),
     ("photographic-matte", "Matte photo paper"),
     ("photographic-semi-gloss", "Semi-gloss photo paper"),
     ("photographic-glossy", "Glossy photo paper"),
@@ -83,7 +83,7 @@ pub struct Printers {
 fn run(cmd: &str, args: &[String]) -> Result<String, PrintError> {
     let out = Command::new(cmd).args(args).output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            PrintError(format!("`{cmd}` isn't installed. Install CUPS (the cups-client package) to print."))
+            PrintError(format!("Printing needs CUPS, and {cmd} isn't installed. Install the cups-client package."))
         } else {
             PrintError(format!("Couldn't run {cmd}: {e}"))
         }

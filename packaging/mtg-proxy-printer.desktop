@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=MTG Proxy Printer
+GenericName=Print and cut card proxies
+Comment=Lay out card proxies, print them on an inkjet and cut them on a Silhouette Cameo
+Exec=mtg-proxy-printer %f
+Icon=mtg-proxy-printer
+Terminal=false
+Categories=Graphics;Utility;
+Keywords=print;cut;silhouette;cameo;cards;proxy;
+MimeType=application/x-mtgproxy;
+StartupWMClass=mtg-proxy-printer
