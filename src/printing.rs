@@ -3,10 +3,14 @@
 //! The sheet must come out at exactly 100%: scaling moves the registration marks relative to the
 //! cards, and every cut would land off the card. So every job asks for no scaling.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
+
+use crate::images::ColorAdjust;
+use crate::pdf::{Flip, Sides};
+use crate::project::{CardBack, SheetsOptions};
 
 #[derive(Debug)]
 pub struct PrintError(pub String);
@@ -66,11 +70,64 @@ pub struct PrintSettings {
     pub printer: String,
     pub quality: Quality,
     pub media_type: String,
+    /// Colour changes for this printer and paper, made to every card image.
+    pub color: ColorAdjust,
+    pub backs: BackSettings,
 }
 
 impl Default for PrintSettings {
     fn default() -> Self {
-        Self { printer: String::new(), quality: Quality::High, media_type: "stationery-heavyweight".into() }
+        Self {
+            printer: String::new(),
+            quality: Quality::High,
+            media_type: "stationery-heavyweight".into(),
+            color: ColorAdjust::default(),
+            backs: BackSettings::default(),
+        }
+    }
+}
+
+/// Printing a card back on the other side of every sheet.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackSettings {
+    pub enabled: bool,
+    /// How the printed sheets are turned over before their backs are printed.
+    pub flip: Flip,
+    /// Moves every back (mm, right and down positive), for printers that don't line the
+    /// second side up exactly with the first.
+    pub nudge_x_mm: f64,
+    pub nudge_y_mm: f64,
+    /// A back image of your own; None for the standard card back.
+    pub image: Option<PathBuf>,
+}
+
+impl BackSettings {
+    /// The card back to print, downloading the standard one the first time; None when backs
+    /// are turned off.
+    pub fn card_back(&self) -> Result<Option<CardBack>, String> {
+        if !self.enabled {
+            return Ok(None);
+        }
+        let image = match &self.image {
+            Some(p) => p.clone(),
+            None => crate::scryfall::Client::new().card_back().map_err(|e| format!("Couldn't download the card back: {e}"))?,
+        };
+        Ok(Some(CardBack { image, flip: self.flip, nudge: (self.nudge_x_mm, self.nudge_y_mm) }))
+    }
+}
+
+impl PrintSettings {
+    /// How to make the PDF of `sides` (of one sheet, or all), with these colour and back
+    /// settings. Downloads the standard card back the first time it's needed.
+    pub fn sheets_options(&self, sides: Sides, sheet: Option<usize>) -> Result<SheetsOptions, String> {
+        if sides == Sides::Backs && !self.backs.enabled {
+            return Err("Card backs are turned off. Turn them on under Card backs in the Print panel.".into());
+        }
+        let back = if sides == Sides::Fronts { None } else { self.backs.card_back()? };
+        // A PDF of both sides with backs turned off is just the fronts.
+        let sides = if sides == Sides::Both && back.is_none() { Sides::Fronts } else { sides };
+        Ok(SheetsOptions { color: self.color, back, sides, sheet })
     }
 }
 
@@ -150,9 +207,30 @@ mod tests {
             a,
             "-d EPSON_ET_8550 -t Deck -n 1 -o media=Letter -o print-scaling=none -o fit-to-page=false -o sides=one-sided -o print-quality=5 -o media-type=stationery-heavyweight -- /tmp/x.pdf"
         );
-        let s = PrintSettings { printer: String::new(), media_type: String::new(), quality: Quality::Normal };
+        let s = PrintSettings { printer: String::new(), media_type: String::new(), quality: Quality::Normal, ..Default::default() };
         let a = lp_args(Path::new("/x.pdf"), &s, "A4", "T", 0).join(" ");
         assert!(!a.contains("-d ") && !a.contains("media-type") && a.contains("-n 1"));
+    }
+
+    #[test]
+    fn backs_are_left_out_when_turned_off() {
+        let mut s = PrintSettings::default();
+        let o = s.sheets_options(Sides::Both, None).unwrap();
+        assert_eq!((o.sides, o.back.is_none()), (Sides::Fronts, true), "a PDF of both sides is just the fronts");
+        assert!(s.sheets_options(Sides::Backs, Some(1)).unwrap_err().contains("Print panel"));
+        s.backs = BackSettings { enabled: true, flip: Flip::TopToBottom, nudge_x_mm: 0.5, nudge_y_mm: -1.0, image: Some("/my/back.png".into()) };
+        s.color.brightness = 20;
+        let o = s.sheets_options(Sides::Both, None).unwrap();
+        let back = o.back.unwrap();
+        assert_eq!((o.sides, o.color.brightness), (Sides::Both, 20));
+        assert_eq!((back.image, back.flip, back.nudge), (PathBuf::from("/my/back.png"), Flip::TopToBottom, (0.5, -1.0)));
+        assert!(s.sheets_options(Sides::Fronts, None).unwrap().back.is_none(), "fronts never fetch the back");
+    }
+
+    #[test]
+    fn older_settings_read_with_backs_off() {
+        let s: PrintSettings = serde_json::from_str(r#"{"printer":"","media_type":"","quality":"normal"}"#).unwrap();
+        assert!(!s.backs.enabled && s.color.is_identity());
     }
 
     #[test]

@@ -42,7 +42,11 @@ const MOXFIELD_REFUSED: &str = "Moxfield didn't let the app download this deck. 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Link {
     ScryfallDeck(String),
-    ScryfallSearch(String),
+    /// A search; `prints` for every printing of each card rather than one.
+    ScryfallSearch {
+        query: String,
+        prints: bool,
+    },
     ScryfallCard {
         set: String,
         number: String,
@@ -67,7 +71,7 @@ impl Link {
     pub fn describe(&self) -> String {
         match self {
             Link::ScryfallDeck(_) => "Scryfall deck".into(),
-            Link::ScryfallSearch(q) => format!("Scryfall search for \u{201c}{q}\u{201d}"),
+            Link::ScryfallSearch { query, .. } => format!("Scryfall search for \u{201c}{query}\u{201d}"),
             Link::ScryfallCard { set, number } => format!("Scryfall card {} {number}", set.to_ascii_uppercase()),
             Link::Moxfield(_) => "Moxfield deck".into(),
             Link::CubeCobra(_) => "Cube Cobra cube".into(),
@@ -82,7 +86,7 @@ impl Link {
 
     fn site(&self) -> &'static str {
         match self {
-            Link::ScryfallDeck(_) | Link::ScryfallSearch(_) | Link::ScryfallCard { .. } => "Scryfall",
+            Link::ScryfallDeck(_) | Link::ScryfallSearch { .. } | Link::ScryfallCard { .. } => "Scryfall",
             Link::Moxfield(_) => "Moxfield",
             Link::CubeCobra(_) | Link::CubeCobraUser(_) => "Cube Cobra",
             Link::Archidekt(_) => "Archidekt",
@@ -96,7 +100,7 @@ impl Link {
     /// What kind of thing the link points at.
     fn noun(&self) -> &'static str {
         match self {
-            Link::ScryfallSearch(_) => "search",
+            Link::ScryfallSearch { .. } => "search",
             Link::ScryfallCard { .. } => "card",
             Link::CubeCobra(_) => "cube",
             Link::CubeCobraUser(_) => "profile",
@@ -223,6 +227,20 @@ fn query_param(query: &str, key: &str) -> Option<String> {
     query.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| percent_decode(v, true))
 }
 
+/// The scryfall.com address of a search, which [`detect`] reads back.
+pub fn scryfall_search_link(query: &str, prints: bool) -> String {
+    let mut q = String::new();
+    for b in query.trim().bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => q.push(b as char),
+            b' ' => q.push('+'),
+            _ => q.push_str(&format!("%{b:02X}")),
+        }
+    }
+    let unique = if prints { "&unique=prints" } else { "" };
+    format!("https://scryfall.com/search?q={q}{unique}")
+}
+
 /// Recognise a pasted link. Anything else (a deck list, say) is None.
 pub fn detect(text: &str) -> Option<Link> {
     let s = text.trim();
@@ -238,7 +256,10 @@ pub fn detect(text: &str) -> Option<Link> {
     let path: Vec<&str> = parts.collect();
     match (host, path.as_slice()) {
         ("scryfall.com", [user, "decks", id, ..]) if user.starts_with('@') && is_uuid(id) => Some(Link::ScryfallDeck(id.to_ascii_lowercase())),
-        ("scryfall.com", ["search", ..]) => query_param(query, "q").map(|q| q.trim().to_owned()).filter(|q| !q.is_empty()).map(Link::ScryfallSearch),
+        ("scryfall.com", ["search", ..]) => query_param(query, "q")
+            .map(|q| q.trim().to_owned())
+            .filter(|q| !q.is_empty())
+            .map(|q| Link::ScryfallSearch { query: q, prints: query_param(query, "unique").is_some_and(|u| u.eq_ignore_ascii_case("prints")) }),
         ("scryfall.com", ["card", set, number, ..]) if is_slug(set) => {
             Some(Link::ScryfallCard { set: set.to_ascii_lowercase(), number: percent_decode(number, false) })
         }
@@ -292,9 +313,9 @@ pub fn fetch<H: Http>(link: &Link, client: &mut Client<H>, progress: &mut dyn Fn
                 s => return err(answered("Scryfall", s)),
             }
         }
-        Link::ScryfallSearch(q) => {
-            progress(format!("Searching Scryfall for {q}"));
-            let mut page = client.search(q, false)?;
+        Link::ScryfallSearch { query, prints } => {
+            progress(format!("Searching Scryfall for {query}"));
+            let mut page = client.search(query, *prints)?;
             if page.total > SEARCH_LIMIT {
                 return err(format!(
                     "That search finds {} cards. Narrow it to {SEARCH_LIMIT} or fewer, or pick cards from the search in the Cards panel.",
@@ -416,12 +437,37 @@ pub struct Gathered {
     pub missing: Vec<String>,
     /// Lines of a pasted list that weren't cards: (line number, text).
     pub skipped: Vec<(usize, String)>,
+    /// Basic lands left out, counting copies.
+    pub basics_skipped: u32,
 }
 
 /// A project entry for one downloaded face.
 /// `default_printing`: the list didn't name this printing; Scryfall picked it.
 pub fn entry_for(face: &Face, image: std::path::PathBuf, copies: u32, default_printing: bool) -> CardEntry {
-    CardEntry { name: face.name.clone(), image, copies, set: Some(face.set.clone()), number: Some(face.number.clone()), default_printing }
+    CardEntry {
+        name: face.name.clone(),
+        image,
+        copies,
+        set: Some(face.set.clone()),
+        number: Some(face.number.clone()),
+        default_printing,
+        token: false,
+    }
+}
+
+const BASIC_LANDS: [&str; 6] = ["plains", "island", "swamp", "mountain", "forest", "wastes"];
+
+/// The basic lands, snow-covered ones included, which most players already own.
+pub fn is_basic_land(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    BASIC_LANDS.contains(&n.strip_prefix("snow-covered ").unwrap_or(&n))
+}
+
+/// Choices for [`gather`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GatherOptions {
+    /// Leave basic lands out.
+    pub skip_basics: bool,
 }
 
 /// Whether a deck line said which printing it meant: by Scryfall id, or by a set that Scryfall
@@ -434,11 +480,12 @@ fn names_printing(line: &DeckLine, face: &Face) -> bool {
 /// `progress` gets a status line and, when known, how far along (0 to 1).
 pub fn gather<H: Http>(
     text: &str,
+    opts: GatherOptions,
     client: &mut Client<H>,
     progress: &mut dyn FnMut(String, Option<f32>),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Gathered, ImportError> {
-    let (title, lines, skipped) = if let Some(link) = detect(text) {
+    let (title, mut lines, skipped) = if let Some(link) = detect(text) {
         let imported = fetch(&link, client, &mut |s| progress(s, None))?;
         (imported.title, imported.cards, Vec::new())
     } else if looks_like_link(text) {
@@ -455,6 +502,19 @@ pub fn gather<H: Http>(
         }
         (None, parsed.cards, parsed.skipped)
     };
+    let mut basics_skipped = 0;
+    if opts.skip_basics {
+        lines.retain(|l| {
+            let basic = is_basic_land(&l.name);
+            if basic {
+                basics_skipped += l.count;
+            }
+            !basic
+        });
+        if lines.is_empty() {
+            return err("That list only has basic lands, and basic lands are set to be skipped.");
+        }
+    }
     progress("Looking up cards on Scryfall".into(), None);
     let (found, missing) =
         client.resolve(&lines, |d, t| progress(format!("Looking up cards ({d} of {t})"), Some(d as f32 / t.max(1) as f32 * 0.2)))?;
@@ -471,7 +531,35 @@ pub fn gather<H: Http>(
         }
     }
     let missing = missing.iter().filter_map(|i| lines.get(*i)).map(|l| l.name.clone()).collect();
-    Ok(Gathered { title, entries, missing, skipped })
+    Ok(Gathered { title, entries, missing, skipped, basics_skipped })
+}
+
+/// The tokens, emblems and the like that a project's cards make and it doesn't have yet, one
+/// of each, with their images on disk.
+pub fn gather_tokens<H: Http>(
+    cards: &[CardEntry],
+    client: &mut Client<H>,
+    progress: &mut dyn FnMut(String, Option<f32>),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<CardEntry>, ImportError> {
+    let printings: Vec<(String, String)> = cards.iter().filter(|c| !c.token).filter_map(|c| Some((c.set.clone()?, c.number.clone()?))).collect();
+    if printings.is_empty() {
+        return err("None of these cards came from Scryfall, so there\u{2019}s no telling what tokens they make.");
+    }
+    progress("Finding the tokens these cards make".into(), None);
+    let tokens = client.tokens_for(&printings).map_err(|e| ImportError(e.to_string()))?;
+    let have = |f: &Face| cards.iter().any(|c| c.set.as_deref() == Some(f.set.as_str()) && c.number.as_deref() == Some(f.number.as_str()));
+    let new: Vec<&Face> = tokens.iter().filter(|faces| !faces.iter().any(have)).flatten().collect();
+    let mut entries = Vec::new();
+    for (i, face) in new.iter().enumerate() {
+        if cancelled() {
+            return err("Stopped finding tokens.");
+        }
+        progress(format!("Downloading {}", face.name), Some(i as f32 / new.len().max(1) as f32));
+        let image = client.image(face).map_err(|e| ImportError(e.to_string()))?;
+        entries.push(CardEntry { token: true, ..entry_for(face, image, 1, false) });
+    }
+    Ok(entries)
 }
 
 /// The cubes listed on a Cube Cobra profile.
@@ -1028,7 +1116,7 @@ mod tests {
         );
         assert_eq!(
             detect("https://scryfall.com/search?as=grid&q=t%3Agoblin+cmc%3C%3D2&order=name"),
-            Some(Link::ScryfallSearch("t:goblin cmc<=2".into()))
+            Some(Link::ScryfallSearch { query: "t:goblin cmc<=2".into(), prints: false })
         );
         assert_eq!(
             detect("https://scryfall.com/card/sld/1494%E2%98%85/sol-ring"),
@@ -1040,6 +1128,15 @@ mod tests {
         assert_eq!(detect("https://www.moxfield.com/decks/x\n4 Lightning Bolt"), None, "a list that mentions a link is still a list");
         assert!(looks_like_link(" https://archidekt.com/decks/1 "));
         assert!(!looks_like_link("4 Lightning Bolt"));
+    }
+
+    #[test]
+    fn search_links_read_back_with_their_printings_choice() {
+        for (q, prints) in [("t:goblin cmc<=2", false), ("o:\"draw a card\" & -t:land #50%", true), ("légendaire", false)] {
+            let link = scryfall_search_link(q, prints);
+            assert!(!link.contains(' ') && !link.contains('"'), "{link}");
+            assert_eq!(detect(&link), Some(Link::ScryfallSearch { query: q.into(), prints }), "{link}");
+        }
     }
 
     #[test]
@@ -1247,6 +1344,146 @@ mod tests {
         assert_eq!((e.printing().as_deref(), e.copies, e.default_printing), (Some("XLN 65"), 2, true));
     }
 
+    /// Scryfall's collection endpoint for a few cards, their tokens and the basics.
+    struct Collection {
+        posts: RefCell<Vec<Value>>,
+    }
+
+    impl Http for Collection {
+        fn post_json(&self, _url: &str, body: &Value) -> Result<Value, ScryfallError> {
+            self.posts.borrow_mut().push(body.clone());
+            let ids = body.get("identifiers").and_then(Value::as_array).cloned().unwrap_or_default();
+            let part = |id: &str, component: &str, name: &str, type_line: &str| json!({ "id": id, "component": component, "name": name, "type_line": type_line });
+            let card = |id: &str, name: &str, set: &str, number: &str, oracle: &str, parts: Value| {
+                json!({ "id": id, "oracle_id": oracle, "name": name, "set": set, "collector_number": number,
+                        "image_uris": { "png": format!("https://img/{set}/{number}.png") }, "all_parts": parts })
+            };
+            let data: Vec<Value> = ids
+                .iter()
+                .filter_map(|i| {
+                    let (set, number) = (i.get("set").and_then(Value::as_str), i.get("collector_number").and_then(Value::as_str));
+                    Some(match (i.get("id").and_then(Value::as_str), set, number, i.get("name").and_then(Value::as_str)) {
+                        (_, Some("m13"), Some("180"), _) => card(
+                            "thragtusk",
+                            "Thragtusk",
+                            "m13",
+                            "180",
+                            "o-tusk",
+                            json!([
+                                part("thragtusk", "combo_piece", "Thragtusk", "Creature — Beast"),
+                                part("beast-a", "token", "Beast", "Token Creature — Beast"),
+                            ]),
+                        ),
+                        (_, Some("ala"), Some("9"), _) => card(
+                            "elspeth",
+                            "Elspeth, Knight-Errant",
+                            "ala",
+                            "9",
+                            "o-elspeth",
+                            json!([
+                                part("emblem", "combo_piece", "Elspeth, Knight-Errant Emblem", "Emblem — Elspeth"),
+                                part("soldier", "token", "Soldier", "Token Creature — Soldier"),
+                                part("other", "combo_piece", "Some Other Card", "Creature — Human"),
+                            ]),
+                        ),
+                        (_, Some("c21"), Some("263"), _) => card("sol", "Sol Ring", "c21", "263", "o-sol", json!([])),
+                        (_, Some("m19"), Some("1"), _) => card(
+                            "beast-maker",
+                            "Beast Maker",
+                            "m19",
+                            "1",
+                            "o-maker",
+                            json!([part("beast-b", "token", "Beast", "Token Creature — Beast"),]),
+                        ),
+                        (Some("beast-a"), ..) => card("beast-a", "Beast", "tm13", "8", "o-beast", json!([])),
+                        (Some("beast-b"), ..) => card("beast-b", "Beast", "tm19", "12", "o-beast", json!([])),
+                        (Some("emblem"), ..) => card("emblem", "Elspeth, Knight-Errant Emblem", "tala", "1", "o-emblem", json!([])),
+                        (Some("soldier"), ..) => card("soldier", "Soldier", "tala", "2", "o-soldier", json!([])),
+                        (_, _, _, Some(name)) => card(name, name, "xln", "1", name, json!([])),
+                        _ => return None,
+                    })
+                })
+                .collect();
+            Ok(json!({ "data": data }))
+        }
+        fn get_json(&self, _url: &str, _query: &[(&str, &str)]) -> Result<Option<Value>, ScryfallError> {
+            Ok(None)
+        }
+        fn get_bytes(&self, url: &str) -> Result<Vec<u8>, ScryfallError> {
+            Ok(url.as_bytes().to_vec())
+        }
+        fn send(&self, _req: &Raw) -> Result<(u16, Vec<u8>), ScryfallError> {
+            Ok((404, Vec::new()))
+        }
+    }
+
+    fn collection_client(name: &str) -> (Client<Collection>, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("mtgpp-import-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        (Client::with_http(Collection { posts: RefCell::new(Vec::new()) }, "https://api", Some(dir.clone())), dir)
+    }
+
+    #[test]
+    fn basic_lands_can_be_left_out() {
+        for name in ["Island", " plains ", "Snow-Covered Forest", "WASTES"] {
+            assert!(is_basic_land(name), "{name}");
+        }
+        for name in ["Snow-Covered Lands", "Islandwalk", "Dryad Arbor", "Prairie Stream", "Snow-Covered"] {
+            assert!(!is_basic_land(name), "{name}");
+        }
+        let (mut c, dir) = collection_client("basics");
+        let list = "4 Opt\n10 Island\n2 Snow-Covered Island\n1 Sol Ring";
+        let skip = GatherOptions { skip_basics: true };
+        let got = gather(list, skip, &mut c, &mut |_, _| {}, &|| false).unwrap();
+        let names: Vec<&str> = got.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["Opt", "Sol Ring"]);
+        assert_eq!(got.basics_skipped, 12, "copies count");
+        let got = gather(list, GatherOptions::default(), &mut c, &mut |_, _| {}, &|| false).unwrap();
+        assert_eq!((got.entries.len(), got.basics_skipped), (4, 0), "kept when not asked to skip");
+        let e = gather("20 Island", skip, &mut c, &mut |_, _| {}, &|| false).unwrap_err();
+        assert!(e.0.contains("only has basic lands"), "{e}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn tokens_come_one_of_each_and_only_once() {
+        let (mut c, dir) = collection_client("tokens");
+        let entry = |name: &str, set: &str, number: &str| CardEntry {
+            name: name.into(),
+            image: format!("/{set}-{number}.png").into(),
+            copies: 4,
+            set: Some(set.into()),
+            number: Some(number.into()),
+            default_printing: false,
+            token: false,
+        };
+        let mut cards = vec![
+            entry("Thragtusk", "m13", "180"),
+            entry("Elspeth, Knight-Errant", "ala", "9"),
+            entry("Sol Ring", "c21", "263"),
+            entry("Beast Maker", "m19", "1"),
+            CardEntry::from_image(std::path::Path::new("/art/custom.png")),
+        ];
+        let tokens = gather_tokens(&cards, &mut c, &mut |_, _| {}, &|| false).unwrap();
+        let got: Vec<(&str, &str, u32, bool)> = tokens.iter().map(|t| (t.name.as_str(), t.set.as_deref().unwrap_or(""), t.copies, t.token)).collect();
+        assert_eq!(
+            got,
+            [("Beast", "tm13", 1, true), ("Elspeth, Knight-Errant Emblem", "tala", 1, true), ("Soldier", "tala", 1, true)],
+            "both Beasts are the same token; cards an emblem mentions aren't pieces"
+        );
+        assert!(tokens.iter().all(|t| t.image.is_file()), "images downloaded");
+        // Asked again with the tokens in the list: nothing new.
+        cards.extend(tokens);
+        assert!(gather_tokens(&cards, &mut c, &mut |_, _| {}, &|| false).unwrap().is_empty());
+        let posts = c.http_ref().posts.borrow();
+        let first = posts.first().and_then(|p| p.get("identifiers")).and_then(Value::as_array).map_or(0, Vec::len);
+        assert_eq!(first, 4, "tokens and custom images aren't looked up");
+        drop(posts);
+        let e = gather_tokens(&[CardEntry::from_image(std::path::Path::new("/a.png"))], &mut c, &mut |_, _| {}, &|| false).unwrap_err();
+        assert!(e.0.contains("didn\u{2019}t come from Scryfall") || e.0.contains("came from Scryfall"), "{e}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn reads_cube_cobra_profiles() {
         assert_eq!(
@@ -1293,7 +1530,7 @@ mod tests {
         assert_eq!(said, vec!["Downloading the Moxfield deck"]);
         let d = fetch(&Link::ScryfallDeck(BOLT.into()), &mut c, &mut |_| {}).unwrap();
         assert_eq!(d.cards[0].count, 2);
-        let d = fetch(&Link::ScryfallSearch("t:goblin".into()), &mut c, &mut |_| {}).unwrap();
+        let d = fetch(&Link::ScryfallSearch { query: "t:goblin".into(), prints: false }, &mut c, &mut |_| {}).unwrap();
         assert_eq!(d.cards[0].id.as_deref(), Some(BOLT));
         let d = fetch(&Link::ScryfallCard { set: "lea".into(), number: "161".into() }, &mut c, &mut |_| {}).unwrap();
         assert_eq!(d.cards[0].name, "LEA 161");
@@ -1307,7 +1544,7 @@ mod tests {
         );
         let e = fetch(&Link::CubeCobra("x".into()), &mut c, &mut |_| {}).unwrap_err();
         assert_eq!(e.0, "The Cube Cobra cube has no cards in it.");
-        let e = fetch(&Link::ScryfallSearch("t:creature".into()), &mut c, &mut |_| {}).unwrap_err();
+        let e = fetch(&Link::ScryfallSearch { query: "t:creature".into(), prints: false }, &mut c, &mut |_| {}).unwrap_err();
         assert!(e.0.starts_with("That search finds 5000 cards."), "{e}");
     }
 

@@ -10,6 +10,7 @@ use craft_ui::tokens::{radius, space, type_size};
 use super::App;
 use super::jobs::Msg;
 use super::thumbs::{Thumb, Thumbs};
+use crate::import;
 use crate::scryfall::{self, SearchCard, SearchPage};
 
 const SYNTAX_URL: &str = "https://scryfall.com/docs/syntax";
@@ -218,12 +219,28 @@ impl App {
             let n = if s.total == 1 { "1 card".to_owned() } else { format!("{} cards", thousands(s.total)) };
             Some(format!("{n}. Click a card to add it."))
         };
+        let mut add_all = false;
         if let Some(text) = status {
             ui.horizontal(|ui| {
                 if s.loading && s.results.is_empty() {
                     ui.add(egui::Spinner::new().size(12.0));
                 }
                 ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
+                if s.total > 1 {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let fits = s.total <= import::SEARCH_LIMIT;
+                        let busy = self.jobs.is_running("Finding cards");
+                        let tip = match (fits, busy) {
+                            (false, _) => format!("Narrow the search to {} cards or fewer to add them all", thousands(import::SEARCH_LIMIT)),
+                            (true, true) => "Wait for the cards being found to finish".to_owned(),
+                            (true, false) => format!("Add one of each of the {} cards to the project", thousands(s.total)),
+                        };
+                        let r = ui.add_enabled_ui(fits && !busy, |ui| {
+                            craft_ui::button_with_icon(ui, Some("plus"), "Add all", craft_ui::Variant::Secondary)
+                        });
+                        add_all = r.inner.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked();
+                    });
+                }
             });
         }
         for w in &s.warnings {
@@ -252,6 +269,10 @@ impl App {
         });
         if let Some(card) = add {
             self.add_search_card(&ctx, &card);
+        }
+        if add_all && let Some(doc) = self.docs.get(self.active).map(|d| d.id) {
+            let link = import::scryfall_search_link(&self.search.query, self.search.all_prints);
+            self.find_cards_in(&ctx, doc, super::Source::Text(link));
         }
         if self.search.next.is_some() || (self.search.loading && !self.search.results.is_empty()) {
             ui.add_space(space::XS);

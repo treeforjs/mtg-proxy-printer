@@ -21,6 +21,8 @@ pub enum DialogPurpose {
     ReplaceImage { doc: u64, entry: usize },
     SavePdf { doc: u64 },
     SaveCalibrationPdf { doc: u64 },
+    BackImage,
+    SaveList { doc: u64, format: crate::export::ListFormat },
 }
 
 #[derive(Debug)]
@@ -66,7 +68,14 @@ pub enum Msg {
         entries: Vec<CardEntry>,
         missing: Vec<String>,
         skipped: usize,
+        /// Basic lands left out, counting copies.
+        basics: u32,
         title: Option<String>,
+    },
+    /// Tokens and the like that a project's cards make.
+    TokensFound {
+        doc: u64,
+        entries: Vec<CardEntry>,
     },
     /// A page of Scryfall search results; `generation` tells stale answers apart.
     SearchResults {
@@ -89,6 +98,8 @@ pub enum Msg {
     Printed {
         doc: u64,
         message: String,
+        /// What to do next, as (button label, command): print the backs once the fronts are out.
+        next: Option<(&'static str, &'static str)>,
     },
     CutterConnected(CutterInfo),
     /// The cutter wants the mat. `blank` for a test cut, which needs nothing printed.

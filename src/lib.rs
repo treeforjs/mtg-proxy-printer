@@ -7,6 +7,7 @@ pub mod cli;
 pub mod cutpaths;
 pub mod cutter;
 pub mod deck;
+pub mod export;
 pub mod images;
 pub mod import;
 pub mod layout;

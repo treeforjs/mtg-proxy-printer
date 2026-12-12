@@ -26,6 +26,7 @@ pub enum Action {
     Remove(usize),
     Replace(usize),
     Printing(usize),
+    Reprint(usize),
     Sheet(usize),
 }
 
@@ -228,7 +229,7 @@ fn pager(ui: &mut Ui, doc: &Doc, sheets: usize, top_centre: Pos2, t: &Tokens, ac
 fn action_bar(ui: &mut Ui, doc: &Doc, e: usize, card: Rect, bounds: Rect, t: &Tokens, actions: &mut Vec<Action>) {
     let Some(entry) = doc.project.cards.get(e) else { return };
     let h = t.control_height();
-    let size = vec2(if entry.set.is_some() { 552.0 } else { 436.0 }, h + 12.0);
+    let size = vec2(if entry.set.is_some() { 654.0 } else { 538.0 }, h + 12.0);
     let mut y = card.bottom() + space::SM;
     if y + size.y > bounds.bottom() - space::SM {
         y = card.top() - space::SM - size.y;
@@ -260,6 +261,12 @@ fn action_bar(ui: &mut Ui, doc: &Doc, e: usize, card: Rect, bounds: Rect, t: &To
                     .clicked()
             {
                 actions.push(Action::Printing(e));
+            }
+            if craft_ui::button_with_icon(ui, Some("printer"), "Reprint", Variant::Ghost)
+                .on_hover_text("Add a copy to the Reprints project, to print and cut it again")
+                .clicked()
+            {
+                actions.push(Action::Reprint(e));
             }
             if craft_ui::button_with_icon(ui, Some("replace"), "Replace image", Variant::Ghost).clicked() {
                 actions.push(Action::Replace(e));

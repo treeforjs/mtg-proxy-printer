@@ -402,6 +402,7 @@ mod tests {
             set: set.map(str::to_owned),
             number: set.map(|_| number.to_owned()),
             default_printing,
+            token: false,
         }
     }
 

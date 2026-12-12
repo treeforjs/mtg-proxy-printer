@@ -1,12 +1,15 @@
-//! Home, and the few dialogs: Add cards, Settings, How it works, and the unsaved-changes question.
+//! Home, and the few dialogs: Add cards, Export card list, Settings, How it works, and the
+//! unsaved-changes question.
 
 use egui::{Rect, RichText, Sense, Ui, UiBuilder, vec2};
 
 use craft_ui::tokens::{radius, space, type_size};
 use craft_ui::{Tokens, Variant};
 
+use super::jobs::DialogPurpose;
 use super::thumbs::{Thumb, Thumbs};
 use super::{App, IMAGE_EXTENSIONS};
+use crate::export::{CardList, ListFormat};
 use crate::import::{CubeProfile, Link};
 
 const STEPS: [(&str, &str, &str); 4] = [
@@ -188,6 +191,7 @@ impl App {
 
     pub(super) fn dialogs(&mut self, ctx: &egui::Context, t: &Tokens) {
         self.add_cards_dialog(ctx, t);
+        self.export_dialog(ctx, t);
         if self.settings_open {
             let r = egui::Modal::new(egui::Id::new("settings")).frame(modal_frame(t)).show(ctx, |ui| {
                 ui.set_width(420.0);
@@ -314,6 +318,7 @@ impl App {
         let Some(dlg) = &mut self.add_dialog else { return };
         let busy = self.jobs.is_running("Finding cards");
         let progress = self.jobs.running.iter().find(|r| r.label == "Finding cards").map(|r| (r.text.clone(), r.fraction));
+        let mut basics_changed = false;
         let r = egui::Modal::new(egui::Id::new("add-cards")).frame(modal_frame(t)).show(ctx, |ui| {
             ui.set_width(520.0);
             title(ui, "Add cards", t);
@@ -377,6 +382,13 @@ impl App {
                 };
                 ui.label(RichText::new(summary).size(type_size::SMALL).color(t.text_muted));
             }
+            if !is_profile {
+                ui.add_space(space::XS);
+                basics_changed |= ui
+                    .add_enabled(!busy, egui::Checkbox::new(&mut self.settings.skip_basics, "Skip basic lands"))
+                    .on_hover_text("Leave out Plains, Islands, Swamps, Mountains, Forests and Wastes, snow-covered ones too.")
+                    .changed();
+            }
             ui.add_space(space::MD);
             let mut action = None;
             ui.horizontal(|ui| {
@@ -422,6 +434,9 @@ impl App {
             action
         });
         let action = r.inner.or_else(|| (r.should_close() && !busy).then_some("cancel"));
+        if basics_changed {
+            self.settings_touched(ctx.input(|i| i.time));
+        }
         match action {
             Some("find") => self.find_from_dialog(ctx),
             Some("stop") => {
@@ -439,6 +454,99 @@ impl App {
             }
             Some("cancel") => self.add_dialog = None,
             _ => {}
+        }
+    }
+
+    /// The open project's cards as a list for a deck site: copy it or save it.
+    fn export_dialog(&mut self, ctx: &egui::Context, t: &Tokens) {
+        if !self.export_open {
+            return;
+        }
+        let Some((doc, name, list)) = self.doc().map(|d| (d.id, d.title(), CardList::of(&d.project.cards))) else {
+            self.export_open = false;
+            return;
+        };
+        let mut format = self.settings.list_format;
+        let mut text = list.render(format);
+        let r = egui::Modal::new(egui::Id::new("export-list")).frame(modal_frame(t)).show(ctx, |ui| {
+            ui.set_width(520.0);
+            title(ui, "Export card list", t);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("For").size(type_size::BODY).color(t.text_muted));
+                egui::ComboBox::from_id_salt("list-format").selected_text(format.label()).width(260.0).show_ui(ui, |ui| {
+                    for f in ListFormat::ALL {
+                        ui.selectable_value(&mut format, f, f.label());
+                    }
+                });
+            });
+            ui.add_space(space::XS);
+            ui.add(egui::Label::new(RichText::new(format.hint()).size(type_size::SMALL).color(t.text_muted)).wrap());
+            ui.add_space(space::SM);
+            if format != self.settings.list_format {
+                text = list.render(format);
+            }
+            // Read-only: a &str can be selected and copied from but not changed.
+            let mut shown = text.as_str();
+            let edit = egui::TextEdit::multiline(&mut shown).font(egui::TextStyle::Monospace).desired_rows(12).desired_width(f32::INFINITY);
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| ui.add(edit));
+            ui.add_space(space::SM);
+            let count = match list.total() {
+                0 => "No cards from Scryfall to list.".to_owned(),
+                1 => "1 card.".to_owned(),
+                n => format!("{n} cards."),
+            };
+            let summary = match list.left_out() {
+                Some(l) => format!("{count} {l}"),
+                None => count,
+            };
+            ui.label(RichText::new(summary).size(type_size::SMALL).color(t.text_muted));
+            ui.add_space(space::MD);
+            let mut action = None;
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(list.total() > 0, |ui| {
+                    if craft_ui::button_with_icon(ui, Some("save"), "Save as\u{2026}", Variant::Ghost).clicked() {
+                        action = Some("save");
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_enabled_ui(list.total() > 0, |ui| {
+                        if craft_ui::button(ui, "Copy", Variant::Primary).clicked() {
+                            action = Some("copy");
+                        }
+                    });
+                    if craft_ui::button(ui, "Done", Variant::Secondary).clicked() {
+                        action = Some("done");
+                    }
+                });
+            });
+            action
+        });
+        if format != self.settings.list_format {
+            self.settings.list_format = format;
+            self.settings_touched(ctx.input(|i| i.time));
+        }
+        match r.inner.or_else(|| r.should_close().then_some("done")) {
+            Some("copy") => {
+                ctx.copy_text(text);
+                self.export_open = false;
+                self.toasts.push(craft_ui::Toast::success(format!("Copied {} cards. Paste them into the site\u{2019}s import.", list.total())));
+            }
+            Some("save") => {
+                self.export_open = false;
+                let file = format!("{name}.{}", format.extension());
+                let filter = if format == ListFormat::Csv { ("CSV", "csv") } else { ("Text", "txt") };
+                self.jobs.dialog(ctx, DialogPurpose::SaveList { doc, format }, move || {
+                    rfd::FileDialog::new()
+                        .set_title("Save card list")
+                        .set_file_name(file)
+                        .add_filter(filter.0, &[filter.1])
+                        .save_file()
+                        .into_iter()
+                        .collect()
+                });
+            }
+            Some(_) => self.export_open = false,
+            None => {}
         }
     }
 }

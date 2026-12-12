@@ -8,8 +8,71 @@
 use std::path::{Path, PathBuf};
 
 use image::{RgbImage, RgbaImage, imageops};
+use serde::{Deserialize, Serialize};
 
 use crate::paths;
+
+/// Colour changes made to card images before they're printed, for printers and papers that
+/// come out too dark or too dull. Each runs from -50 to +50; 0 leaves the image alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ColorAdjust {
+    /// Lightens or darkens the midtones, leaving black and white where they are.
+    pub brightness: i32,
+    pub contrast: i32,
+    pub saturation: i32,
+}
+
+impl ColorAdjust {
+    pub const LIMIT: i32 = 50;
+
+    pub fn is_identity(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Every value kept within ±[`Self::LIMIT`].
+    pub fn clamped(self) -> Self {
+        let c = |v: i32| v.clamp(-Self::LIMIT, Self::LIMIT);
+        Self { brightness: c(self.brightness), contrast: c(self.contrast), saturation: c(self.saturation) }
+    }
+
+    /// "brightness +10, saturation -5", or "no change".
+    pub fn describe(&self) -> String {
+        let parts: Vec<String> = [("brightness", self.brightness), ("contrast", self.contrast), ("saturation", self.saturation)]
+            .iter()
+            .filter(|(_, v)| *v != 0)
+            .map(|(n, v)| format!("{n} {v:+}"))
+            .collect();
+        if parts.is_empty() { "no change".into() } else { parts.join(", ") }
+    }
+
+    /// Brightness as a gamma curve, then contrast about the middle grey, as a lookup table.
+    fn tone_curve(&self) -> [u8; 256] {
+        let c = self.clamped();
+        let gamma = 2f64.powf(f64::from(c.brightness) / f64::from(Self::LIMIT));
+        let contrast = 1.0 + f64::from(c.contrast) / 100.0;
+        let mut lut = [0u8; 256];
+        for (i, out) in lut.iter_mut().enumerate() {
+            let v = (i as f64 / 255.0).powf(1.0 / gamma);
+            let v = (v - 0.5) * contrast + 0.5;
+            *out = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+        lut
+    }
+
+    pub fn apply(&self, img: &mut RgbImage) {
+        if self.is_identity() {
+            return;
+        }
+        let lut = self.tone_curve();
+        let sat = 1.0 + f64::from(self.clamped().saturation) / 100.0;
+        for p in img.pixels_mut() {
+            let [r, g, b] = p.0.map(|v| f64::from(lut.get(usize::from(v)).copied().unwrap_or(v)));
+            let grey = 0.299 * r + 0.587 * g + 0.114 * b;
+            p.0 = [r, g, b].map(|v| (grey + (v - grey) * sat).round().clamp(0.0, 255.0) as u8);
+        }
+    }
+}
 
 /// MPC-style images carry 1/8 in of bleed on every side.
 pub const SOURCE_BLEED_MM: f64 = 3.175;
@@ -230,8 +293,11 @@ pub fn fnv1a(data: &[u8], seed: u64) -> u64 {
     h
 }
 
-fn cache_key(source: &[u8], card_w: f64, card_h: f64, bleed: f64) -> String {
-    let params = format!("{PREP_VERSION}:{card_w:.3}:{card_h:.3}:{bleed:.3}");
+fn cache_key(source: &[u8], card_w: f64, card_h: f64, bleed: f64, color: ColorAdjust) -> String {
+    let mut params = format!("{PREP_VERSION}:{card_w:.3}:{card_h:.3}:{bleed:.3}");
+    if !color.is_identity() {
+        params.push_str(&format!(":{}:{}:{}", color.brightness, color.contrast, color.saturation));
+    }
     format!("{:016x}", fnv1a(source, fnv1a(params.as_bytes(), 0)))
 }
 
@@ -240,9 +306,9 @@ fn cache_path(key: &str) -> Option<PathBuf> {
 }
 
 /// Prepare an image file for printing, using the cache when the same file was prepared before.
-pub fn prepare_file(path: &Path, card_w: f64, card_h: f64, bleed_mm: f64) -> Result<PreparedImage, ImageError> {
+pub fn prepare_file(path: &Path, card_w: f64, card_h: f64, bleed_mm: f64, color: ColorAdjust) -> Result<PreparedImage, ImageError> {
     let bytes = std::fs::read(path).map_err(|e| ImageError(format!("Couldn't open {}: {e}", path.display())))?;
-    let cached = cache_path(&cache_key(&bytes, card_w, card_h, bleed_mm));
+    let cached = cache_path(&cache_key(&bytes, card_w, card_h, bleed_mm, color));
     if let Some(c) = &cached
         && let Ok(jpeg) = std::fs::read(c)
         && let Ok((w, h)) = image::ImageReader::new(std::io::Cursor::new(&jpeg))
@@ -253,7 +319,8 @@ pub fn prepare_file(path: &Path, card_w: f64, card_h: f64, bleed_mm: f64) -> Res
         return Ok(PreparedImage { jpeg, width: w, height: h });
     }
     let src = image::load_from_memory(&bytes).map_err(|e| ImageError(format!("Couldn't read {}: {e}", path.display())))?.to_rgba8();
-    let img = prepare(&src, card_w, card_h, bleed_mm);
+    let mut img = prepare(&src, card_w, card_h, bleed_mm);
+    color.apply(&mut img);
     let jpeg = encode_jpeg(&img)?;
     if let Some(c) = cached {
         if let Some(dir) = c.parent() {
@@ -345,5 +412,39 @@ mod tests {
         let out = mirror_pad(&img, 4, 0);
         let row: Vec<u8> = (0..out.width()).map(|x| out.get_pixel(x, 0)[0]).collect();
         assert_eq!(row, [2, 2, 1, 0, 0, 1, 2, 2, 1, 0, 0]);
+    }
+
+    #[test]
+    fn colour_changes_lighten_and_mute_as_asked() {
+        let mut img = RgbImage::from_pixel(2, 1, image::Rgb([100, 100, 100]));
+        img.put_pixel(1, 0, image::Rgb([200, 40, 40]));
+        let before = img.clone();
+        ColorAdjust::default().apply(&mut img);
+        assert_eq!(img, before, "no change leaves pixels alone");
+
+        let mut light = before.clone();
+        ColorAdjust { brightness: 25, ..Default::default() }.apply(&mut light);
+        assert!(light.get_pixel(0, 0)[0] > 100, "brighter");
+        let mut grey = before.clone();
+        ColorAdjust { saturation: -50, ..Default::default() }.apply(&mut grey);
+        let p = grey.get_pixel(1, 0);
+        assert!(p[0] < 200 && p[1] > 40, "half as colourful: {p:?}");
+        assert_eq!(grey.get_pixel(0, 0), before.get_pixel(0, 0), "greys stay grey");
+
+        let lut = ColorAdjust { contrast: 30, ..Default::default() }.tone_curve();
+        assert!(lut[64] < 64 && lut[192] > 192 && lut[0] == 0 && lut[255] == 255);
+        assert_eq!(
+            ColorAdjust { brightness: 90, contrast: -80, saturation: 3 }.clamped(),
+            ColorAdjust { brightness: 50, contrast: -50, saturation: 3 }
+        );
+        assert_eq!(ColorAdjust { brightness: 10, saturation: -5, ..Default::default() }.describe(), "brightness +10, saturation -5");
+    }
+
+    #[test]
+    fn colour_changes_get_their_own_cache_entry() {
+        let p = b"same image bytes";
+        let plain = cache_key(p, 63.0, 88.0, 1.0, ColorAdjust::default());
+        let light = cache_key(p, 63.0, 88.0, 1.0, ColorAdjust { brightness: 10, ..Default::default() });
+        assert_ne!(plain, light);
     }
 }

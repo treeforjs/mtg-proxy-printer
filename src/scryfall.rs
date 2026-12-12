@@ -286,6 +286,33 @@ pub fn faces(card: &Value) -> Vec<Face> {
         .unwrap_or_default()
 }
 
+/// What a card's `all_parts` calls the pieces it makes, and the type lines that mark a piece
+/// to print rather than another card it mentions.
+const PIECE_COMPONENTS: [&str; 2] = ["token", "combo_piece"];
+const PIECE_TYPES: [&str; 4] = ["Token", "Emblem", "Dungeon", "Card"];
+
+/// The Scryfall ids of the tokens, emblems, dungeons and markers (the Monarch, the Ring…) a
+/// card makes, from its `all_parts`.
+pub fn pieces(card: &Value) -> Vec<String> {
+    let own = str_field(card, "id");
+    card.get("all_parts")
+        .and_then(Value::as_array)
+        .map(|parts| {
+            parts
+                .iter()
+                .filter(|p| PIECE_COMPONENTS.contains(&str_field(p, "component")))
+                .filter(|p| PIECE_TYPES.iter().any(|t| str_field(p, "type_line").starts_with(t)))
+                .map(|p| str_field(p, "id").to_owned())
+                .filter(|id| !id.is_empty() && id != own)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Scryfall's standard card back, in the same format as card images.
+pub const CARD_BACK_URL: &str = "https://backs.scryfall.io/png/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.png";
+const CARD_BACK_FILE: &str = "card-back-0aeebaf5.png";
+
 /// A card in search results.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchCard {
@@ -546,6 +573,67 @@ impl<H: Http> Client<H> {
         }
         let (status, body) = self.get_raw(prints, &[])?;
         parse_search(status, &body)
+    }
+
+    /// Card objects for these identifiers, asked for in batches. Cards Scryfall doesn't know are
+    /// left out.
+    fn collection(&mut self, identifiers: &[Value]) -> Result<Vec<Value>, ScryfallError> {
+        let mut out = Vec::new();
+        for batch in identifiers.chunks(BATCH) {
+            self.pace();
+            let resp = self.http.post_json(&format!("{}/cards/collection", self.api), &json!({ "identifiers": batch }))?;
+            out.extend(resp.get("data").and_then(Value::as_array).cloned().unwrap_or_default());
+        }
+        Ok(out)
+    }
+
+    /// The tokens, emblems and the like that these printings (set, collector number) make: one
+    /// of each, front first, in the order the cards name them.
+    pub fn tokens_for(&mut self, printings: &[(String, String)]) -> Result<Vec<Vec<Face>>, ScryfallError> {
+        let mut ids: Vec<Value> = Vec::new();
+        for (set, number) in printings {
+            let id = json!({ "set": set, "collector_number": number });
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        let mut wanted: Vec<Value> = Vec::new();
+        for card in self.collection(&ids)? {
+            for id in pieces(&card) {
+                let id = json!({ "id": id });
+                if !wanted.contains(&id) {
+                    wanted.push(id);
+                }
+            }
+        }
+        // Different cards point at different printings of the same token: keep one of each.
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for token in self.collection(&wanted)? {
+            let key = match str_field(&token, "oracle_id") {
+                "" => format!("{}|{}", str_field(&token, "name"), str_field(&token, "type_line")),
+                id => id.to_owned(),
+            };
+            let f = faces(&token);
+            if !f.is_empty() && !seen.contains(&key) {
+                seen.push(key);
+                out.push(f);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The standard card back, downloading it the first time.
+    pub fn card_back(&mut self) -> Result<PathBuf, ScryfallError> {
+        let dir = self.cache.clone().ok_or_else(|| ScryfallError("No cache folder: HOME isn't set.".into()))?;
+        let path = dir.join(CARD_BACK_FILE);
+        if path.is_file() {
+            return Ok(path);
+        }
+        self.pace();
+        let bytes = self.http.get_bytes(CARD_BACK_URL)?;
+        write_atomic(&path, &bytes).map_err(|e| ScryfallError(format!("Couldn't save the card back: {e}")))?;
+        Ok(path)
     }
 
     /// The local file for a face, downloading it the first time.

@@ -11,7 +11,9 @@ use super::thumbs::Thumb;
 use crate::calibration;
 use crate::cutpaths::{self, Correction};
 use crate::cutter::gpgl::Mat;
+use crate::images;
 use crate::layout::{CARD_SIZES, LayoutSettings, Orientation, PAPER_SIZES};
+use crate::pdf::Flip;
 use crate::printing::{MEDIA_TYPES, Quality};
 
 const LABEL_W: f32 = 92.0;
@@ -135,6 +137,23 @@ impl App {
             });
             ui.add_space(space::XS);
         }
+        // Things to do with the whole list.
+        ui.horizontal(|ui| {
+            if craft_ui::button_with_icon(ui, Some("plus"), "Tokens", Variant::Ghost)
+                .on_hover_text("Add the tokens and emblems these cards make, one of each")
+                .clicked()
+            {
+                self.pending.push("cards.add_tokens".into());
+            }
+            if craft_ui::button_with_icon(ui, Some("file-output"), "Export list", Variant::Ghost)
+                .on_hover_text("The cards as a list for Moxfield, Archidekt, MTGGoldfish, Cube Cobra and other sites")
+                .clicked()
+            {
+                self.pending.push("cards.export_list".into());
+            }
+        });
+        ui.add_space(space::XS);
+        let Some(doc) = self.docs.get_mut(self.active) else { return };
         let row_h = 48.0;
         let mut select = None;
         let mut copies: Option<(usize, u32)> = None;
@@ -311,6 +330,7 @@ impl App {
 
         let mut refresh = false;
         let mut changed = false;
+        let (has_cards, sheet) = self.docs.get(self.active).map_or((false, 0), |d| (!d.project.cards.is_empty(), d.sheet));
         let print = &mut self.settings.print;
         craft_ui::section(ui, "printer", "Printer", true, |ui| {
             match &self.printers {
@@ -354,12 +374,108 @@ impl App {
             });
             note(ui, "Sheets always print at 100%. Scaling would move every cut.", t);
         });
+        let mut run: Vec<&str> = Vec::new();
+        craft_ui::section(ui, "color", "Colour", true, |ui| {
+            let c = &mut print.color;
+            for (label, v, tip) in [
+                ("Brightness", &mut c.brightness, "Inkjets usually print darker than the screen. Raise this to lighten the prints."),
+                ("Contrast", &mut c.contrast, "Spreads the darks and lights apart, or brings them together."),
+                ("Saturation", &mut c.saturation, "How strong the colours are."),
+            ] {
+                row(ui, label, t, |ui| {
+                    let lim = images::ColorAdjust::LIMIT as f64;
+                    let drag = egui::DragValue::new(v)
+                        .range(-lim..=lim)
+                        .speed(0.5)
+                        .max_decimals(0)
+                        .custom_formatter(|n, _| if n > 0.0 { format!("+{n:.0}") } else { format!("{n:.0}") });
+                    changed |= ui.add(drag).on_hover_text(tip).changed();
+                });
+            }
+            note(ui, "These change the printed sheets, not the preview.", t);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(has_cards, |ui| {
+                    if craft_ui::button_with_icon(ui, Some("printer"), "Colour test", Variant::Secondary)
+                        .on_hover_text("Print the selected card nine ways around these settings, each one labelled, and pick the best")
+                        .clicked()
+                    {
+                        run.push("print.color_test");
+                    }
+                });
+                ui.add_enabled_ui(!print.color.is_identity(), |ui| {
+                    if craft_ui::button_with_icon(ui, Some("rotate-cw"), "Reset", Variant::Ghost).clicked() {
+                        run.push("print.reset_color");
+                    }
+                });
+            });
+        });
+        craft_ui::section(ui, "backs", "Card backs", true, |ui| {
+            let b = &mut print.backs;
+            changed |= ui.checkbox(&mut b.enabled, "Print card backs").changed();
+            if !b.enabled {
+                note(ui, "Print a back on every card, on the other side of the paper.", t);
+                return;
+            }
+            row(ui, "Back", t, |ui| {
+                let mut i = usize::from(b.image.is_some());
+                if craft_ui::segmented(ui, &mut i, &["Standard", "My own"]).changed() {
+                    if i == 0 {
+                        b.image = None;
+                        changed = true;
+                    } else {
+                        run.push("print.back_image");
+                    }
+                }
+            });
+            if let Some(path) = &b.image {
+                ui.horizontal(|ui| {
+                    ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
+                    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+                    ui.add(egui::Label::new(RichText::new(name).size(type_size::SMALL).color(t.text_muted)).truncate())
+                        .on_hover_text(path.display().to_string());
+                    if craft_ui::icon_button(ui, "folder-open", &Tip::new("Choose another image"), false).clicked() {
+                        run.push("print.back_image");
+                    }
+                });
+            }
+            row(ui, "Turn paper", t, |ui| {
+                let mut i = usize::from(b.flip == Flip::TopToBottom);
+                let r = craft_ui::segmented(ui, &mut i, &["Side to side", "Top to bottom"])
+                    .on_hover_text("How you turn the printed sheets over to feed them in again: like a book's page, or like a notepad's.");
+                if r.changed() {
+                    b.flip = if i == 0 { Flip::SideToSide } else { Flip::TopToBottom };
+                    changed = true;
+                }
+            });
+            row(ui, "Nudge right", t, |ui| {
+                changed |= ui
+                    .add(mm(&mut b.nudge_x_mm, -5.0..=5.0, 0.05))
+                    .on_hover_text("Moves every back. Use it if the backs come out off-centre.")
+                    .changed();
+            });
+            row(ui, "Nudge down", t, |ui| changed |= ui.add(mm(&mut b.nudge_y_mm, -5.0..=5.0, 0.05)).changed());
+            note(ui, "Print the fronts and let them dry. Turn the paper over the way chosen above, put it back in the tray, and print the backs.", t);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(has_cards, |ui| {
+                    if craft_ui::button_with_icon(ui, Some("printer"), "Print backs", Variant::Secondary).clicked() {
+                        run.push("print.backs");
+                    }
+                    if craft_ui::button(ui, "This sheet's back", Variant::Ghost)
+                        .on_hover_text(format!("Only the back of sheet {}", sheet + 1))
+                        .clicked()
+                    {
+                        run.push("print.backs_sheet");
+                    }
+                });
+            });
+        });
         if changed {
             self.settings_touched(now);
         }
         if refresh {
             self.pending.push("print.refresh".into());
         }
+        self.pending.extend(run.into_iter().map(Into::into));
     }
 
     fn cut_panel(&mut self, ui: &mut Ui, t: &Tokens) {

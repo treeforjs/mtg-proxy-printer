@@ -16,13 +16,18 @@ out with rounded corners. No Silhouette Studio, no Windows.
 - **Add cards** by pasting a deck list, a link to a deck (Moxfield, Archidekt,
   MTGGoldfish, Deckstats, TappedOut, AetherHub, Scryfall), a Cube Cobra cube or a
   Cube Cobra profile (pick one of its cubes), or by opening a CSV card list. Or
-  **search Scryfall** from the Cards panel and click the printings you want.
+  **search Scryfall** from the Cards panel and click the printings you want, or add
+  everything a search finds. Basic lands can be left out, and the tokens and emblems
+  your cards make are one click away.
 - **Choose printings.** When a list names only the card, Scryfall picks a printing.
   The app marks those cards and lets you go through them, picking the printing you
   want from every one Scryfall has. Images come from [Scryfall](https://scryfall.com) and are
   cached on disk. You can also add your own images (PNG, JPEG, WebP, BMP, GIF, TIFF).
   Images that already have a 1/8 in bleed (the usual "MPC" size) are detected and
   trimmed correctly.
+- **Export the list** for Moxfield, Archidekt, AetherHub, MTGGoldfish, TappedOut,
+  Deckstats or Cube Cobra, or as a CSV file, so a list put together here can go
+  back to a deck site.
 - **Lay out sheets** on Letter, A4 or Legal paper, portrait or landscape, with
   standard (63 × 88 mm), poker or Japanese small cards. The app adds bleed, mirrors
   the card edges into it and fills transparent corners so cuts never show white.
@@ -30,6 +35,11 @@ out with rounded corners. No Silhouette Studio, no Windows.
   brackets) are drawn clear of the cards, and their size adapts to the sheet.
 - **Print** through CUPS at exactly 100% (`print-scaling=none`), with a choice of
   quality and paper type. You can also save the sheets as a PDF.
+- **Card backs** go on the other side of each sheet: the standard Magic back, or an
+  image of your own. **Colour settings** and a colour test sheet make up for an
+  inkjet that prints darker than the screen.
+- **Reprint** a card that printed or cut badly: it goes on a Reprints sheet of its
+  own, to print and cut with the next batch.
 - **Cut** each printed sheet on the Cameo over USB. The cutter finds the marks, cuts
   each card's rounded rectangle with a little overcut, and parks the blade.
 - **Calibrate** once with a printable target sheet. Five targets measure the
@@ -151,6 +161,38 @@ particular printing.
 
 ![Scryfall search in the Cards panel](docs/images/search-light.jpg)
 
+**Lists from a search.** **Add all**, beside the number of results, adds one of
+every card the search finds (up to 500), or every printing when **All printings** is
+on. Start a new project, search, add, and you have a list: say every common goblin
+for a cube, with `t:goblin r:common`.
+
+**Basic lands.** Tick **Skip basic lands** in the Add cards dialog to leave out
+Plains, Islands, Swamps, Mountains, Forests and Wastes (snow-covered ones too) when
+you have plenty of the real thing. The setting is remembered, and it applies to
+**Add all** as well.
+
+**Tokens.** Choose **Tokens** above the card list to add the tokens, emblems,
+dungeons and the like your cards make, one of each, in the printing that goes with
+each card. Tokens the project already has aren't added again. Cards from your own
+images are skipped: there's no telling what they make.
+
+**Exporting the list.** Choose **Export list** above the card list (or *Export card
+list* in the command palette) and pick where it's going:
+
+| For | Each line looks like |
+| --- | --- |
+| Moxfield, Archidekt, AetherHub | `4 Lightning Bolt (2X2) 117`, which keeps your printings |
+| MTGGoldfish, TappedOut, Deckstats | `4 Lightning Bolt` |
+| Cube Cobra | `Lightning Bolt`, once for each copy |
+| CSV spreadsheet | `4,Lightning Bolt,2X2,117`, under a *Count, Name, Set, Collector Number* header |
+
+**Copy** puts the list on the clipboard to paste into the site's import. **Save as…**
+writes a file. Double-faced cards are listed once, by their front face. Tokens and
+cards from your own images are left out, and the dialog says how many. The app reads
+all of these back in, too.
+
+![Exporting the card list for Moxfield](docs/images/export-light.jpg)
+
 **Choosing printings.** After an import, a note above the card list says how many
 cards got Scryfall's default printing. Click **Choose** there, or **Choose printings**
 on the message after the import, to go through them one at a time: the Cards panel
@@ -169,9 +211,38 @@ sheet to change its copies or printing, replace its image or remove it.
 
 - Pick the paper size and printer. Leave the registration marks at their defaults
   unless the cutter has trouble finding them.
-- Load card stock and choose **Print sheets** (Ctrl+P).
+- Load card stock and choose **Print sheets** (Ctrl+P), or *Print this sheet* from
+  the command palette.
 - Sheets always print at 100%: never "fit to page", because scaling moves every cut.
 - Let the ink dry for a few minutes before cutting.
+
+**Card backs.** Open **Card backs** in the Print panel and turn on **Print card
+backs**. The standard Magic back is downloaded from Scryfall the first time, or
+choose **My own** for an image of your own.
+
+1. Print the fronts as usual and let them dry.
+2. Turn the stack over and put it back in the tray. Set **Turn paper** to match how
+   you turned it: **Side to side** like a page of a book, or **Top to bottom** like a
+   notepad. Each back is placed behind its own card either way.
+3. Choose **Print backs** (the message after printing the fronts offers it too), or
+   **This sheet's back** for one sheet.
+
+Backs are printed with the same bleed as the fronts, so a back that lands slightly
+off still reaches the cut. If they're all off by the same amount, measure it and
+set **Nudge right** and **Nudge down**. Cut from the front, as usual. A saved PDF has
+each sheet's back right after it, for printing both sides some other way.
+
+**Colour.** Inkjets on matte card stock usually print darker and duller than the
+screen. Under **Colour** in the Print panel, **Brightness**, **Contrast** and
+**Saturation** (−50 to +50) change the printed sheets but not the preview. To find
+the right numbers, select a card with plenty of colour and choose **Colour test**.
+It prints that card in every slot of one sheet, each labelled with its settings:
+brightness goes up by 10 across a row and saturation by 15 down each row, and card 2
+is how cards print now. Enter the numbers of the one that looks best.
+
+**Reprints.** If a card prints or cuts badly, select it and choose **Reprint** on
+the bar under it. A copy goes into a project called *Reprints* (the message offers
+to open it), to print and cut with the next batch.
 
 ### 3. Cut
 
@@ -242,12 +313,22 @@ calibration settings.
 ```text
 mtg-proxy-printer [PROJECT.mtgproxy]       Open the app
 mtg-proxy-printer devices                  List cutters and printers
-mtg-proxy-printer import LIST|LINK OUT.mtgproxy
+mtg-proxy-printer import LIST|LINK OUT.mtgproxy [--skip-basics]
                                            Look up a deck list or CSV card list file, or a
                                            deck link, and save a project. A Cube Cobra
                                            profile link lists its cubes' links
-mtg-proxy-printer pdf PROJECT OUT.pdf      Write the print sheets
-mtg-proxy-printer print PROJECT            Print the sheets at 100%
+mtg-proxy-printer add-tokens PROJECT       Add the tokens and emblems the cards make
+mtg-proxy-printer export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
+                                           Write the cards as a list for a deck site, or
+                                           print it when there's no OUT
+mtg-proxy-printer pdf PROJECT OUT.pdf [--fronts]
+                                           Write the print sheets, each followed by its
+                                           back when card backs are on
+mtg-proxy-printer print PROJECT [--backs] [--sheet N]
+                                           Print the fronts at 100%, or with --backs the
+                                           backs, after turning the printed sheets over
+mtg-proxy-printer color-test PROJECT OUT.pdf [--card N]
+                                           Write a colour test sheet of card N
 mtg-proxy-printer cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                            Cut one printed sheet (sheets count from 1)
 mtg-proxy-printer test-cut [--card mtg|poker|japanese] [--dry-run]

@@ -23,10 +23,11 @@ use craft_ui::{Palette, PaletteItem, Toast, Toasts, Variant};
 use crate::cutpaths::Correction;
 use crate::cutter::{self, CutterInfo, DryRunTransport, FoundCutter, Progress, UsbTransport};
 use crate::layout::{PageLayout, compute_layout};
+use crate::pdf::{Flip, Sides};
 use crate::printing::{self, Printers};
 use crate::project::{self, CardEntry, Project};
 use crate::settings::Settings;
-use crate::{calibration, deck, import, pdf, scryfall};
+use crate::{calibration, deck, images, import, pdf, scryfall};
 use commands::{COMMANDS, Mode};
 use doc::Doc;
 use jobs::{DialogPurpose, Jobs, Msg};
@@ -61,6 +62,10 @@ pub struct App {
     active: usize,
     closed: Option<Doc>,
     next_doc_id: u64,
+    /// The project that collects cards to print again, once there is one.
+    reprint_doc: Option<u64>,
+    /// The export card list dialog is open.
+    export_open: bool,
     home: bool,
     mode: Mode,
     palette: Palette,
@@ -151,6 +156,8 @@ impl App {
             active: 0,
             closed: None,
             next_doc_id: 1,
+            reprint_doc: None,
+            export_open: false,
             home: true,
             mode: Mode::Cards,
             palette: Palette::default(),
@@ -305,8 +312,14 @@ impl App {
                     "file.export" | "print.print" | "cards.clear" => has_cards,
                     "cut.sheet" => has_cards && !self.cutting(),
                     "cut.test" | "cut.calibration_cut" => !self.cutting(),
+                    "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
+                    "cards.export_list" => has_cards,
+                    "print.sheet" | "print.color_test" => has_cards,
+                    "print.backs" | "print.backs_sheet" => has_cards && self.settings.print.backs.enabled,
+                    "print.reset_color" => !self.settings.print.color.is_identity(),
                     "cut.stop" => self.cutting(),
-                    "cards.remove" | "cards.replace_image" => self.doc().is_some_and(|d| d.selected.is_some()),
+                    "cards.remove" | "cards.replace_image" | "cards.reprint" => self.doc().is_some_and(|d| d.selected.is_some()),
+                    "cards.open_reprints" => self.reprint_doc.is_some_and(|id| self.docs.iter().any(|d| d.id == id)),
                     "cards.choose_printing" => {
                         self.doc().is_some_and(|d| d.selected.and_then(|i| d.project.cards.get(i)).is_some_and(printings::has_printings))
                     }
@@ -481,11 +494,34 @@ impl App {
                     d.sheet = d.sheet.saturating_sub(1);
                 }
             }
-            "print.print" => self.print(ctx),
+            "print.print" => self.print(ctx, Sides::Fronts, false),
+            "print.sheet" => self.print(ctx, Sides::Fronts, true),
+            "print.backs" => self.print(ctx, Sides::Backs, false),
+            "print.backs_sheet" => self.print(ctx, Sides::Backs, true),
+            "print.color_test" => self.print_color_test(ctx),
+            "print.reset_color" => {
+                if !self.settings.print.color.is_identity() {
+                    self.settings.print.color = images::ColorAdjust::default();
+                    self.settings_touched(now);
+                    self.toasts.push(Toast::info("Colour settings reset: cards print as they are."));
+                }
+            }
+            "print.back_image" => self.jobs.dialog(ctx, DialogPurpose::BackImage, || {
+                rfd::FileDialog::new().set_title("Choose a card back image").add_filter("Images", &IMAGE_EXTENSIONS).pick_file().into_iter().collect()
+            }),
             "print.refresh" => self.refresh_printers(ctx),
             "cut.sheet" => self.cut(ctx, CutKind::Sheet),
             "cut.calibration_cut" => self.cut(ctx, CutKind::Calibration),
             "cut.test" => self.cut(ctx, CutKind::Test),
+            "cards.add_tokens" => self.add_tokens(ctx),
+            "cards.export_list" => self.export_open = self.doc().is_some_and(|d| !d.project.cards.is_empty()),
+            "cards.reprint" => self.reprint_selected(now),
+            "cards.open_reprints" => {
+                if let Some(i) = self.reprint_doc.and_then(|id| self.docs.iter().position(|d| d.id == id)) {
+                    self.active = i;
+                    self.home = false;
+                }
+            }
             "cut.stop" => {
                 if let Some(r) = self.jobs.running.iter().find(|r| r.label == "Cutting") {
                     r.cancel.store(true, Ordering::Relaxed);
@@ -606,6 +642,32 @@ impl App {
         self.toasts.push(Toast::undo(format!("Removed {name}")));
     }
 
+    /// Put one copy of the selected card on the Reprints project, to print and cut again on a
+    /// sheet of its own. The project is made, with the same layout, the first time.
+    fn reprint_selected(&mut self, now: f64) {
+        let Some(d) = self.doc() else { return };
+        let Some(card) = d.selected.and_then(|i| d.project.cards.get(i)).cloned() else { return };
+        let (source, layout) = (d.id, d.project.layout.clone());
+        let target = match self.reprint_doc.filter(|&id| id != source && self.docs.iter().any(|d| d.id == id)) {
+            Some(id) => id,
+            None => {
+                let id = self.new_doc_id();
+                let mut doc = Doc::new(id, Project { layout, ..Project::default() }, None);
+                doc.name = Some("Reprints".into());
+                // Stay on the project being checked; more cards may need reprinting.
+                self.docs.push(doc);
+                self.reprint_doc = Some(id);
+                id
+            }
+        };
+        let name = card.name.clone();
+        self.add_entries(target, vec![CardEntry { copies: 1, ..card }], now);
+        let total = self.docs.iter().find(|d| d.id == target).map_or(0, |d| d.project.total_cards());
+        let count = if total == 1 { "1 card".to_owned() } else { format!("{total} cards") };
+        self.toasts
+            .push(Toast::success(format!("Added {name} to Reprints ({count} to print again)")).with_action("Open Reprints", "cards.open_reprints"));
+    }
+
     fn add_entries(&mut self, doc: u64, entries: Vec<CardEntry>, now: f64) -> usize {
         let added: usize = entries.iter().map(|e| e.copies as usize).sum();
         let Some(d) = self.doc_by_id(doc) else { return 0 };
@@ -642,6 +704,7 @@ impl App {
 
     /// Find the cards a pasted list, a link or a card list file names, then add them to `doc`.
     fn find_cards_in(&mut self, ctx: &egui::Context, doc: u64, source: Source) {
+        let opts = import::GatherOptions { skip_basics: self.settings.skip_basics };
         self.jobs.spawn(ctx, "Finding cards", true, move |r| {
             let (text, file_title) = match source {
                 Source::Text(text) => (text, None),
@@ -652,28 +715,90 @@ impl App {
                 }
             };
             let mut client = scryfall::Client::new();
-            let got =
-                import::gather(&text, &mut client, &mut |line, fraction| r.progress(line, fraction), &|| r.cancelled()).map_err(|e| e.to_string())?;
+            let got = import::gather(&text, opts, &mut client, &mut |line, fraction| r.progress(line, fraction), &|| r.cancelled())
+                .map_err(|e| e.to_string())?;
             let skipped = got.skipped.len();
-            r.send(Msg::CardsFound { doc, entries: got.entries, missing: got.missing, skipped, title: got.title.or(file_title) });
+            let basics = got.basics_skipped;
+            r.send(Msg::CardsFound { doc, entries: got.entries, missing: got.missing, skipped, basics, title: got.title.or(file_title) });
             Ok(())
         });
     }
 
-    fn print(&mut self, ctx: &egui::Context) {
+    /// Look up the tokens, emblems and the like the active project's cards make, and add them.
+    fn add_tokens(&mut self, ctx: &egui::Context) {
+        if self.jobs.is_running("Finding tokens") {
+            return;
+        }
+        let Some(d) = self.doc().filter(|d| !d.project.cards.is_empty()) else { return };
+        let (doc, cards) = (d.id, d.project.cards.clone());
+        self.jobs.spawn(ctx, "Finding tokens", true, move |r| {
+            let entries = import::gather_tokens(&cards, &mut scryfall::Client::new(), &mut |line, f| r.progress(line, f), &|| r.cancelled())
+                .map_err(|e| e.to_string())?;
+            r.send(Msg::TokensFound { doc, entries });
+            Ok(())
+        });
+    }
+
+    /// Print the fronts or the backs of every sheet, or of the sheet on screen.
+    fn print(&mut self, ctx: &egui::Context, sides: Sides, only_this_sheet: bool) {
         let Some(d) = self.doc().filter(|d| !d.project.cards.is_empty()) else { return };
         let Ok(layout) = &d.layout else { return };
-        let (doc, project, title, sheets) = (d.id, d.project.clone(), d.title(), d.sheets());
+        let (doc, project, title, sheets, current) = (d.id, d.project.clone(), d.title(), d.sheets(), d.sheet);
         let (print, media) = (self.settings.print.clone(), layout.paper.cups_media);
+        let sheet = only_this_sheet.then_some(current);
         self.jobs.spawn(ctx, "Printing", false, move |r| {
+            if sides == Sides::Backs {
+                r.progress("Getting the card back", None);
+            }
+            let opts = print.sheets_options(sides, sheet)?;
             let bytes = project
-                .sheets_pdf(&title, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
+                .sheets_pdf(&title, &opts, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
                 .map_err(|e| e.to_string())?;
             let path = temp_pdf(&title, &bytes)?;
             r.progress("Sending to the printer", None);
             let job = printing::print_pdf(&path, &print, media, &title, 1).map_err(|e| e.to_string())?;
-            let what = if sheets == 1 { "1 sheet".to_owned() } else { format!("{sheets} sheets") };
-            r.send(Msg::Printed { doc, message: format!("Sent {what} to the printer (job {job}). Let the ink dry before cutting.") });
+            let what = match sheet {
+                Some(s) => format!("sheet {}", s + 1),
+                None if sheets == 1 => "1 sheet".to_owned(),
+                None => format!("{sheets} sheets"),
+            };
+            let turn = match print.backs.flip {
+                Flip::SideToSide => "side to side",
+                Flip::TopToBottom => "top to bottom",
+            };
+            let (message, next) = match (sides, print.backs.enabled) {
+                (Sides::Backs, _) => (format!("Sent the back of {what} to the printer (job {job}). Let the ink dry before cutting."), None),
+                (_, true) => (
+                    format!(
+                        "Sent {what} to the printer (job {job}). When the ink is dry, turn the paper over {turn} and load it again for the backs."
+                    ),
+                    Some(if sheet.is_some() { ("Print its back", "print.backs_sheet") } else { ("Print backs", "print.backs") }),
+                ),
+                _ => (format!("Sent {what} to the printer (job {job}). Let the ink dry before cutting."), None),
+            };
+            r.send(Msg::Printed { doc, message, next });
+            Ok(())
+        });
+    }
+
+    /// Print one card at several colour settings around the current ones, to choose from.
+    fn print_color_test(&mut self, ctx: &egui::Context) {
+        let Some(d) = self.doc().filter(|d| !d.project.cards.is_empty()) else { return };
+        let Ok(layout) = &d.layout else { return };
+        let entry = d.selected.unwrap_or(0);
+        let (project, media, print) = (d.project.clone(), layout.paper.cups_media, self.settings.print.clone());
+        self.jobs.spawn(ctx, "Printing", false, move |r| {
+            let bytes = project
+                .color_test_pdf(entry, print.color, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
+                .map_err(|e| e.to_string())?;
+            let path = temp_pdf("colour-test", &bytes)?;
+            r.progress("Sending to the printer", None);
+            let job = printing::print_pdf(&path, &print, media, "Colour test", 1).map_err(|e| e.to_string())?;
+            r.send(Msg::Saved {
+                message: format!(
+                    "Sent the colour test to the printer (job {job}). Card 2 is how cards print now; enter the numbers of the one you like best."
+                ),
+            });
             Ok(())
         });
     }
@@ -783,7 +908,7 @@ impl App {
                         d.profile = Some((text, profile));
                     }
                 }
-                Msg::CardsFound { doc, entries, missing, skipped, title } => {
+                Msg::CardsFound { doc, entries, missing, skipped, basics, title } => {
                     self.add_dialog = None;
                     let was_empty = self.doc_by_id(doc).is_some_and(|d| d.project.cards.is_empty());
                     let defaults = printings::step_targets(&entries, true).len();
@@ -806,18 +931,39 @@ impl App {
                     } else if skipped > 0 {
                         self.toasts.push(Toast::info(format!("Skipped {skipped} lines that weren't cards")));
                     }
+                    if basics > 0 {
+                        let what = if basics == 1 { "1 basic land".to_owned() } else { format!("{basics} basic lands") };
+                        self.toasts.push(Toast::info(format!("Left out {what}. Turn off Skip basic lands in Add cards to include them.")));
+                    }
                     if defaults > 0 {
                         let what = if defaults == 1 { "1 card uses".to_owned() } else { format!("{defaults} cards use") };
                         let text = format!("{what} Scryfall\u{2019}s default printing; the list didn\u{2019}t say which");
                         self.toasts.push(Toast::info(text).with_action("Choose printings", "cards.choose_printings"));
                     }
                 }
+                Msg::TokensFound { doc, entries } => {
+                    if entries.is_empty() {
+                        self.toasts.push(Toast::info("No tokens to add: these cards make none, or the list has them already."));
+                    } else {
+                        let mut names: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+                        names.dedup();
+                        let shown = names.iter().take(4).cloned().collect::<Vec<_>>().join(", ");
+                        let more = if names.len() > 4 { format!(" and {} more", names.len() - 4) } else { String::new() };
+                        let added = self.add_entries(doc, entries, now);
+                        let what = if added == 1 { "1 token".to_owned() } else { format!("{added} tokens") };
+                        self.toasts.push(Toast::undo(format!("Added {what}: {shown}{more}")));
+                    }
+                }
                 Msg::Saved { message } => self.toasts.push(Toast::success(message)),
-                Msg::Printed { doc, message } => {
+                Msg::Printed { doc, message, next } => {
                     if let Some(d) = self.doc_by_id(doc) {
                         d.printed = true;
                     }
-                    self.toasts.push(Toast::success(message));
+                    let toast = Toast::success(message);
+                    self.toasts.push(match next {
+                        Some((label, command)) => toast.with_action(label, command),
+                        None => toast,
+                    });
                 }
                 Msg::CutterConnected(info) => self.cutter_info = Some(info),
                 Msg::LoadMedia { blank: false } => {
@@ -891,16 +1037,32 @@ impl App {
             }
             DialogPurpose::SavePdf { doc } => {
                 let Some(d) = self.docs.iter().find(|d| d.id == doc) else { return };
-                let (project, title) = (d.project.clone(), d.title());
+                let (project, title, print) = (d.project.clone(), d.title(), self.settings.print.clone());
                 let path = if first.extension().is_some() { first } else { first.with_extension("pdf") };
                 self.jobs.spawn(ctx, "Saving PDF", false, move |r| {
+                    let opts = print.sheets_options(Sides::Both, None)?;
                     let bytes = project
-                        .sheets_pdf(&title, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
+                        .sheets_pdf(&title, &opts, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
                         .map_err(|e| e.to_string())?;
                     std::fs::write(&path, bytes).map_err(|e| format!("Couldn't save {}: {e}", path.display()))?;
-                    r.send(Msg::Saved { message: format!("Saved {}. Print it at 100% (actual size).", file_name(&path)) });
+                    let how = if opts.back.is_some() { " Each sheet is followed by its back, for printing on both sides." } else { "" };
+                    r.send(Msg::Saved { message: format!("Saved {}. Print it at 100% (actual size).{how}", file_name(&path)) });
                     Ok(())
                 });
+            }
+            DialogPurpose::SaveList { doc, format } => {
+                let Some(d) = self.docs.iter().find(|d| d.id == doc) else { return };
+                let list = crate::export::CardList::of(&d.project.cards);
+                let path = if first.extension().is_some() { first } else { first.with_extension(format.extension()) };
+                match std::fs::write(&path, list.render(format)) {
+                    Ok(()) => self.toasts.push(Toast::success(format!("Saved {} cards to {}.", list.total(), file_name(&path)))),
+                    Err(e) => self.toasts.push(Toast::error(format!("Couldn't save {}: {e}", path.display()))),
+                }
+            }
+            DialogPurpose::BackImage => {
+                self.settings.print.backs.image = Some(first);
+                self.settings.print.backs.enabled = true;
+                self.settings_touched(ctx.input(|i| i.time));
             }
             DialogPurpose::SaveCalibrationPdf { .. } => {
                 let layout = match self.calibration_layout() {
@@ -1256,6 +1418,12 @@ impl App {
                 }
                 self.pending.push("cards.choose_printing".into());
             }
+            canvas::Action::Reprint(e) => {
+                if let Some(d) = self.doc_mut() {
+                    d.selected = Some(e);
+                }
+                self.pending.push("cards.reprint".into());
+            }
             canvas::Action::Replace(e) => {
                 if let Some(d) = self.doc_mut() {
                     d.selected = Some(e);
@@ -1426,6 +1594,12 @@ mod tests {
                 let generation = app.search.generation;
                 app.search.receive(generation, page, false);
                 frames(&ctx, &mut app, size, 2);
+                // Few enough results to add them all.
+                app.search.clear();
+                app.search.query = "bolt".into();
+                let generation = app.search.generation;
+                app.search.receive(generation, scryfall::SearchPage { cards: vec![card("a"), card("b")], total: 2, ..Default::default() }, false);
+                frames(&ctx, &mut app, size, 2);
                 app.search.fail(generation, "Scryfall didn't understand that search.".into());
                 frames(&ctx, &mut app, size, 2);
                 app.search.clear();
@@ -1460,6 +1634,20 @@ mod tests {
                     }
                 }
                 frames(&ctx, &mut app, size, 1);
+                // The card list to export, in each format.
+                for format in crate::export::ListFormat::ALL {
+                    app.settings.list_format = format;
+                    app.pending.push("cards.export_list".into());
+                    frames(&ctx, &mut app, size, 1);
+                    assert!(app.export_open);
+                }
+                app.export_open = false;
+                // Card backs of your own and a colour change, in the Print panel.
+                app.settings.print.backs = printing::BackSettings { enabled: true, image: Some("/backs/mine.png".into()), ..Default::default() };
+                app.settings.print.color.brightness = 10;
+                app.mode = Mode::Print;
+                frames(&ctx, &mut app, size, 2);
+                app.mode = Mode::Cards;
                 let (doc, name) = app.docs.get(app.active).map(|d| (d.id, d.project.cards[0].name.clone())).unwrap();
                 let results = vec![card("a"), scryfall::SearchCard { set: "m10".into(), number: "146".into(), ..card("b") }];
                 app.picker = Some(printings::Picker { doc, entry: 0, name, results, total: 40, next: Some("n".into()), ..Default::default() });
@@ -1541,6 +1729,40 @@ mod tests {
     }
 
     #[test]
+    fn reprints_collect_on_a_project_of_their_own() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, None);
+        app.settings_changed_at = None;
+        app.new_project();
+        let source = app.docs.first().map(|d| d.id).unwrap();
+        if let Some(d) = app.docs.first_mut() {
+            d.project.layout.card = "poker".into();
+            d.project.cards = vec![
+                CardEntry { copies: 4, ..CardEntry::from_image(Path::new("/cache/bolt.png")) },
+                CardEntry { copies: 2, ..CardEntry::from_image(Path::new("/cache/opt.png")) },
+            ];
+        }
+        let select = |app: &mut App, e: usize| app.canvas_action(canvas::Action::Select(Some(e)));
+        select(&mut app, 0);
+        app.reprint_selected(0.0);
+        select(&mut app, 1);
+        app.reprint_selected(0.0);
+        select(&mut app, 0);
+        app.reprint_selected(0.0);
+        assert_eq!(app.docs.len(), 2);
+        assert_eq!(app.docs.get(app.active).map(|d| d.id), Some(source), "stays on the project being checked");
+        let r = app.docs.iter().find(|d| Some(d.id) == app.reprint_doc).unwrap();
+        assert_eq!(r.title(), "Reprints");
+        assert_eq!(r.project.layout.card, "poker", "same layout as the cards came from");
+        let copies: Vec<(&str, u32)> = r.project.cards.iter().map(|c| (c.name.as_str(), c.copies)).collect();
+        assert_eq!(copies, [("bolt", 2), ("opt", 1)]);
+        assert_eq!(app.docs.first().map(|d| d.project.total_cards()), Some(6), "the original is untouched");
+        // Opening it, then reprinting from it, adds to the same project rather than a new one.
+        app.run(&ctx, "cards.open_reprints");
+        assert_eq!(app.docs.get(app.active).map(|d| d.id), app.reprint_doc);
+    }
+
+    #[test]
     fn choosing_a_printing_changes_every_face_and_undoes() {
         let ctx = egui::Context::default();
         let mut app = App::new(&ctx, None);
@@ -1554,6 +1776,7 @@ mod tests {
             set: Some(set.into()),
             number: Some("51".into()),
             default_printing: true,
+            token: false,
         };
         app.add_entries(doc, vec![face("Delver of Secrets", "inr"), face("Insectile Aberration", "inr")], 0.0);
         let card = scryfall::SearchCard {

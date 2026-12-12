@@ -4,6 +4,7 @@
 //! measures from the printed registration marks, so any scaling moves every cut.
 
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect as PdfRect, Ref, Str, TextStr};
+use serde::{Deserialize, Serialize};
 
 use crate::calibration;
 use crate::cutpaths;
@@ -22,6 +23,40 @@ pub enum SlotFill {
     Image(usize),
     /// The card's image isn't available: print a labelled placeholder.
     Missing(String),
+    /// An image with two lines of text over its lower part, for test sheets.
+    Labelled(usize, String, String),
+}
+
+/// How printed sheets are turned over to print their backs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Flip {
+    /// Turned like the page of a book: left and right swap.
+    #[default]
+    SideToSide,
+    /// Turned top to bottom: top and bottom swap.
+    TopToBottom,
+}
+
+/// Which sides of the sheets a PDF holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sides {
+    #[default]
+    Fronts,
+    Backs,
+    /// Each sheet's front, then its back, for printing on both sides.
+    Both,
+}
+
+/// A card back behind every card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BackPages {
+    /// An index into the image list.
+    pub image: usize,
+    pub flip: Flip,
+    /// Moves every back on its page (mm, right and down positive), to correct how the printer
+    /// lines the second side up with the first.
+    pub nudge: (f64, f64),
 }
 
 #[derive(Clone, Debug)]
@@ -30,11 +65,17 @@ pub struct PdfOptions {
     /// Thin outlines on the cut lines, for cutting by hand.
     pub cut_lines: bool,
     pub footer: bool,
+    pub sides: Sides,
+    pub backs: Option<BackPages>,
+    /// Sheet numbering, for a PDF of some of the sheets: the first one's index (0-based), and
+    /// how many there are in all (0: as many as given).
+    pub first_sheet: usize,
+    pub total_sheets: usize,
 }
 
 impl Default for PdfOptions {
     fn default() -> Self {
-        Self { title: "Card proxies".into(), cut_lines: false, footer: true }
+        Self { title: "Card proxies".into(), cut_lines: false, footer: true, sides: Sides::Fronts, backs: None, first_sheet: 0, total_sheets: 0 }
     }
 }
 
@@ -126,12 +167,14 @@ impl Canvas {
         self.c.end_text();
     }
 
-    fn image(&mut self, name: Name, dest: Rect, clip: Rect) {
+    /// Draw an image filling `dest`, cut off at `clip`; `upside_down` turns it half a turn.
+    fn image(&mut self, name: Name, dest: Rect, clip: Rect, upside_down: bool) {
         self.c.save_state();
         self.rect_path(clip);
         self.c.clip_nonzero();
         self.c.end_path();
-        self.c.transform([Self::pt(dest.w), 0.0, 0.0, Self::pt(dest.h), Self::pt(dest.x), Self::pt(self.page_h - dest.y2())]);
+        let (w, h, x, y) = (Self::pt(dest.w), Self::pt(dest.h), Self::pt(dest.x), Self::pt(self.page_h - dest.y2()));
+        self.c.transform(if upside_down { [-w, 0.0, 0.0, -h, x + w, y + h] } else { [w, 0.0, 0.0, h, x, y] });
         self.c.x_object(name);
         self.c.restore_state();
     }
@@ -222,12 +265,27 @@ fn draw_marks(cv: &mut Canvas, layout: &PageLayout) {
     cv.fill_rects(&layout.marks.rects(), 0.0);
 }
 
-/// A small line of text in the bottom margin, right-aligned, if it clears the cards.
-fn draw_footer(cv: &mut Canvas, layout: &PageLayout, text: &str, printer_margin: f64) {
+/// Where a slot's card back goes on the back of the sheet, as (image, clip): the front's place
+/// seen through the paper once the sheet is turned over, then nudged.
+pub fn back_place(layout: &PageLayout, index: usize, flip: Flip, nudge: (f64, f64)) -> Option<(Rect, Rect)> {
+    let slot = layout.slots.get(index)?;
+    let cell = print_cell(layout, index)?;
+    let turn = |r: Rect| {
+        let r = match flip {
+            Flip::SideToSide => Rect::new(layout.width - r.x - r.w, r.y, r.w, r.h),
+            Flip::TopToBottom => Rect::new(r.x, layout.height - r.y - r.h, r.w, r.h),
+        };
+        Rect::new(r.x + nudge.0, r.y + nudge.1, r.w, r.h)
+    };
+    Some((turn(slot.bleed), turn(cell)))
+}
+
+/// A small line of text in the bottom margin, right-aligned, if it clears the cards, whose
+/// lowest edge is at `lowest_card`.
+fn draw_footer(cv: &mut Canvas, layout: &PageLayout, text: &str, printer_margin: f64, lowest_card: f64) {
     let size = 6.0;
     let baseline = layout.height - printer_margin.max(2.0) - 0.6;
     let top = baseline - size / K;
-    let lowest_card = layout.slots.iter().map(|s| s.bleed.y2()).fold(0.0, f64::max);
     if top < lowest_card + 0.5 {
         return;
     }
@@ -245,8 +303,62 @@ fn draw_footer(cv: &mut Canvas, layout: &PageLayout, text: &str, printer_margin:
 pub fn sheets_pdf(layout: &PageLayout, images: &[PreparedImage], sheets: &[Vec<SlotFill>], printer_margin: f64, opts: &PdfOptions) -> Vec<u8> {
     let mut doc = Doc::new(&opts.title);
     let refs: Vec<Ref> = images.iter().map(|img| doc.image(img)).collect();
-    let total = sheets.len();
+    let total = if opts.total_sheets == 0 { sheets.len() } else { opts.total_sheets };
+    let lowest_card = layout.slots.iter().map(|s| s.bleed.y2()).fold(0.0, f64::max);
     for (n, sheet) in sheets.iter().enumerate() {
+        let number = opts.first_sheet + n + 1;
+        if opts.sides != Sides::Backs {
+            front_page(&mut doc, &refs, layout, sheet, printer_margin, opts, (number, total), lowest_card);
+        }
+        if let (Some(back), true) = (opts.backs, opts.sides != Sides::Fronts) {
+            back_page(&mut doc, &refs, layout, sheet.len(), back, printer_margin, opts, (number, total));
+        }
+    }
+    doc.finish()
+}
+
+/// The back of a sheet: the card back behind each of its `cards`, and its number.
+#[allow(clippy::too_many_arguments)]
+fn back_page(
+    doc: &mut Doc,
+    refs: &[Ref],
+    layout: &PageLayout,
+    cards: usize,
+    back: BackPages,
+    printer_margin: f64,
+    opts: &PdfOptions,
+    (number, total): (usize, usize),
+) {
+    let mut cv = Canvas::new(layout.height);
+    let name = format!("Im{}", back.image);
+    let used: Vec<(String, Ref)> = refs.get(back.image).map(|r| vec![(name.clone(), *r)]).unwrap_or_default();
+    let mut lowest: f64 = 0.0;
+    if !used.is_empty() {
+        for j in 0..cards {
+            let Some((dest, clip)) = back_place(layout, j, back.flip, back.nudge) else { continue };
+            cv.image(Name(name.as_bytes()), dest, clip, back.flip == Flip::TopToBottom);
+            lowest = lowest.max(dest.y2());
+        }
+    }
+    if opts.footer {
+        draw_footer(&mut cv, layout, &format!("{} - back of sheet {number} of {total}", opts.title), printer_margin, lowest);
+    }
+    doc.page(layout.width, layout.height, cv, &used);
+}
+
+/// The front of a sheet: its cards, the registration marks and a footer.
+#[allow(clippy::too_many_arguments)]
+fn front_page(
+    doc: &mut Doc,
+    refs: &[Ref],
+    layout: &PageLayout,
+    sheet: &[SlotFill],
+    printer_margin: f64,
+    opts: &PdfOptions,
+    (number, total): (usize, usize),
+    lowest_card: f64,
+) {
+    {
         let mut cv = Canvas::new(layout.height);
         let mut used: Vec<(String, Ref)> = Vec::new();
         for (j, fill) in sheet.iter().enumerate() {
@@ -258,7 +370,20 @@ pub fn sheets_pdf(layout: &PageLayout, images: &[PreparedImage], sheets: &[Vec<S
                     if !used.iter().any(|(n, _)| *n == name) {
                         used.push((name.clone(), *r));
                     }
-                    cv.image(Name(name.as_bytes()), slot.bleed, cell);
+                    cv.image(Name(name.as_bytes()), slot.bleed, cell, false);
+                }
+                SlotFill::Labelled(i, line1, line2) => {
+                    let Some(r) = refs.get(*i) else { continue };
+                    let name = format!("Im{i}");
+                    if !used.iter().any(|(n, _)| *n == name) {
+                        used.push((name.clone(), *r));
+                    }
+                    cv.image(Name(name.as_bytes()), slot.bleed, cell, false);
+                    let label = Rect::new(slot.trim.x + 3.0, slot.trim.y2() - 15.0, slot.trim.w - 6.0, 10.0);
+                    cv.fill_rects(&[label], 1.0);
+                    let centre = label.x + label.w / 2.0;
+                    cv.text(centre, label.y + 4.2, 8.0, line1, Align::Centre, true);
+                    cv.text(centre, label.y + 8.0, 6.5, line2, Align::Centre, false);
                 }
                 SlotFill::Missing(card) => {
                     cv.fill_rects(&[slot.trim], 0.92);
@@ -273,18 +398,15 @@ pub fn sheets_pdf(layout: &PageLayout, images: &[PreparedImage], sheets: &[Vec<S
         draw_marks(&mut cv, layout);
         if opts.footer {
             let text = format!(
-                "{} - sheet {} of {} - {} {} - print at 100% (actual size)",
+                "{} - sheet {number} of {total} - {} {} - print at 100% (actual size)",
                 opts.title,
-                n + 1,
-                total,
                 layout.paper.cups_media,
                 layout.orientation_label()
             );
-            draw_footer(&mut cv, layout, &text, printer_margin);
+            draw_footer(&mut cv, layout, &text, printer_margin, lowest_card);
         }
         doc.page(layout.width, layout.height, cv, &used);
     }
-    doc.finish()
 }
 
 /// The calibration sheet: registration marks plus five ruler targets (see [`calibration`]).
@@ -341,6 +463,7 @@ pub fn calibration_pdf(layout: &PageLayout, printer_margin: f64) -> Vec<u8> {
         layout,
         &format!("Calibration - {} {} - print at 100% (actual size)", layout.paper.cups_media, layout.orientation_label()),
         printer_margin,
+        layout.slots.iter().map(|s| s.bleed.y2()).fold(0.0, f64::max),
     );
     doc.page(layout.width, layout.height, cv, &[]);
     doc.finish()
@@ -376,6 +499,28 @@ mod tests {
         assert!(text.contains("/Count 2"));
         assert_eq!(text.matches("/Subtype /Image").count(), 1);
         assert!(text.contains("/MediaBox [0 0 792 612]"), "letter landscape");
+    }
+
+    #[test]
+    fn backs_land_behind_their_fronts() {
+        let l = compute_layout(&LayoutSettings::default()).unwrap();
+        let front = l.slots[0].bleed;
+        let (b, _) = back_place(&l, 0, Flip::SideToSide, (0.0, 0.0)).unwrap();
+        assert!((b.x - (l.width - front.x - front.w)).abs() < 1e-9 && (b.y - front.y).abs() < 1e-9, "mirrored across");
+        let (b, _) = back_place(&l, 0, Flip::TopToBottom, (0.0, 0.0)).unwrap();
+        assert!((b.y - (l.height - front.y - front.h)).abs() < 1e-9 && (b.x - front.x).abs() < 1e-9, "mirrored down");
+        let (n, _) = back_place(&l, 0, Flip::TopToBottom, (1.0, -0.5)).unwrap();
+        assert!((n.x - b.x - 1.0).abs() < 1e-9 && (n.y - b.y + 0.5).abs() < 1e-9, "nudged after turning");
+        assert!(back_place(&l, l.slots.len(), Flip::SideToSide, (0.0, 0.0)).is_none());
+    }
+
+    #[test]
+    fn labelled_slots_carry_their_text() {
+        let l = compute_layout(&LayoutSettings::default()).unwrap();
+        let sheets = vec![vec![SlotFill::Labelled(0, "1. Brightness -10".into(), "Contrast +0, saturation +0".into())]];
+        let pdf = sheets_pdf(&l, &[tiny_jpeg()], &sheets, 3.0, &PdfOptions::default());
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("1. Brightness -10") && text.contains("saturation +0"));
     }
 
     #[test]

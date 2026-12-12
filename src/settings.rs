@@ -19,6 +19,10 @@ pub struct Settings {
     pub theme: craft_ui::Theme,
     /// Recently opened projects, newest first.
     pub recent: Vec<PathBuf>,
+    /// Leave basic lands out when finding cards.
+    pub skip_basics: bool,
+    /// The kind of card list last exported.
+    pub list_format: crate::export::ListFormat,
 }
 
 impl Settings {

@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use crate::cutter::{self, CutJob, DryRunTransport, Progress, UsbTransport};
+use crate::export::{CardList, ListFormat};
 use crate::layout::{LayoutSettings, compute_layout, paper_size};
-use crate::project::{self, Project};
+use crate::pdf::Sides;
+use crate::project::{self, Project, SheetsOptions};
 use crate::settings::Settings;
 use crate::{cutpaths, pdf, printing, scryfall};
 
@@ -15,13 +17,26 @@ MTG Proxy Printer: print card proxies and cut them out on a Silhouette Cameo.
 Usage:
   mtg-proxy-printer [PROJECT.mtgproxy]       Open the app
   mtg-proxy-printer devices                  List cutters and printers
-  mtg-proxy-printer import LIST|LINK OUT.mtgproxy
+  mtg-proxy-printer import LIST|LINK OUT.mtgproxy [--skip-basics]
                                              Look up a deck list or CSV card list file, or a deck
                                              link (Moxfield, Archidekt, MTGGoldfish, Deckstats,
                                              TappedOut, AetherHub, Scryfall, Cube Cobra), and
                                              save a project
-  mtg-proxy-printer pdf PROJECT OUT.pdf      Write the print sheets
-  mtg-proxy-printer print PROJECT            Print the sheets at 100%
+  mtg-proxy-printer add-tokens PROJECT       Add the tokens and emblems the cards make
+  mtg-proxy-printer export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
+                                             Write the cards as a list for a deck site:
+                                             printings for Moxfield, Archidekt and AetherHub,
+                                             names for MTGGoldfish, TappedOut and Deckstats.
+                                             Without OUT the list is printed
+  mtg-proxy-printer pdf PROJECT OUT.pdf [--fronts]
+                                             Write the print sheets, each followed by its
+                                             back when card backs are on in the app
+  mtg-proxy-printer print PROJECT [--backs] [--sheet N]
+                                             Print the fronts at 100%, or with --backs the
+                                             backs, after turning the printed sheets over
+  mtg-proxy-printer color-test PROJECT OUT.pdf [--card N]
+                                             Write one sheet of a card at different
+                                             brightness and saturation, to pick a colour
   mtg-proxy-printer cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                              Cut one printed sheet (sheets count from 1)
   mtg-proxy-printer test-cut [--card mtg|poker|japanese] [--dry-run]
@@ -44,8 +59,11 @@ pub fn is_command(args: &[String]) -> bool {
         Some(
             "devices"
                 | "import"
+                | "add-tokens"
+                | "export-list"
                 | "pdf"
                 | "print"
+                | "color-test"
                 | "cut"
                 | "test-cut"
                 | "calibration-pdf"
@@ -128,27 +146,69 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         "devices" => devices(),
         "import" => {
             let a = Args::parse(&rest, &[]);
-            import(a.arg(0, "the deck list or link")?, Path::new(a.arg(1, "the project file to write")?))
+            a.unknown_flags(&["--skip-basics"])?;
+            let opts = crate::import::GatherOptions { skip_basics: a.flag("--skip-basics") };
+            import(a.arg(0, "the deck list or link")?, Path::new(a.arg(1, "the project file to write")?), opts)
+        }
+        "add-tokens" => {
+            let a = Args::parse(&rest, &[]);
+            add_tokens(Path::new(a.arg(0, "the project")?))
+        }
+        "export-list" => {
+            let a = Args::parse(&rest, &["--format"]);
+            a.unknown_flags(&[])?;
+            let p = Project::load(Path::new(a.arg(0, "the project")?)).map_err(|e| e.to_string())?;
+            let out = a.positional.get(1).map(PathBuf::from);
+            let format = match a.value("--format") {
+                Some(f) => ListFormat::from_key(f).ok_or_else(|| format!("--format takes printings, names, cubecobra or csv, not {f}."))?,
+                None if out.as_ref().and_then(|o| o.extension()).is_some_and(|e| e.eq_ignore_ascii_case("csv")) => ListFormat::Csv,
+                None => Settings::load().list_format,
+            };
+            export_list(&p, format, out.as_deref())
         }
         "pdf" => {
             let a = Args::parse(&rest, &[]);
+            a.unknown_flags(&["--fronts"])?;
             let p = Project::load(Path::new(a.arg(0, "the project")?)).map_err(|e| e.to_string())?;
             let out = PathBuf::from(a.arg(1, "the PDF to write")?);
-            write_pdf(&p, &title_of(Path::new(a.arg(0, "")?)), &out)
+            let sides = if a.flag("--fronts") { Sides::Fronts } else { Sides::Both };
+            let opts = Settings::load().print.sheets_options(sides, None)?;
+            write_pdf(&p, &title_of(Path::new(a.arg(0, "")?)), &opts, &out)
         }
         "print" => {
-            let a = Args::parse(&rest, &[]);
+            let a = Args::parse(&rest, &["--sheet"]);
+            a.unknown_flags(&["--backs"])?;
             let path = Path::new(a.arg(0, "the project")?);
             let p = Project::load(path).map_err(|e| e.to_string())?;
-            print(&p, &title_of(path))
+            let sheet = match a.value("--sheet") {
+                Some(n) => Some(sheet_number(n)?),
+                None => None,
+            };
+            let sides = if a.flag("--backs") { Sides::Backs } else { Sides::Fronts };
+            print(&p, &title_of(path), sides, sheet)
+        }
+        "color-test" => {
+            let a = Args::parse(&rest, &["--card"]);
+            let path = Path::new(a.arg(0, "the project")?);
+            let p = Project::load(path).map_err(|e| e.to_string())?;
+            let out = PathBuf::from(a.arg(1, "the PDF to write")?);
+            let card = match a.value("--card") {
+                Some(n) => n.parse::<usize>().ok().filter(|n| *n >= 1).ok_or_else(|| "--card takes a number, like --card 3".to_owned())? - 1,
+                None => 0,
+            };
+            let color = Settings::load().print.color;
+            let bytes = p.color_test_pdf(card, color, |_, _| {}).map_err(|e| e.to_string())?;
+            std::fs::write(&out, bytes).map_err(|e| format!("Couldn't write {}: {e}", out.display()))?;
+            println!("Wrote {}. Print it at 100%, pick the card that looks best, and set those numbers in the app's Print panel.", out.display());
+            Ok(())
         }
         "cut" => {
             let a = Args::parse(&rest, &["--sheet", "--svg"]);
             a.unknown_flags(&["--dry-run"])?;
             let p = Project::load(Path::new(a.arg(0, "the project")?)).map_err(|e| e.to_string())?;
-            let sheet: usize = a.value("--sheet").unwrap_or("1").parse().map_err(|_| "--sheet takes a number, like --sheet 2".to_owned())?;
+            let sheet = sheet_number(a.value("--sheet").unwrap_or("1"))?;
             let settings = Settings::load();
-            let job = p.cut_job(sheet.saturating_sub(1), &settings.cut).map_err(|e| e.to_string())?;
+            let job = p.cut_job(sheet, &settings.cut).map_err(|e| e.to_string())?;
             if let Some(svg) = a.value("--svg") {
                 let l = p.layout().map_err(|e| e.to_string())?;
                 std::fs::write(svg, cutpaths::paths_to_svg(&job.paths, l.width, l.height, Some(&l.marks))).map_err(|e| e.to_string())?;
@@ -258,7 +318,7 @@ fn devices() -> Result<(), String> {
     Ok(())
 }
 
-fn import(source: &str, out: &Path) -> Result<(), String> {
+fn import(source: &str, out: &Path, opts: crate::import::GatherOptions) -> Result<(), String> {
     let text = if crate::import::detect(source).is_some() || crate::import::looks_like_link(source) {
         source.to_owned()
     } else {
@@ -273,12 +333,15 @@ fn import(source: &str, out: &Path) -> Result<(), String> {
             last = line;
         }
     };
-    let got = crate::import::gather(&text, &mut client, &mut progress, &|| false).map_err(|e| e.to_string())?;
+    let got = crate::import::gather(&text, opts, &mut client, &mut progress, &|| false).map_err(|e| e.to_string())?;
     for (n, line) in &got.skipped {
         eprintln!("Skipped line {n}: {line}");
     }
     for name in &got.missing {
         eprintln!("Not found on Scryfall: {name}");
+    }
+    if got.basics_skipped > 0 {
+        eprintln!("Left out {} basic lands.", got.basics_skipped);
     }
     let project = Project { cards: got.entries, ..Project::default() };
     project.save(out).map_err(|e| e.to_string())?;
@@ -287,14 +350,67 @@ fn import(source: &str, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn write_pdf(p: &Project, title: &str, out: &Path) -> Result<(), String> {
-    let bytes = p.sheets_pdf(title, |_, _| {}).map_err(|e| e.to_string())?;
+/// Add the tokens a project's cards make, one of each, and save it.
+fn add_tokens(path: &Path) -> Result<(), String> {
+    let mut p = Project::load(path).map_err(|e| e.to_string())?;
+    let mut client = scryfall::Client::new();
+    let mut progress = |line: String, _: Option<f32>| eprintln!("{line}");
+    let tokens = crate::import::gather_tokens(&p.cards, &mut client, &mut progress, &|| false).map_err(|e| e.to_string())?;
+    if tokens.is_empty() {
+        println!("No tokens to add: the cards make none, or the project has them already.");
+        return Ok(());
+    }
+    let names: Vec<String> = tokens.iter().map(|t| t.name.clone()).collect();
+    p.cards.extend(tokens);
+    p.save(path).map_err(|e| e.to_string())?;
+    println!("Added {} to {}: {}", plural(names.len(), "token"), path.display(), names.join(", "));
+    Ok(())
+}
+
+fn plural(n: usize, what: &str) -> String {
+    if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
+}
+
+fn export_list(p: &Project, format: ListFormat, out: Option<&Path>) -> Result<(), String> {
+    let list = CardList::of(&p.cards);
+    if list.total() == 0 {
+        return Err("The project has no cards from Scryfall to list.".into());
+    }
+    let text = list.render(format);
+    match out {
+        Some(out) => {
+            std::fs::write(out, text).map_err(|e| format!("Couldn't write {}: {e}", out.display()))?;
+            println!("Wrote {} to {} ({}).", plural(list.total() as usize, "card"), out.display(), format.label());
+        }
+        None => print!("{text}"),
+    }
+    if let Some(l) = list.left_out() {
+        eprintln!("{l}");
+    }
+    Ok(())
+}
+
+/// Sheet numbers count from 1 on the command line and from 0 inside.
+fn sheet_number(s: &str) -> Result<usize, String> {
+    s.parse::<usize>().ok().filter(|n| *n >= 1).map(|n| n - 1).ok_or_else(|| "--sheet takes a number, like --sheet 2".to_owned())
+}
+
+fn write_pdf(p: &Project, title: &str, opts: &SheetsOptions, out: &Path) -> Result<(), String> {
+    let bytes = p.sheets_pdf(title, opts, |_, _| {}).map_err(|e| e.to_string())?;
     std::fs::write(out, bytes).map_err(|e| format!("Couldn't write {}: {e}", out.display()))?;
     let l = p.layout().map_err(|e| e.to_string())?;
+    let sheets = match opts.sheet {
+        Some(s) => format!("sheet {}", s + 1),
+        None => plural(l.sheets_needed(p.total_cards()), "sheet"),
+    };
+    let what = match opts.sides {
+        Sides::Fronts => format!("{sheets},"),
+        Sides::Backs => format!("the back of {sheets},"),
+        Sides::Both => format!("{sheets}, each followed by its back;"),
+    };
     println!(
-        "Wrote {} ({} sheets, {} per sheet, {} {}). Print it at 100% (actual size).",
+        "Wrote {} ({what} {} per sheet, {} {}). Print it at 100% (actual size).",
         out.display(),
-        l.sheets_needed(p.total_cards()),
         l.per_page(),
         l.paper.cups_media,
         l.orientation_label()
@@ -305,15 +421,27 @@ fn write_pdf(p: &Project, title: &str, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn print(p: &Project, title: &str) -> Result<(), String> {
+fn print(p: &Project, title: &str, sides: Sides, sheet: Option<usize>) -> Result<(), String> {
+    let settings = Settings::load();
+    let opts = settings.print.sheets_options(sides, sheet)?;
     let dir = std::env::temp_dir().join(format!("mtg-proxy-printer-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let out = dir.join("sheets.pdf");
-    write_pdf(p, title, &out)?;
-    let settings = Settings::load();
+    write_pdf(p, title, &opts, &out)?;
     let l = p.layout().map_err(|e| e.to_string())?;
     let job = printing::print_pdf(&out, &settings.print, l.paper.cups_media, title, 1).map_err(|e| e.to_string())?;
     println!("Sent to the printer as job {job}.");
+    if opts.sides == Sides::Fronts && settings.print.backs.enabled {
+        let turn = match settings.print.backs.flip {
+            pdf::Flip::SideToSide => "side to side",
+            pdf::Flip::TopToBottom => "top to bottom",
+        };
+        let again = match sheet {
+            Some(s) => format!(" --sheet {}", s + 1),
+            None => String::new(),
+        };
+        println!("When it's dry, turn the paper over {turn}, load it again, and run: print PROJECT --backs{again}");
+    }
     Ok(())
 }
 
