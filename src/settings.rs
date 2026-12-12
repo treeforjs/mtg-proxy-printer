@@ -16,6 +16,7 @@ const MAX_RECENT: usize = 8;
 pub struct Settings {
     pub cut: CutSettings,
     pub print: PrintSettings,
+    pub scan: crate::scanner::ScanSettings,
     pub theme: craft_ui::Theme,
     /// Recently opened projects, newest first.
     pub recent: Vec<PathBuf>,

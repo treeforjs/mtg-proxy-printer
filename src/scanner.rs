@@ -8,6 +8,15 @@ use std::process::Command;
 /// Plenty for measuring colour, and quick.
 pub const DPI: u32 = 300;
 
+/// How scans are read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ScanSettings {
+    /// Even out the lamp's light however much it varies over the glass, not only up to
+    /// [`crate::colorcal::MAX_UNEVENNESS`].
+    pub even_any: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scanner {
     /// SANE's name for it, as `scanimage -d` takes it.

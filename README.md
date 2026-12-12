@@ -273,7 +273,9 @@ inks sit differently on different stock.
    together, so the scanner can drift between them.
 4. Choose **Measure**. The app reads the bare paper around the cards to measure the
    scanner lamp's light across the glass, evens it out, and reads every square
-   relative to the paper's white. It fits a curve to each of red, green and blue,
+   relative to the paper's white. Light that varies more than 8% over the glass is
+   left alone, since that much usually means the lid was open or the sheet wasn't
+   flat; tick **Even out the lamp's light, however uneven** to correct any amount. It fits a curve to each of red, green and blue,
    adjusts saturation, and then compares the proxies with the real cards. It reports
    what it found; choose **Use for (paper)** to keep it.
 
@@ -378,9 +380,10 @@ magiccraft color-chart PROJECT OUT.pdf|--print [--cards 1,3,5]
 magiccraft scan OUT.png [--device NAME]
                                     Scan the glass at 300 dpi with the scanner's
                                     automatic adjustments off
-magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run]
+magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run] [--even-any]
                                     Measure the paper's colour from the scans and
-                                    save it for the paper
+                                    save it for the paper. --even-any evens out
+                                    the lamp's light however uneven it is
 magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                     Cut one printed sheet (sheets count from 1)
 magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]

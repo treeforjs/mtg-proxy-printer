@@ -58,6 +58,7 @@ enum Action {
     OpenScan(ScanOf),
     CutReference,
     Measure,
+    EvenAny(bool),
     Apply,
     Close,
 }
@@ -235,13 +236,14 @@ impl App {
         let Some(chart_scan) = m.chart_scan.clone() else { return };
         let cards_scan = m.cards_scan.clone().filter(|_| !record.cards.is_empty());
         let previous = paper.measured.clone();
+        let even_any = self.settings.scan.even_any;
         self.jobs.spawn(ctx, "Measuring", false, move |r| {
             r.progress("Reading the chart", None);
-            let chart = colorcal::read_chart(&colorcal::load_scan(&chart_scan)?, &record)?;
+            let chart = colorcal::read_chart(&colorcal::load_scan(&chart_scan)?, &record, even_any)?;
             let cards = match cards_scan {
                 Some(p) => {
                     r.progress("Reading the real cards", None);
-                    Some(colorcal::read_cards(&colorcal::load_scan(&p)?, &record, &chart)?)
+                    Some(colorcal::read_cards(&colorcal::load_scan(&p)?, &record, &chart, even_any)?)
                 }
                 None => None,
             };
@@ -399,6 +401,20 @@ impl App {
                 }
 
                 step(ui, if chart.as_ref().is_some_and(|c| !c.cards.is_empty()) { "4" } else { "3" }, "Measure", t);
+                let mut even_any = self.settings.scan.even_any;
+                if ui.checkbox(&mut even_any, "Even out the lamp's light, however uneven").changed() {
+                    action = Some(Action::EvenAny(even_any));
+                }
+                muted(
+                    ui,
+                    if even_any {
+                        "Light that varies a lot usually means the lid was open or the sheet wasn't flat; the report says how much there was."
+                    } else {
+                        "Light that varies more than 8% over the glass is left as it is: that much usually means the lid was open or the sheet wasn't flat."
+                    },
+                    t,
+                );
+                ui.add_space(space::SM);
                 ui.add_enabled_ui(chart.is_some() && m.chart_scan.is_some() && !measuring, |ui| {
                     if craft_ui::button_with_icon(ui, Some("gauge"), if measuring { "Measuring\u{2026}" } else { "Measure" }, Variant::Secondary).clicked() {
                         action = Some(Action::Measure);
@@ -477,6 +493,17 @@ impl App {
                 self.measure = Some(m);
                 self.run_measure(ctx);
                 return;
+            }
+            Some(Action::EvenAny(on)) => {
+                self.settings.scan.even_any = on;
+                self.settings_touched(now);
+                // A measurement already made is made again the new way.
+                if m.result.is_some() && !measuring {
+                    m.result = None;
+                    self.measure = Some(m);
+                    self.run_measure(ctx);
+                    return;
+                }
             }
             Some(Action::Apply) => {
                 if let Some(res) = m.result.take() {

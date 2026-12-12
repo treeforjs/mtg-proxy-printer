@@ -44,10 +44,12 @@ Usage:
                                       (numbered as in the project)
   magiccraft scan OUT.png [--device NAME]
                                       Scan the glass at 300 dpi, the same way every time
-  magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run]
+  magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run] [--even-any]
                                       Measure the paper's colour from a scan of the chart,
                                       and of real cards beside the chart's reference card
-                                      (cut out), and save it for the paper
+                                      (cut out), and save it for the paper. The lamp's light
+                                      is evened out when it varies up to 8% over the glass,
+                                      or by any amount with --even-any
   magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                       Cut one printed sheet (sheets count from 1)
   magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
@@ -248,9 +250,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         "measure-color" => {
             let a = Args::parse(&rest, &[]);
-            a.unknown_flags(&["--dry-run"])?;
+            a.unknown_flags(&["--dry-run", "--even-any"])?;
             let chart = Path::new(a.arg(0, "the scan of the colour chart")?);
-            measure_color(chart, a.positional.get(1).map(Path::new), a.flag("--dry-run"))
+            measure_color(chart, a.positional.get(1).map(Path::new), a.flag("--dry-run"), a.flag("--even-any"))
         }
         "cut" => {
             let a = Args::parse(&rest, &["--sheet", "--svg"]);
@@ -598,16 +600,17 @@ fn scan(out: &Path, device: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
-fn measure_color(chart: &Path, cards: Option<&Path>, dry_run: bool) -> Result<(), String> {
+fn measure_color(chart: &Path, cards: Option<&Path>, dry_run: bool, even_any: bool) -> Result<(), String> {
     let mut settings = Settings::load();
+    let even_any = even_any || settings.scan.even_any;
     let paper = &settings.print.paper;
     let record = paper
         .chart
         .clone()
         .ok_or_else(|| format!("No colour chart has been printed on {}. Make one first: magiccraft color-chart PROJECT --print", paper.name))?;
-    let reading = crate::colorcal::read_chart(&crate::colorcal::load_scan(chart)?, &record)?;
+    let reading = crate::colorcal::read_chart(&crate::colorcal::load_scan(chart)?, &record, even_any)?;
     let cards = match cards {
-        Some(path) => Some(crate::colorcal::read_cards(&crate::colorcal::load_scan(path)?, &record, &reading)?),
+        Some(path) => Some(crate::colorcal::read_cards(&crate::colorcal::load_scan(path)?, &record, &reading, even_any)?),
         None => None,
     };
     let m = crate::colorcal::fit(&record, &reading, cards.as_ref(), paper.measured.as_ref(), crate::colorcal::now())?;
