@@ -1,0 +1,390 @@
+//! PDF output: card sheets with registration marks, and the calibration sheet.
+//!
+//! Pages are exactly the paper size and must be printed at 100% ("actual size"): the cutter
+//! measures from the printed registration marks, so any scaling moves every cut.
+
+use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect as PdfRect, Ref, Str, TextStr};
+
+use crate::calibration;
+use crate::cutpaths;
+use crate::images::PreparedImage;
+use crate::layout::{PageLayout, Rect};
+
+/// Points per millimetre.
+const K: f64 = 72.0 / 25.4;
+const FONT: Name<'static> = Name(b"F1");
+const FONT_BOLD: Name<'static> = Name(b"F2");
+
+/// What goes in one card slot.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SlotFill {
+    /// An index into the image list.
+    Image(usize),
+    /// The card's image isn't available: print a labelled placeholder.
+    Missing(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct PdfOptions {
+    pub title: String,
+    /// Thin outlines on the cut lines, for cutting by hand.
+    pub cut_lines: bool,
+    pub footer: bool,
+}
+
+impl Default for PdfOptions {
+    fn default() -> Self {
+        Self { title: "Card proxies".into(), cut_lines: false, footer: true }
+    }
+}
+
+/// Helvetica advance widths (1/1000 em) for ASCII 32–126.
+const HELVETICA: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584,
+    584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667,
+    611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500,
+    722, 500, 500, 500, 334, 260, 334, 584,
+];
+
+/// Width of `s` in mm at `size` points (non-ASCII counts as a wide character).
+pub fn text_width_mm(s: &str, size: f64) -> f64 {
+    let units: u32 = s.chars().map(|c| (c as usize).checked_sub(32).and_then(|i| HELVETICA.get(i)).map_or(667, |w| u32::from(*w))).sum();
+    f64::from(units) / 1000.0 * size / K
+}
+
+/// Helvetica in WinAnsi covers ASCII; replace anything else.
+fn ascii(s: &str) -> Vec<u8> {
+    s.chars()
+        .map(|c| match c {
+            ' '..='~' => c as u8,
+            '×' => b'x',
+            '–' | '—' => b'-',
+            '‘' | '’' => b'\'',
+            '“' | '”' => b'"',
+            _ => b'?',
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Align {
+    Left,
+    Centre,
+    Right,
+}
+
+/// Drawing in millimetres from the top-left corner of the page.
+struct Canvas {
+    c: Content,
+    page_h: f64,
+}
+
+impl Canvas {
+    fn new(page_h: f64) -> Self {
+        Self { c: Content::new(), page_h }
+    }
+
+    fn pt(v: f64) -> f32 {
+        (v * K) as f32
+    }
+
+    fn rect_path(&mut self, r: Rect) {
+        self.c.rect(Self::pt(r.x), Self::pt(self.page_h - r.y2()), Self::pt(r.w), Self::pt(r.h));
+    }
+
+    fn fill_rects(&mut self, rects: &[Rect], gray: f32) {
+        self.c.set_fill_gray(gray);
+        for r in rects {
+            self.rect_path(*r);
+        }
+        self.c.fill_nonzero();
+    }
+
+    fn polyline(&mut self, pts: &[(f64, f64)], width_mm: f64, gray: f32) {
+        let mut it = pts.iter();
+        let Some(&(x0, y0)) = it.next() else { return };
+        self.c.set_stroke_gray(gray).set_line_width(Self::pt(width_mm));
+        self.c.move_to(Self::pt(x0), Self::pt(self.page_h - y0));
+        for &(x, y) in it {
+            self.c.line_to(Self::pt(x), Self::pt(self.page_h - y));
+        }
+        self.c.stroke();
+    }
+
+    fn text(&mut self, x: f64, baseline: f64, size: f64, s: &str, align: Align, bold: bool) {
+        let w = text_width_mm(s, size);
+        let x = match align {
+            Align::Left => x,
+            Align::Centre => x - w / 2.0,
+            Align::Right => x - w,
+        };
+        self.c.set_fill_gray(0.0);
+        self.c.begin_text();
+        self.c.set_font(if bold { FONT_BOLD } else { FONT }, size as f32);
+        self.c.next_line(Self::pt(x), Self::pt(self.page_h - baseline));
+        self.c.show(Str(&ascii(s)));
+        self.c.end_text();
+    }
+
+    fn image(&mut self, name: Name, dest: Rect, clip: Rect) {
+        self.c.save_state();
+        self.rect_path(clip);
+        self.c.clip_nonzero();
+        self.c.end_path();
+        self.c.transform([Self::pt(dest.w), 0.0, 0.0, Self::pt(dest.h), Self::pt(dest.x), Self::pt(self.page_h - dest.y2())]);
+        self.c.x_object(name);
+        self.c.restore_state();
+    }
+}
+
+/// Builds a PDF page by page.
+struct Doc {
+    pdf: Pdf,
+    next: i32,
+    catalog: Ref,
+    tree: Ref,
+    fonts: (Ref, Ref),
+    pages: Vec<Ref>,
+}
+
+impl Doc {
+    fn new(title: &str) -> Self {
+        let mut d = Self { pdf: Pdf::new(), next: 1, catalog: Ref::new(1), tree: Ref::new(1), fonts: (Ref::new(1), Ref::new(1)), pages: Vec::new() };
+        d.catalog = d.alloc();
+        d.tree = d.alloc();
+        d.fonts = (d.alloc(), d.alloc());
+        let info = d.alloc();
+        d.pdf.document_info(info).title(TextStr(title)).producer(TextStr("MTG Proxy Printer"));
+        for (id, name) in [(d.fonts.0, &b"Helvetica"[..]), (d.fonts.1, &b"Helvetica-Bold"[..])] {
+            d.pdf.type1_font(id).base_font(Name(name)).encoding_predefined(Name(b"WinAnsiEncoding"));
+        }
+        d
+    }
+
+    fn alloc(&mut self) -> Ref {
+        let r = Ref::new(self.next);
+        self.next += 1;
+        r
+    }
+
+    fn image(&mut self, img: &PreparedImage) -> Ref {
+        let id = self.alloc();
+        let mut x = self.pdf.image_xobject(id, &img.jpeg);
+        x.filter(Filter::DctDecode);
+        x.width(i32::try_from(img.width).unwrap_or(i32::MAX));
+        x.height(i32::try_from(img.height).unwrap_or(i32::MAX));
+        x.color_space().device_rgb();
+        x.bits_per_component(8);
+        x.finish();
+        id
+    }
+
+    fn page(&mut self, w: f64, h: f64, canvas: Canvas, images: &[(String, Ref)]) {
+        let (page, content) = (self.alloc(), self.alloc());
+        let data = canvas.c.finish();
+        self.pdf.stream(content, &data);
+        let mut p = self.pdf.page(page);
+        p.media_box(PdfRect::new(0.0, 0.0, Canvas::pt(w), Canvas::pt(h)));
+        p.parent(self.tree);
+        p.contents(content);
+        let mut res = p.resources();
+        res.fonts().pair(FONT, self.fonts.0).pair(FONT_BOLD, self.fonts.1);
+        let mut xo = res.x_objects();
+        for (name, r) in images {
+            xo.pair(Name(name.as_bytes()), *r);
+        }
+        xo.finish();
+        res.finish();
+        p.finish();
+        self.pages.push(page);
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        self.pdf.catalog(self.catalog).pages(self.tree);
+        let count = i32::try_from(self.pages.len()).unwrap_or(i32::MAX);
+        self.pdf.pages(self.tree).kids(self.pages.iter().copied()).count(count);
+        self.pdf.finish()
+    }
+}
+
+/// The area printed for a card: full bleed towards the sheet edge, but never more than half the
+/// gap towards a neighbour so adjacent cards don't print over each other.
+pub fn print_cell(layout: &PageLayout, index: usize) -> Option<Rect> {
+    let slot = layout.slots.get(index)?;
+    let inner = layout.bleed.min(layout.gap / 2.0);
+    let side = |outer: bool| if outer { layout.bleed } else { inner };
+    let (l, r) = (side(slot.col == 0), side(slot.col + 1 == layout.cols));
+    let (t, b) = (side(slot.row == 0), side(slot.row + 1 == layout.rows));
+    Some(Rect::new(slot.trim.x - l, slot.trim.y - t, slot.trim.w + l + r, slot.trim.h + t + b))
+}
+
+fn draw_marks(cv: &mut Canvas, layout: &PageLayout) {
+    cv.fill_rects(&layout.marks.rects(), 0.0);
+}
+
+/// A small line of text in the bottom margin, right-aligned, if it clears the cards.
+fn draw_footer(cv: &mut Canvas, layout: &PageLayout, text: &str, printer_margin: f64) {
+    let size = 6.0;
+    let baseline = layout.height - printer_margin.max(2.0) - 0.6;
+    let top = baseline - size / K;
+    let lowest_card = layout.slots.iter().map(|s| s.bleed.y2()).fold(0.0, f64::max);
+    if top < lowest_card + 0.5 {
+        return;
+    }
+    let right = layout.width - printer_margin.max(2.0) - 1.0;
+    // Shrink rather than run into the bottom-left registration bracket.
+    let room = right - (layout.marks.x + layout.marks.length + layout.clearance + 2.0);
+    let w = text_width_mm(text, size);
+    let size = if w > room && w > 0.0 { size * room / w } else { size };
+    if size >= 3.5 {
+        cv.text(right, baseline, size, text, Align::Right, false);
+    }
+}
+
+/// The card sheets. `sheets[i][j]` fills slot `j` of sheet `i`.
+pub fn sheets_pdf(layout: &PageLayout, images: &[PreparedImage], sheets: &[Vec<SlotFill>], printer_margin: f64, opts: &PdfOptions) -> Vec<u8> {
+    let mut doc = Doc::new(&opts.title);
+    let refs: Vec<Ref> = images.iter().map(|img| doc.image(img)).collect();
+    let total = sheets.len();
+    for (n, sheet) in sheets.iter().enumerate() {
+        let mut cv = Canvas::new(layout.height);
+        let mut used: Vec<(String, Ref)> = Vec::new();
+        for (j, fill) in sheet.iter().enumerate() {
+            let (Some(slot), Some(cell)) = (layout.slots.get(j), print_cell(layout, j)) else { continue };
+            match fill {
+                SlotFill::Image(i) => {
+                    let Some(r) = refs.get(*i) else { continue };
+                    let name = format!("Im{i}");
+                    if !used.iter().any(|(n, _)| *n == name) {
+                        used.push((name.clone(), *r));
+                    }
+                    cv.image(Name(name.as_bytes()), slot.bleed, cell);
+                }
+                SlotFill::Missing(card) => {
+                    cv.fill_rects(&[slot.trim], 0.92);
+                    cv.text(slot.trim.x + slot.trim.w / 2.0, slot.trim.y + slot.trim.h / 2.0, 9.0, card, Align::Centre, true);
+                    cv.text(slot.trim.x + slot.trim.w / 2.0, slot.trim.y + slot.trim.h / 2.0 + 5.0, 7.0, "Image missing", Align::Centre, false);
+                }
+            }
+            if opts.cut_lines {
+                cv.polyline(&cutpaths::rounded_rect(slot.trim, layout.corner_radius, 0.0), 0.1, 0.5);
+            }
+        }
+        draw_marks(&mut cv, layout);
+        if opts.footer {
+            let text = format!(
+                "{} - sheet {} of {} - {} {} - print at 100% (actual size)",
+                opts.title,
+                n + 1,
+                total,
+                layout.paper.cups_media,
+                layout.orientation_label()
+            );
+            draw_footer(&mut cv, layout, &text, printer_margin);
+        }
+        doc.page(layout.width, layout.height, cv, &used);
+    }
+    doc.finish()
+}
+
+/// The calibration sheet: registration marks plus five ruler targets (see [`calibration`]).
+pub fn calibration_pdf(layout: &PageLayout, printer_margin: f64) -> Vec<u8> {
+    use calibration::*;
+    let mut doc = Doc::new("Cutter calibration");
+    let mut cv = Canvas::new(layout.height);
+    draw_marks(&mut cv, layout);
+    let centres = target_centres(layout);
+    let line = 0.15;
+    for &(cx, cy) in &centres {
+        // A small cross marks the target's reference point.
+        cv.polyline(&[(cx - 1.0, cy), (cx + 1.0, cy)], line, 0.0);
+        cv.polyline(&[(cx, cy - 1.0), (cx, cy + 1.0)], line, 0.0);
+        for t in ticks() {
+            let major = (t.round() - t).abs() < 1e-9;
+            let len = if major { TICK_LEN_MAJOR_MM } else { TICK_LEN_MM };
+            // X ruler below the centre: vertical ticks, read against a vertical slit.
+            cv.polyline(&[(cx + t, cy + RULER_GAP_MM), (cx + t, cy + RULER_GAP_MM + len)], line, 0.0);
+            // Y ruler right of the centre: horizontal ticks, read against a horizontal slit.
+            cv.polyline(&[(cx + RULER_GAP_MM, cy + t), (cx + RULER_GAP_MM + len, cy + t)], line, 0.0);
+            let even = (t / 2.0).round() * 2.0 == t;
+            if even {
+                let label = format!("{t:+.0}").replace("+0", "0");
+                cv.text(cx + t, cy + SLIT_END_MM + 1.9, 4.0, &label, Align::Centre, false);
+                cv.text(cx + SLIT_END_MM + 0.8, cy + t + 0.5, 4.0, &label, Align::Left, false);
+            }
+        }
+        cv.text(cx - RULER_RANGE_MM - 1.0, cy + RULER_GAP_MM + 2.5, 6.0, "X", Align::Right, true);
+        cv.text(cx + RULER_GAP_MM + 1.5, cy - RULER_RANGE_MM - 1.2, 6.0, "Y", Align::Centre, true);
+    }
+    // Instructions between the two top targets.
+    if let (Some(&(lx, ty)), Some(&(rx, _))) = (centres.first(), centres.get(1)) {
+        let (x0, x1) = (lx + SLIT_END_MM + 8.0, rx - RULER_RANGE_MM - 6.0);
+        let lines = [
+            ("Cutter calibration", true),
+            ("1. Print this page at 100% (actual size), never fit to page.", false),
+            ("2. Put it on the mat with this corner at the top left, load the mat and choose Cut calibration sheet.", false),
+            ("3. At each target, read the tick where the slit crosses the X ruler and the Y ruler. Right and down are positive.", false),
+            ("4. Enter the average readings under Calibration. The app subtracts them from the current offsets.", false),
+        ];
+        let widest = lines.iter().map(|(s, _)| text_width_mm(s, 7.0)).fold(0.0, f64::max);
+        let size = if widest > x1 - x0 && widest > 0.0 { 7.0 * (x1 - x0) / widest } else { 7.0 };
+        for (i, (s, bold)) in lines.iter().enumerate() {
+            let size = if *bold { size * 1.3 } else { size };
+            cv.text(x0, ty + 2.0 + i as f64 * 4.2 * size / 7.0 + if i > 0 { 1.5 } else { 0.0 }, size, s, Align::Left, *bold);
+        }
+    }
+    draw_footer(
+        &mut cv,
+        layout,
+        &format!("Calibration - {} {} - print at 100% (actual size)", layout.paper.cups_media, layout.orientation_label()),
+        printer_margin,
+    );
+    doc.page(layout.width, layout.height, cv, &[]);
+    doc.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::{LayoutSettings, compute_layout};
+
+    fn tiny_jpeg() -> PreparedImage {
+        let img = image::RgbImage::from_pixel(65, 90, image::Rgb([200, 30, 30]));
+        PreparedImage { jpeg: crate::images::encode_jpeg(&img).unwrap(), width: 65, height: 90 }
+    }
+
+    #[test]
+    fn cells_trim_bleed_towards_neighbours() {
+        let s = LayoutSettings { bleed_mm: 3.0, gap_mm: 2.0, ..Default::default() };
+        let l = compute_layout(&s).unwrap();
+        let c = print_cell(&l, 0).unwrap();
+        let t = l.slots[0].trim;
+        assert!((t.x - c.x - 3.0).abs() < 1e-9, "outer edge keeps full bleed");
+        assert!((c.x2() - t.x2() - 1.0).abs() < 1e-9, "inner edge stops at half the gap");
+    }
+
+    #[test]
+    fn sheets_pdf_has_one_page_per_sheet_and_shares_images() {
+        let l = compute_layout(&LayoutSettings::default()).unwrap();
+        let sheets = vec![vec![SlotFill::Image(0); 8], vec![SlotFill::Image(0), SlotFill::Missing("Sol Ring".into())]];
+        let pdf = sheets_pdf(&l, &[tiny_jpeg()], &sheets, 3.0, &PdfOptions { cut_lines: true, ..Default::default() });
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.starts_with("%PDF-"));
+        assert!(text.contains("/Count 2"));
+        assert_eq!(text.matches("/Subtype /Image").count(), 1);
+        assert!(text.contains("/MediaBox [0 0 792 612]"), "letter landscape");
+    }
+
+    #[test]
+    fn calibration_pdf_is_one_page() {
+        let l = compute_layout(&LayoutSettings::default()).unwrap();
+        let pdf = calibration_pdf(&l, 3.0);
+        assert!(String::from_utf8_lossy(&pdf).contains("/Count 1"));
+    }
+
+    #[test]
+    fn text_is_measured_and_made_ascii() {
+        assert!((text_width_mm("Hello", 10.0) - 2.278 * 25.4 / 72.0 * 10.0).abs() < 1e-9);
+        assert_eq!(ascii("12 × 12 – “mat”"), b"12 x 12 - \"mat\"");
+    }
+}

@@ -1,0 +1,182 @@
+//! Background work (looking up cards, building PDFs, printing, cutting, file dialogs), so the
+//! window never freezes. Workers report back through a channel the app drains every frame.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use crate::cutter::{CutterInfo, FoundCutter};
+use crate::printing::Printers;
+use crate::project::CardEntry;
+
+/// What a dialog was opened for, so its answer goes to the right place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DialogPurpose {
+    OpenProject,
+    SaveProject { doc: u64, then_close: bool },
+    AddImages { doc: u64 },
+    ReplaceImage { doc: u64, entry: usize },
+    SavePdf { doc: u64 },
+    SaveCalibrationPdf { doc: u64 },
+}
+
+#[derive(Debug)]
+pub enum Msg {
+    Progress { job: u64, text: String, fraction: Option<f32> },
+    Finished { job: u64 },
+    Failed { job: u64, message: String },
+    CardsFound { doc: u64, entries: Vec<CardEntry>, missing: Vec<String>, skipped: usize },
+    Saved { message: String },
+    Printed { doc: u64, message: String },
+    CutterConnected(CutterInfo),
+    LoadMedia,
+    SheetCut { doc: u64, sheet: Option<usize> },
+    Cutters(Result<Vec<FoundCutter>, String>),
+    Printers(Result<Printers, String>),
+    Dialog { purpose: DialogPurpose, paths: Vec<PathBuf> },
+}
+
+#[derive(Clone, Debug)]
+pub struct Running {
+    pub id: u64,
+    pub label: String,
+    pub text: String,
+    pub fraction: Option<f32>,
+    pub cancel: Arc<AtomicBool>,
+    pub cancellable: bool,
+}
+
+/// The sending half handed to a worker.
+#[derive(Clone)]
+pub struct Reporter {
+    pub job: u64,
+    tx: Sender<Msg>,
+    ctx: egui::Context,
+    pub cancel: Arc<AtomicBool>,
+}
+
+impl Reporter {
+    pub fn send(&self, m: Msg) {
+        let _ = self.tx.send(m);
+        self.ctx.request_repaint();
+    }
+
+    pub fn progress(&self, text: impl Into<String>, fraction: Option<f32>) {
+        self.send(Msg::Progress { job: self.job, text: text.into(), fraction });
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+pub struct Jobs {
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    next: u64,
+    pub running: Vec<Running>,
+}
+
+impl Default for Jobs {
+    fn default() -> Self {
+        let (tx, rx) = channel();
+        Self { tx, rx, next: 1, running: Vec::new() }
+    }
+}
+
+impl Jobs {
+    /// Run `work` on a thread. Its Err becomes a Failed message; Ok a Finished one.
+    pub fn spawn(
+        &mut self,
+        ctx: &egui::Context,
+        label: &str,
+        cancellable: bool,
+        work: impl FnOnce(&Reporter) -> Result<(), String> + Send + 'static,
+    ) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.running.push(Running { id, label: label.to_owned(), text: label.to_owned(), fraction: None, cancel: cancel.clone(), cancellable });
+        let r = Reporter { job: id, tx: self.tx.clone(), ctx: ctx.clone(), cancel };
+        let spawned = std::thread::Builder::new().name(format!("job-{id}")).spawn(move || {
+            let m = match work(&r) {
+                Ok(()) => Msg::Finished { job: r.job },
+                Err(message) => Msg::Failed { job: r.job, message },
+            };
+            r.send(m);
+        });
+        if let Err(e) = spawned {
+            let _ = self.tx.send(Msg::Failed { job: id, message: format!("Couldn't start a background task: {e}") });
+        }
+        id
+    }
+
+    /// Ask a file dialog on a worker thread (the portal call blocks).
+    pub fn dialog(&mut self, ctx: &egui::Context, purpose: DialogPurpose, ask: impl FnOnce() -> Vec<PathBuf> + Send + 'static) {
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        let _ = std::thread::Builder::new().name("file-dialog".into()).spawn(move || {
+            let paths = ask();
+            let _ = tx.send(Msg::Dialog { purpose, paths });
+            ctx.request_repaint();
+        });
+    }
+
+    pub fn is_running(&self, label: &str) -> bool {
+        self.running.iter().any(|r| r.label == label)
+    }
+
+    pub fn cancel(&self, id: u64) {
+        if let Some(r) = self.running.iter().find(|r| r.id == id) {
+            r.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Messages that arrived since the last frame. Progress updates are applied here.
+    pub fn drain(&mut self) -> Vec<Msg> {
+        let mut out = Vec::new();
+        while let Ok(m) = self.rx.try_recv() {
+            match &m {
+                Msg::Progress { job, text, fraction } => {
+                    if let Some(r) = self.running.iter_mut().find(|r| r.id == *job) {
+                        r.text.clone_from(text);
+                        r.fraction = *fraction;
+                    }
+                    continue;
+                }
+                Msg::Finished { job } | Msg::Failed { job, .. } => self.running.retain(|r| r.id != *job),
+                _ => {}
+            }
+            out.push(m);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jobs_report_and_finish() {
+        let ctx = egui::Context::default();
+        let mut jobs = Jobs::default();
+        let id = jobs.spawn(&ctx, "Test", false, |r| {
+            r.progress("Halfway", Some(0.5));
+            r.send(Msg::Saved { message: "ok".into() });
+            Err("broke".into())
+        });
+        let mut got = Vec::new();
+        for _ in 0..200 {
+            got.extend(jobs.drain());
+            if got.iter().any(|m| matches!(m, Msg::Failed { .. })) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(got.iter().any(|m| matches!(m, Msg::Saved { .. })));
+        assert!(got.iter().any(|m| matches!(m, Msg::Failed { job, message } if *job == id && message == "broke")));
+        assert!(jobs.running.is_empty());
+    }
+}

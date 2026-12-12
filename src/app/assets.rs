@@ -1,0 +1,134 @@
+//! Embedded assets: Inter and JetBrains Mono (SIL OFL) and Lucide icons (ISC).
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+use egui::{Color32, FontData, FontDefinitions, FontFamily, Painter, Rect, Vec2};
+
+const ICONS: &[(&str, &[u8])] = &[
+    ("check", include_bytes!("../../assets/icons/check.svg")),
+    ("chevron-down", include_bytes!("../../assets/icons/chevron-down.svg")),
+    ("chevron-left", include_bytes!("../../assets/icons/chevron-left.svg")),
+    ("chevron-right", include_bytes!("../../assets/icons/chevron-right.svg")),
+    ("chevron-up", include_bytes!("../../assets/icons/chevron-up.svg")),
+    ("circle-check", include_bytes!("../../assets/icons/circle-check.svg")),
+    ("circle-help", include_bytes!("../../assets/icons/circle-help.svg")),
+    ("clipboard-paste", include_bytes!("../../assets/icons/clipboard-paste.svg")),
+    ("file-down", include_bytes!("../../assets/icons/file-down.svg")),
+    ("file-output", include_bytes!("../../assets/icons/file-output.svg")),
+    ("file-plus", include_bytes!("../../assets/icons/file-plus.svg")),
+    ("folder-open", include_bytes!("../../assets/icons/folder-open.svg")),
+    ("gauge", include_bytes!("../../assets/icons/gauge.svg")),
+    ("house", include_bytes!("../../assets/icons/house.svg")),
+    ("image", include_bytes!("../../assets/icons/image.svg")),
+    ("image-plus", include_bytes!("../../assets/icons/image-plus.svg")),
+    ("info", include_bytes!("../../assets/icons/info.svg")),
+    ("layers", include_bytes!("../../assets/icons/layers.svg")),
+    ("layout-grid", include_bytes!("../../assets/icons/layout-grid.svg")),
+    ("list", include_bytes!("../../assets/icons/list.svg")),
+    ("maximize", include_bytes!("../../assets/icons/maximize.svg")),
+    ("minus", include_bytes!("../../assets/icons/minus.svg")),
+    ("plus", include_bytes!("../../assets/icons/plus.svg")),
+    ("printer", include_bytes!("../../assets/icons/printer.svg")),
+    ("redo-2", include_bytes!("../../assets/icons/redo-2.svg")),
+    ("replace", include_bytes!("../../assets/icons/replace.svg")),
+    ("rotate-cw", include_bytes!("../../assets/icons/rotate-cw.svg")),
+    ("ruler", include_bytes!("../../assets/icons/ruler.svg")),
+    ("save", include_bytes!("../../assets/icons/save.svg")),
+    ("scan", include_bytes!("../../assets/icons/scan.svg")),
+    ("scissors", include_bytes!("../../assets/icons/scissors.svg")),
+    ("search", include_bytes!("../../assets/icons/search.svg")),
+    ("settings", include_bytes!("../../assets/icons/settings.svg")),
+    ("trash-2", include_bytes!("../../assets/icons/trash-2.svg")),
+    ("triangle-alert", include_bytes!("../../assets/icons/triangle-alert.svg")),
+    ("undo-2", include_bytes!("../../assets/icons/undo-2.svg")),
+    ("x", include_bytes!("../../assets/icons/x.svg")),
+    ("zoom-in", include_bytes!("../../assets/icons/zoom-in.svg")),
+    ("zoom-out", include_bytes!("../../assets/icons/zoom-out.svg")),
+];
+
+const INTER: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
+const INTER_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.ttf");
+const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
+const MONO: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
+
+/// Inter for the UI (with egui's faces behind it for symbols), JetBrains Mono for numbers.
+pub fn fonts() -> FontDefinitions {
+    let mut defs = FontDefinitions::default();
+    for (name, bytes) in [("Inter", INTER), ("Inter-Medium", INTER_MEDIUM), ("Inter-SemiBold", INTER_SEMIBOLD), ("JetBrainsMono", MONO)] {
+        defs.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
+    }
+    let fallback: Vec<String> = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    defs.families.entry(FontFamily::Proportional).or_default().insert(0, "Inter".into());
+    defs.families.entry(FontFamily::Monospace).or_default().insert(0, "JetBrainsMono".into());
+    for (family, face) in [(craft_ui::fonts::MEDIUM, "Inter-Medium"), (craft_ui::fonts::SEMIBOLD, "Inter-SemiBold")] {
+        let stack = defs.families.entry(FontFamily::Name(family.into())).or_default();
+        stack.push(face.into());
+        stack.extend(fallback.iter().cloned());
+    }
+    defs
+}
+
+/// The icons recoloured white so egui can tint them, with a slightly lighter stroke.
+fn white_icons() -> &'static HashMap<&'static str, Arc<[u8]>> {
+    static MAP: OnceLock<HashMap<&'static str, Arc<[u8]>>> = OnceLock::new();
+    MAP.get_or_init(|| {
+        ICONS
+            .iter()
+            .map(|(name, bytes)| {
+                let svg = String::from_utf8_lossy(bytes).replace("currentColor", "#ffffff").replace("stroke-width=\"2\"", "stroke-width=\"1.75\"");
+                (*name, Arc::from(svg.into_bytes().into_boxed_slice()))
+            })
+            .collect()
+    })
+}
+
+#[cfg(test)]
+pub fn has_icon(name: &str) -> bool {
+    white_icons().contains_key(name)
+}
+
+pub fn icon_image(name: &str, size: f32, tint: Color32) -> Option<egui::Image<'static>> {
+    let bytes = white_icons().get(name)?.clone();
+    Some(
+        egui::Image::from_bytes(format!("bytes://icons/{name}.svg"), egui::load::Bytes::Shared(bytes))
+            .fit_to_exact_size(Vec2::splat(size))
+            .tint(tint),
+    )
+}
+
+/// craft-ui's icon painter.
+pub fn paint_icon(painter: &Painter, rect: Rect, name: &str, color: Color32) -> bool {
+    let size = rect.width().min(rect.height()).round().max(1.0);
+    let Some(img) = icon_image(name, size, color) else { return false };
+    match img.load_for_size(painter.ctx(), Vec2::splat(size)) {
+        Ok(egui::load::TexturePoll::Ready { texture }) => {
+            let uv = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            painter.image(texture.id, Rect::from_center_size(rect.center(), Vec2::splat(size)), uv, color);
+            true
+        }
+        // Rasterising: it appears on the next frame.
+        Ok(egui::load::TexturePoll::Pending { .. }) => true,
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_icon_the_app_uses_is_embedded() {
+        for name in super::super::commands::ICONS_USED {
+            assert!(has_icon(name), "missing icon {name}");
+        }
+    }
+
+    #[test]
+    fn fonts_define_the_craft_weights() {
+        let defs = fonts();
+        for f in [craft_ui::fonts::MEDIUM, craft_ui::fonts::SEMIBOLD] {
+            assert!(defs.families.get(&FontFamily::Name(f.into())).is_some_and(|s| !s.is_empty()));
+        }
+    }
+}

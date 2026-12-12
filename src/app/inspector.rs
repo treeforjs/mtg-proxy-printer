@@ -1,0 +1,425 @@
+//! The inspector: what the current step needs, in collapsible sections.
+
+use egui::{Align2, Rect, RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+
+use craft_ui::tokens::{space, type_size};
+use craft_ui::{EmptyState, Tip, Tokens, Variant};
+
+use super::App;
+use super::commands::Mode;
+use super::thumbs::Thumb;
+use crate::cutter::gpgl::Mat;
+use crate::layout::{CARD_SIZES, LayoutSettings, Orientation, PAPER_SIZES};
+use crate::printing::{MEDIA_TYPES, Quality};
+
+const LABEL_W: f32 = 92.0;
+
+/// A labelled row: muted label on the left, the control on the right.
+fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
+        ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, craft_ui::fonts::regular(type_size::BODY), t.text_muted);
+        add(ui)
+    })
+    .inner
+}
+
+fn mm(v: &mut f64, range: std::ops::RangeInclusive<f64>, speed: f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(v).range(range).speed(speed).max_decimals(2).suffix(" mm")
+}
+
+fn note(ui: &mut Ui, text: &str, t: &Tokens) {
+    ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
+}
+
+fn warning(ui: &mut Ui, text: &str, t: &Tokens) {
+    ui.horizontal_top(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+        craft_ui::icons::paint(ui, r, "triangle-alert", t.warning);
+        ui.add(egui::Label::new(RichText::new(text).size(type_size::SMALL).color(t.text)).wrap());
+    });
+}
+
+fn status_line(ui: &mut Ui, icon: &str, colour: egui::Color32, text: &str, t: &Tokens) {
+    ui.horizontal_top(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+        craft_ui::icons::paint(ui, r, icon, colour);
+        ui.add(egui::Label::new(RichText::new(text).size(type_size::BODY).color(t.text)).wrap());
+    });
+}
+
+impl App {
+    pub(super) fn inspector(&mut self, ui: &mut Ui, t: &Tokens) {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.mode {
+            Mode::Cards => self.cards_panel(ui, t),
+            Mode::Print => self.print_panel(ui, t),
+            Mode::Cut => self.cut_panel(ui, t),
+        });
+    }
+
+    fn cards_panel(&mut self, ui: &mut Ui, t: &Tokens) {
+        let now = ui.input(|i| i.time);
+        let Some(doc) = self.docs.get_mut(self.active) else { return };
+        let total = doc.project.total_cards();
+        ui.horizontal(|ui| {
+            craft_ui::panel_header(ui, "Cards");
+            if total > 0 {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let sheets = doc.sheets();
+                    let text = format!("{total} cards, {sheets} {}", if sheets == 1 { "sheet" } else { "sheets" });
+                    ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
+                });
+            }
+        });
+        if doc.project.cards.is_empty() {
+            let e = EmptyState {
+                icon: Some("clipboard-paste"),
+                title: "Start with a deck list",
+                body: "Paste a list like 4 Lightning Bolt and the card images come from Scryfall. You can also drop image files here.",
+                action: None,
+            };
+            craft_ui::empty_state(ui, &e);
+            return;
+        }
+        let row_h = 48.0;
+        let mut select = None;
+        let mut copies: Option<(usize, u32)> = None;
+        let mut remove = None;
+        for (i, card) in doc.project.cards.iter().enumerate() {
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+            let selected = doc.selected == Some(i);
+            if selected {
+                ui.painter().rect_filled(rect, 4.0, t.accent_soft);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(rect, 4.0, t.hover);
+            }
+            if resp.clicked() {
+                select = Some(i);
+            }
+            let thumb_rect = Rect::from_min_size(rect.min + vec2(space::XS, 4.0), vec2(29.0, 40.0));
+            match self.thumbs.get(&card.image) {
+                Thumb::Ready { texture, .. } => {
+                    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    ui.painter().image(texture.id(), thumb_rect, uv, egui::Color32::WHITE);
+                }
+                Thumb::Loading => {
+                    ui.painter().rect_filled(thumb_rect, 2.0, t.hover);
+                }
+                Thumb::Failed => {
+                    ui.painter().rect_stroke(thumb_rect, 2.0, Stroke::new(1.0, t.warning), egui::StrokeKind::Inside);
+                }
+            }
+            let text_left = thumb_rect.right() + space::SM;
+            let controls_w = 104.0;
+            let text_rect = Rect::from_min_max(pos2(text_left, rect.top()), pos2(rect.right() - controls_w, rect.bottom()));
+            let name =
+                ui.painter().layout(card.name.clone(), craft_ui::fonts::medium(ui.ctx(), type_size::BODY), t.text, text_rect.width().max(10.0));
+            let detail = card.printing().unwrap_or_else(|| card.image.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default());
+            let y = rect.center().y - 9.0;
+            ui.painter().with_clip_rect(text_rect).galley(pos2(text_left, y - name.size().y / 2.0 + 2.0), name, t.text);
+            ui.painter().with_clip_rect(text_rect).text(
+                pos2(text_left, y + 10.0),
+                Align2::LEFT_TOP,
+                detail,
+                craft_ui::fonts::regular(type_size::SMALL),
+                t.text_muted,
+            );
+            let controls = Rect::from_min_max(pos2(rect.right() - controls_w, rect.top()), rect.max);
+            ui.scope_builder(UiBuilder::new().max_rect(controls).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                if craft_ui::icon_button(ui, "trash-2", &Tip::new("Remove").shortcut("Del"), false).clicked() {
+                    remove = Some(i);
+                }
+                let mut n = card.copies;
+                let r = ui.add(egui::DragValue::new(&mut n).range(1..=crate::deck::MAX_COPIES).speed(0.1).suffix("×"));
+                if r.changed() {
+                    copies = Some((i, n));
+                }
+                r.on_hover_text("Copies");
+            });
+        }
+        if let Some(i) = select {
+            doc.selected = Some(i);
+            if let Some(s) = doc.sheet_of(i) {
+                doc.sheet = s;
+            }
+        }
+        if let Some((i, n)) = copies {
+            doc.edit_keyed("copies", now, |p| {
+                if let Some(c) = p.cards.get_mut(i) {
+                    c.copies = n;
+                }
+            });
+        }
+        if let Some(i) = remove {
+            self.remove_card(i);
+        }
+        ui.add_space(space::MD);
+        ui.horizontal(|ui| {
+            if craft_ui::button_with_icon(ui, Some("trash-2"), "Remove all", Variant::Ghost).clicked() {
+                self.pending.push("cards.clear".into());
+            }
+        });
+    }
+
+    fn print_panel(&mut self, ui: &mut Ui, t: &Tokens) {
+        let now = ui.input(|i| i.time);
+        craft_ui::panel_header(ui, "Print");
+        let Some(doc) = self.docs.get_mut(self.active) else { return };
+        let mut l: LayoutSettings = doc.project.layout.clone();
+        let mut cut_lines = doc.project.cut_lines;
+        craft_ui::section(ui, "sheet", "Sheet", true, |ui| {
+            row(ui, "Paper", t, |ui| {
+                let current = PAPER_SIZES.iter().find(|p| p.key == l.paper).map_or("Choose", |p| p.label);
+                egui::ComboBox::from_id_salt("paper").selected_text(current).width(170.0).show_ui(ui, |ui| {
+                    for p in PAPER_SIZES {
+                        ui.selectable_value(&mut l.paper, p.key.to_owned(), p.label);
+                    }
+                });
+            });
+            row(ui, "Orientation", t, |ui| {
+                let mut i = Orientation::ALL.iter().position(|o| *o == l.orientation).unwrap_or(0);
+                let labels: Vec<&str> = Orientation::ALL.iter().map(|o| o.label()).collect();
+                if craft_ui::segmented(ui, &mut i, &labels).changed() {
+                    l.orientation = Orientation::ALL.get(i).copied().unwrap_or_default();
+                }
+            });
+            row(ui, "Card size", t, |ui| {
+                let current = CARD_SIZES.iter().find(|c| c.key == l.card).map_or("Choose", |c| c.label);
+                egui::ComboBox::from_id_salt("card").selected_text(current).width(170.0).show_ui(ui, |ui| {
+                    for c in CARD_SIZES {
+                        ui.selectable_value(&mut l.card, c.key.to_owned(), c.label);
+                    }
+                });
+            });
+            row(ui, "Bleed", t, |ui| ui.add(mm(&mut l.bleed_mm, 0.0..=3.0, 0.05)))
+                .on_hover_text("Artwork printed past the cut line, so a slightly off cut never shows white.");
+            row(ui, "Gap", t, |ui| ui.add(mm(&mut l.gap_mm, 0.0..=10.0, 0.05))).on_hover_text("Space between cards.");
+            ui.checkbox(&mut cut_lines, "Print cut lines").on_hover_text("Thin outlines for cutting by hand.");
+        });
+        craft_ui::section(ui, "marks", "Registration marks", false, |ui| {
+            note(ui, "The cutter's sensor finds these marks to line its cuts up with the print.", t);
+            row(ui, "Inset", t, |ui| ui.add(mm(&mut l.reg_inset_mm, 0.0..=30.0, 0.1))).on_hover_text("Distance from the paper edge.");
+            row(ui, "Thickness", t, |ui| ui.add(mm(&mut l.reg_thickness_mm, 0.3..=2.0, 0.01)));
+            row(ui, "Arm length", t, |ui| {
+                let mut auto = l.reg_length_mm <= 0.0;
+                if ui.checkbox(&mut auto, "Auto").changed() {
+                    l.reg_length_mm = if auto { 0.0 } else { doc.layout.as_ref().map_or(20.0, |x| x.marks.length) };
+                }
+                if !auto {
+                    ui.add(mm(&mut l.reg_length_mm, 5.0..=20.0, 0.1));
+                }
+            });
+            row(ui, "Clear space", t, |ui| ui.add(mm(&mut l.reg_clearance_mm, 0.0..=5.0, 0.05))).on_hover_text("White space kept around each mark.");
+            row(ui, "Printer margin", t, |ui| ui.add(mm(&mut l.printer_margin_mm, 0.0..=10.0, 0.05)))
+                .on_hover_text("The edge your printer can't print on.");
+        });
+        if l != doc.project.layout || cut_lines != doc.project.cut_lines {
+            doc.edit_keyed("layout", now, |p| {
+                p.layout = l;
+                p.cut_lines = cut_lines;
+            });
+        }
+        match &doc.layout {
+            Ok(layout) => {
+                ui.add_space(space::XS);
+                let text = format!(
+                    "{} cards per sheet in {}, registration arms {:.1} mm.",
+                    layout.per_page(),
+                    layout.orientation_label(),
+                    layout.marks.length
+                );
+                note(ui, &text, t);
+                for w in &layout.warnings {
+                    warning(ui, w, t);
+                }
+            }
+            Err(e) => warning(ui, &e.0, t),
+        }
+        ui.add_space(space::SM);
+
+        let mut refresh = false;
+        let mut changed = false;
+        let print = &mut self.settings.print;
+        craft_ui::section(ui, "printer", "Printer", true, |ui| {
+            match &self.printers {
+                Some(Ok(p)) => {
+                    row(ui, "Printer", t, |ui| {
+                        let default = p.default.as_deref().map_or("System default".to_owned(), |d| format!("System default ({d})"));
+                        let current = if print.printer.is_empty() { default.clone() } else { print.printer.clone() };
+                        egui::ComboBox::from_id_salt("printer").selected_text(current).width(150.0).show_ui(ui, |ui| {
+                            changed |= ui.selectable_value(&mut print.printer, String::new(), default).changed();
+                            for n in &p.names {
+                                changed |= ui.selectable_value(&mut print.printer, n.clone(), n).changed();
+                            }
+                        });
+                        refresh |= craft_ui::icon_button(ui, "rotate-cw", &Tip::new("Look for printers again"), false).clicked();
+                    });
+                    if p.names.is_empty() {
+                        note(ui, "No printers are set up. Add your Epson in the system's printer settings, then look again.", t);
+                    }
+                }
+                Some(Err(e)) => {
+                    warning(ui, e, t);
+                    refresh |= craft_ui::button_with_icon(ui, Some("rotate-cw"), "Look again", Variant::Secondary).clicked();
+                }
+                None => note(ui, "Looking for printers…", t),
+            }
+            row(ui, "Quality", t, |ui| {
+                let mut i = Quality::ALL.iter().position(|q| *q == print.quality).unwrap_or(0);
+                let labels: Vec<&str> = Quality::ALL.iter().map(|q| q.label()).collect();
+                if craft_ui::segmented(ui, &mut i, &labels).changed() {
+                    print.quality = Quality::ALL.get(i).copied().unwrap_or_default();
+                    changed = true;
+                }
+            });
+            row(ui, "Paper type", t, |ui| {
+                let current = MEDIA_TYPES.iter().find(|m| m.0 == print.media_type).map_or("Printer default", |m| m.1);
+                egui::ComboBox::from_id_salt("media").selected_text(current).width(170.0).show_ui(ui, |ui| {
+                    for (k, label) in MEDIA_TYPES {
+                        changed |= ui.selectable_value(&mut print.media_type, k.to_owned(), label).changed();
+                    }
+                });
+            });
+            note(ui, "Sheets always print at 100%. Scaling would move every cut.", t);
+        });
+        if changed {
+            self.settings_touched(now);
+        }
+        if refresh {
+            self.pending.push("print.refresh".into());
+        }
+    }
+
+    fn cut_panel(&mut self, ui: &mut Ui, t: &Tokens) {
+        let now = ui.input(|i| i.time);
+        craft_ui::panel_header(ui, "Cut");
+        let mut changed = false;
+        let mut refresh = false;
+        craft_ui::section(ui, "cutter", "Cutter", true, |ui| {
+            match (&self.cutters, &self.cutter_info) {
+                _ if self.dry_run => status_line(ui, "info", t.accent, "Dry run: cuts are simulated and nothing is sent to a cutter.", t),
+                (Some(Ok(found)), info) if !found.is_empty() => {
+                    let c = found.first().map(|c| c.label()).unwrap_or_default();
+                    status_line(ui, "circle-check", t.success, &c, t);
+                    if let Some(i) = info {
+                        note(ui, &format!("Firmware {}. {}.", i.firmware, i.tools), t);
+                    }
+                }
+                (Some(Ok(_)), _) => {
+                    status_line(ui, "triangle-alert", t.warning, "No cutter found.", t);
+                    note(ui, "Plug the Cameo in by USB and switch it on. It appears here by itself.", t);
+                }
+                (Some(Err(e)), _) => status_line(ui, "triangle-alert", t.warning, e, t),
+                (None, _) => note(ui, "Looking for the cutter…", t),
+            }
+            ui.horizontal(|ui| {
+                refresh |= craft_ui::button_with_icon(ui, Some("rotate-cw"), "Look again", Variant::Ghost).clicked();
+                ui.checkbox(&mut self.dry_run, "Dry run").on_hover_text("Go through a cut without a cutter, to try the app out.");
+            });
+        });
+        let s = &mut self.settings.cut;
+        craft_ui::section(ui, "blade", "Blade", true, |ui| {
+            row(ui, "Blade", t, |ui| {
+                let mut i = usize::from(!s.autoblade);
+                if craft_ui::segmented(ui, &mut i, &["AutoBlade", "Other"]).changed() {
+                    s.autoblade = i == 0;
+                    changed = true;
+                }
+            });
+            if s.autoblade {
+                changed |= row(ui, "Depth", t, |ui| ui.add(egui::DragValue::new(&mut s.depth).range(1..=10).speed(0.05))).changed();
+            }
+            changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.force).range(1..=33).speed(0.1))).changed();
+            changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(&mut s.speed).range(1..=30).speed(0.1))).changed();
+            changed |= row(ui, "Passes", t, |ui| ui.add(egui::DragValue::new(&mut s.passes).range(1..=5).speed(0.05)))
+                .on_hover_text("Cut each outline more than once for thick card stock.")
+                .changed();
+            row(ui, "Tool holder", t, |ui| {
+                let mut i = if s.tool_holder == 2 { 1 } else { 0 };
+                if craft_ui::segmented(ui, &mut i, &["1", "2"]).changed() {
+                    s.tool_holder = if i == 1 { 2 } else { 1 };
+                    changed = true;
+                }
+            });
+            row(ui, "Mat", t, |ui| {
+                let mut i = Mat::ALL.iter().position(|m| *m == s.mat).unwrap_or(0);
+                if craft_ui::segmented(ui, &mut i, &["12 × 12", "12 × 24", "None"]).changed() {
+                    s.mat = Mat::ALL.get(i).copied().unwrap_or_default();
+                    changed = true;
+                }
+            });
+            note(ui, "Test on a spare sheet first. Card stock usually needs more force and two passes.", t);
+        });
+        craft_ui::section(ui, "calibration", "Calibration", true, |ui| {
+            note(ui, "Moves every cut to match where your printer puts the marks.", t);
+            changed |=
+                row(ui, "Across", t, |ui| ui.add(mm(&mut s.offset_x_mm, -5.0..=5.0, 0.01))).on_hover_text("Positive moves cuts right.").changed();
+            changed |= row(ui, "Down", t, |ui| ui.add(mm(&mut s.offset_y_mm, -5.0..=5.0, 0.01))).on_hover_text("Positive moves cuts down.").changed();
+            ui.add_space(space::XS);
+            note(ui, "To measure them, print the calibration sheet, cut it, and enter where the slits cross the rulers.", t);
+            ui.horizontal_wrapped(|ui| {
+                if craft_ui::button_with_icon(ui, Some("printer"), "Print", Variant::Secondary).on_hover_text("Print calibration sheet").clicked() {
+                    self.pending.push("cut.calibration_print".into());
+                }
+                if craft_ui::button_with_icon(ui, Some("scissors"), "Cut", Variant::Secondary).on_hover_text("Cut calibration sheet").clicked() {
+                    self.pending.push("cut.calibration_cut".into());
+                }
+                if craft_ui::icon_button(ui, "file-down", &Tip::new("Save calibration sheet as PDF"), false).clicked() {
+                    self.pending.push("cut.calibration_pdf".into());
+                }
+            });
+            row(ui, "X reading", t, |ui| ui.add(egui::DragValue::new(&mut self.readings.0).range(-4.0..=4.0).speed(0.05).max_decimals(2)));
+            row(ui, "Y reading", t, |ui| ui.add(egui::DragValue::new(&mut self.readings.1).range(-4.0..=4.0).speed(0.05).max_decimals(2)));
+            ui.add_enabled_ui(self.readings != (0.0, 0.0), |ui| {
+                if craft_ui::button(ui, "Apply readings", Variant::Secondary).clicked() {
+                    self.pending.push("cut.apply_readings".into());
+                }
+            });
+        });
+        craft_ui::section(ui, "advanced", "Advanced", false, |ui| {
+            changed |= row(ui, "Blade offset", t, |ui| ui.add(mm(&mut s.blade_offset_mm, 0.0..=2.0, 0.01)))
+                .on_hover_text("How far the blade tip trails its axis. 0.9 mm suits standard blades.")
+                .changed();
+            changed |= row(ui, "Overcut", t, |ui| ui.add(mm(&mut s.overcut_mm, 0.0..=3.0, 0.05)))
+                .on_hover_text("Keep cutting past the start so every outline closes.")
+                .changed();
+            changed |= ui.checkbox(&mut s.track_enhancing, "Track enhancing").on_hover_text("Grip the mat harder for long or heavy media.").changed();
+        });
+        if changed {
+            self.settings_touched(now);
+        }
+        if refresh {
+            self.pending.push("cut.refresh".into());
+        }
+        let Some(doc) = self.docs.get_mut(self.active) else { return };
+        let sheets = doc.sheets();
+        if sheets > 0 {
+            craft_ui::section(ui, "sheets", "Sheets", true, |ui| {
+                for s in 0..sheets {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), t.control_height()), Sense::click());
+                    if doc.sheet == s {
+                        ui.painter().rect_filled(rect, 4.0, t.accent_soft);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(rect, 4.0, t.hover);
+                    }
+                    let font = craft_ui::fonts::regular(type_size::BODY);
+                    ui.painter().text(
+                        rect.left_center() + vec2(space::SM, 0.0),
+                        Align2::LEFT_CENTER,
+                        format!("Sheet {}", s + 1),
+                        font.clone(),
+                        t.text,
+                    );
+                    if doc.cut.contains(&s) {
+                        let r = Rect::from_center_size(rect.right_center() - vec2(60.0, 0.0), vec2(14.0, 14.0));
+                        craft_ui::icons::paint(ui, r, "check", t.success);
+                        ui.painter().text(r.right_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, "Cut", font, t.text_muted);
+                    }
+                    if resp.clicked() {
+                        doc.sheet = s;
+                    }
+                }
+            });
+        }
+    }
+}

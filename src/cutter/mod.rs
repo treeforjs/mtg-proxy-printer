@@ -1,0 +1,438 @@
+//! Driving the cutter: transports (USB or a dry run), and the print-and-cut job.
+
+pub mod gpgl;
+pub mod usb;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::cutpaths::Path;
+use crate::layout::RegMarks;
+use gpgl::{CutSettings, CutterModel, ETX};
+
+pub use usb::{FoundCutter, UsbTransport, find_cutters};
+
+/// Largest piece of a path stream sent in one go. The cutter's input buffer is small; waiting for
+/// it to finish each piece keeps the USB writes from timing out on long jobs.
+pub const CHUNK_BYTES: usize = 1024;
+const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
+const MEDIA_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Debug)]
+pub enum CutterError {
+    NotFound,
+    PermissionDenied(String),
+    Busy(String),
+    Io(String),
+    /// USB itself isn't available (no /sys/bus/usb, as in some sandboxes).
+    Usb(String),
+    Timeout(&'static str),
+    MarksNotFound(String),
+    NoMedia,
+    Cancelled,
+}
+
+impl std::fmt::Display for CutterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            CutterError::NotFound => f.write_str("No cutter found. Plug the Cameo in by USB and switch it on."),
+            CutterError::PermissionDenied(d) => write!(
+                f,
+                "No permission to use the cutter ({d}). Install the udev rule from the packaging folder, then unplug the cutter and plug it back in."
+            ),
+            CutterError::Busy(d) => write!(f, "The cutter is in use by another program ({d}). Close Silhouette tools or the print queue using it."),
+            CutterError::Io(d) => write!(f, "Lost contact with the cutter: {d}"),
+            CutterError::Usb(d) => write!(f, "Couldn't look for USB devices: {d}"),
+            CutterError::Timeout(what) => write!(f, "The cutter didn't answer while {what}."),
+            CutterError::MarksNotFound(r) => write!(
+                f,
+                "The cutter couldn't find the registration marks{}. Check the sheet is square on the mat, the marks printed dark and nothing covers them.",
+                if r.is_empty() { String::new() } else { format!(" (it answered {r})") }
+            ),
+            CutterError::NoMedia => f.write_str("No mat loaded. Load the mat with the printed sheet and try again."),
+            CutterError::Cancelled => f.write_str("Cutting cancelled."),
+        }
+    }
+}
+
+impl std::error::Error for CutterError {}
+
+/// A byte pipe to the cutter.
+pub trait Transport: Send {
+    fn write(&mut self, data: &[u8]) -> Result<(), CutterError>;
+    /// Whatever bytes arrive within `timeout`; empty if none did.
+    fn read(&mut self, timeout: Duration) -> Result<Vec<u8>, CutterError>;
+    fn model(&self) -> CutterModel;
+    fn description(&self) -> String;
+}
+
+impl<T: Transport + ?Sized> Transport for &mut T {
+    fn write(&mut self, data: &[u8]) -> Result<(), CutterError> {
+        (**self).write(data)
+    }
+
+    fn read(&mut self, timeout: Duration) -> Result<Vec<u8>, CutterError> {
+        (**self).read(timeout)
+    }
+
+    fn model(&self) -> CutterModel {
+        (**self).model()
+    }
+
+    fn description(&self) -> String {
+        (**self).description()
+    }
+}
+
+/// A transport that answers like a happy cutter and records what it was sent.
+pub struct DryRunTransport {
+    model: CutterModel,
+    pending: Vec<u8>,
+    pub sent: Vec<u8>,
+}
+
+impl DryRunTransport {
+    pub fn new() -> Self {
+        Self { model: gpgl::MODELS[0], pending: Vec::new(), sent: Vec::new() }
+    }
+
+    fn reply_to(&mut self, data: &[u8]) {
+        for cmd in data.split(|&b| b == ETX).filter(|c| !c.is_empty()) {
+            let reply: Option<&[u8]> = match cmd {
+                c if c == gpgl::CMD_STATUS => Some(b"0"),
+                c if c == gpgl::CMD_TOOLS => Some(b"2,0"),
+                b"FG" => Some(b"DRY RUN V0.00   "),
+                b"TB71" | b"FA" => Some(b"    0,    0"),
+                c if c.starts_with(b"TB123,") => Some(gpgl::REG_FOUND),
+                _ => None,
+            };
+            if let Some(r) = reply {
+                self.pending.extend_from_slice(r);
+                self.pending.push(ETX);
+            }
+        }
+    }
+}
+
+impl Default for DryRunTransport {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Transport for DryRunTransport {
+    fn write(&mut self, data: &[u8]) -> Result<(), CutterError> {
+        self.sent.extend_from_slice(data);
+        // Escape commands aren't ETX-terminated; answer them directly.
+        if data == gpgl::CMD_STATUS || data == gpgl::CMD_TOOLS {
+            let mut d = data.to_vec();
+            d.push(ETX);
+            self.reply_to(&d);
+        } else {
+            self.reply_to(data);
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, _timeout: Duration) -> Result<Vec<u8>, CutterError> {
+        Ok(std::mem::take(&mut self.pending))
+    }
+
+    fn model(&self) -> CutterModel {
+        self.model
+    }
+
+    fn description(&self) -> String {
+        "Dry run (no cutter)".into()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    Ready,
+    Moving,
+    Unloaded,
+    Other(u8),
+}
+
+/// The cutter's identity, as shown in the status bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CutterInfo {
+    pub model: String,
+    pub firmware: String,
+    pub tools: String,
+    pub connection: String,
+}
+
+/// A connected cutter: command/response handling over a transport.
+pub struct Cameo<T: Transport> {
+    t: T,
+    buf: Vec<u8>,
+}
+
+impl<T: Transport> Cameo<T> {
+    pub fn new(t: T) -> Self {
+        Self { t, buf: Vec::new() }
+    }
+
+    pub fn into_transport(self) -> T {
+        self.t
+    }
+
+    pub fn model(&self) -> CutterModel {
+        self.t.model()
+    }
+
+    pub fn send(&mut self, cmds: &[String]) -> Result<(), CutterError> {
+        self.t.write(&gpgl::encode(cmds))
+    }
+
+    /// One response, without its ETX.
+    fn response(&mut self, timeout: Duration, what: &'static str) -> Result<Vec<u8>, CutterError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(i) = self.buf.iter().position(|&b| b == ETX) {
+                let mut r: Vec<u8> = self.buf.drain(..=i).collect();
+                r.pop();
+                return Ok(r);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(CutterError::Timeout(what));
+            }
+            let got = self.t.read((deadline - now).min(Duration::from_millis(500)))?;
+            self.buf.extend(got);
+        }
+    }
+
+    fn query(&mut self, cmd: &[u8], timeout: Duration, what: &'static str) -> Result<String, CutterError> {
+        self.buf.clear();
+        self.t.write(cmd)?;
+        let r = self.response(timeout, what)?;
+        Ok(String::from_utf8_lossy(&r).into_owned())
+    }
+
+    pub fn status(&mut self) -> Result<Status, CutterError> {
+        let r = self.query(&gpgl::CMD_STATUS, Duration::from_secs(5), "reporting its status")?;
+        Ok(match r.trim().as_bytes() {
+            b"0" => Status::Ready,
+            b"1" => Status::Moving,
+            b"2" => Status::Unloaded,
+            other => Status::Other(other.first().copied().unwrap_or(0)),
+        })
+    }
+
+    /// Reset the cutter and read who it is.
+    pub fn connect(&mut self) -> Result<CutterInfo, CutterError> {
+        self.t.write(&gpgl::CMD_INIT)?;
+        std::thread::sleep(Duration::from_millis(100));
+        // Drop anything left over from an earlier session.
+        let _ = self.t.read(Duration::from_millis(50))?;
+        let firmware = self.query(b"FG\x03", Duration::from_secs(10), "reporting its firmware").map(|s| s.trim().to_owned())?;
+        let model = self.model();
+        let tools = if model.two_tool_holders {
+            let raw = self.query(&gpgl::CMD_TOOLS, Duration::from_secs(2), "reporting its tools").unwrap_or_default();
+            describe_tools(&raw)
+        } else {
+            String::new()
+        };
+        // Sent by the vendor software during start-up; the answers are calibration data we don't need.
+        let _ = self.query(b"TB71\x03", Duration::from_secs(2), "starting up");
+        let _ = self.query(b"FA\x03", Duration::from_secs(2), "starting up");
+        Ok(CutterInfo { model: model.name.to_owned(), firmware, tools, connection: self.t.description() })
+    }
+
+    /// Poll until the cutter is idle with media loaded.
+    pub fn wait_ready(&mut self, timeout: Duration, cancel: &AtomicBool, mut on_unloaded: impl FnMut()) -> Result<(), CutterError> {
+        let deadline = Instant::now() + timeout;
+        let mut told = false;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CutterError::Cancelled);
+            }
+            match self.status()? {
+                Status::Ready => return Ok(()),
+                Status::Unloaded if !told => {
+                    on_unloaded();
+                    told = true;
+                }
+                _ => {}
+            }
+            if Instant::now() >= deadline {
+                return Err(if told { CutterError::NoMedia } else { CutterError::Timeout("finishing its last move") });
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// Lift the tool and go home. Best effort: used after errors too.
+    pub fn home(&mut self) -> Result<(), CutterError> {
+        self.send(&gpgl::home_commands())
+    }
+}
+
+/// "AutoBlade in tool 1" from the tool query's "2,0".
+pub fn describe_tools(raw: &str) -> String {
+    let names: Vec<String> = raw
+        .trim()
+        .split(',')
+        .enumerate()
+        .filter_map(|(i, code)| {
+            let code: u32 = code.trim().parse().ok()?;
+            (code != 0).then(|| format!("{} in tool {}", gpgl::tool_name(code), i + 1))
+        })
+        .collect();
+    if names.is_empty() { "No tool".into() } else { names.join(", ") }
+}
+
+/// Everything needed to cut one sheet.
+#[derive(Clone, Debug)]
+pub struct CutJob {
+    /// Page-coordinate paths (mm). Converted to cutter coordinates by the job.
+    pub paths: Vec<Path>,
+    pub marks: RegMarks,
+    pub settings: CutSettings,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Progress {
+    Connected(CutterInfo),
+    LoadMedia,
+    Registering,
+    /// Bytes sent so far, out of the total.
+    Cutting(usize, usize),
+    Finished,
+}
+
+/// Cut one sheet: set up the mat and blade, read the registration marks, cut, go home.
+pub fn run_job<T: Transport>(transport: T, job: &CutJob, cancel: &AtomicBool, mut progress: impl FnMut(Progress)) -> Result<(), CutterError> {
+    let s = &job.settings;
+    let paths =
+        crate::cutpaths::to_cutter_coords(&job.paths, &job.marks, s.offset_x_mm, s.offset_y_mm).map_err(|e| CutterError::Io(e.to_string()))?;
+    let stream = gpgl::encode(&gpgl::path_commands(&paths));
+
+    let mut c = Cameo::new(transport);
+    let info = c.connect()?;
+    progress(Progress::Connected(info));
+    let result = (|| {
+        c.wait_ready(MEDIA_TIMEOUT, cancel, || progress(Progress::LoadMedia))?;
+        let model = c.model();
+        c.send(&gpgl::mat_commands(s.mat, &model))?;
+        c.send(&gpgl::tool_commands(&model, s))?;
+
+        progress(Progress::Registering);
+        c.buf.clear();
+        c.send(&gpgl::registration_commands(&job.marks))?;
+        let reply = c.response(REGISTRATION_TIMEOUT, "looking for the registration marks").map_err(|e| match e {
+            CutterError::Timeout(_) => CutterError::MarksNotFound(String::new()),
+            e => e,
+        })?;
+        if reply != gpgl::REG_FOUND {
+            return Err(CutterError::MarksNotFound(format!("{:?}", String::from_utf8_lossy(&reply))));
+        }
+
+        let total = stream.len();
+        let mut sent = 0;
+        progress(Progress::Cutting(0, total));
+        for piece in gpgl::chunk(&stream, CHUNK_BYTES) {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CutterError::Cancelled);
+            }
+            c.t.write(piece)?;
+            sent += piece.len();
+            c.wait_ready(Duration::from_secs(120), cancel, || {})?;
+            progress(Progress::Cutting(sent, total));
+        }
+        Ok(())
+    })();
+    // Always lift the blade and park, whatever happened.
+    let homed = c.home();
+    result?;
+    homed?;
+    progress(Progress::Finished);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cutpaths::sheet_cut_paths;
+    use crate::layout::{LayoutSettings, compute_layout};
+
+    fn job() -> CutJob {
+        let l = compute_layout(&LayoutSettings::default()).unwrap();
+        CutJob { paths: sheet_cut_paths(&l, &[0, 1], 1, 1.0), marks: l.marks, settings: CutSettings::default() }
+    }
+
+    struct Recorder(std::sync::Arc<std::sync::Mutex<DryRunTransport>>);
+
+    impl Transport for Recorder {
+        fn write(&mut self, data: &[u8]) -> Result<(), CutterError> {
+            self.0.lock().unwrap().write(data)
+        }
+        fn read(&mut self, t: Duration) -> Result<Vec<u8>, CutterError> {
+            self.0.lock().unwrap().read(t)
+        }
+        fn model(&self) -> CutterModel {
+            gpgl::MODELS[0]
+        }
+        fn description(&self) -> String {
+            "test".into()
+        }
+    }
+
+    #[test]
+    fn dry_run_job_sends_setup_registration_paths_and_home() {
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(DryRunTransport::new()));
+        let mut events = Vec::new();
+        run_job(Recorder(shared.clone()), &job(), &AtomicBool::new(false), |p| events.push(p)).unwrap();
+        let sent = String::from_utf8_lossy(&shared.lock().unwrap().sent).into_owned();
+        let pos = |needle: &str| sent.find(needle).unwrap_or_else(|| panic!("{needle} not sent"));
+        assert!(pos("TG1") < pos("FX30,1"));
+        assert!(pos("FX30,1") < pos("TB123,"));
+        assert!(pos("TB123,") < pos("\x03M"));
+        assert!(sent.ends_with("L0\x03\\0,0\x03M0,0\x03J0\x03FN0\x03TB50,0\x03"));
+        assert!(matches!(events.first(), Some(Progress::Connected(i)) if i.tools == "AutoBlade in tool 1"));
+        assert_eq!(events.last(), Some(&Progress::Finished));
+    }
+
+    #[test]
+    fn cancelling_still_parks_the_blade() {
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(DryRunTransport::new()));
+        let err = run_job(Recorder(shared.clone()), &job(), &AtomicBool::new(true), |_| {}).unwrap_err();
+        assert!(matches!(err, CutterError::Cancelled));
+        let sent = String::from_utf8_lossy(&shared.lock().unwrap().sent).into_owned();
+        assert!(sent.ends_with("TB50,0\x03") && !sent.contains("TB123"));
+    }
+
+    #[test]
+    fn missing_marks_are_reported() {
+        struct NoMarks(DryRunTransport);
+        impl Transport for NoMarks {
+            fn write(&mut self, d: &[u8]) -> Result<(), CutterError> {
+                self.0.write(d)?;
+                if d.windows(6).any(|w| w == b"TB123,") {
+                    self.0.pending = b"    1\x03".to_vec();
+                }
+                Ok(())
+            }
+            fn read(&mut self, t: Duration) -> Result<Vec<u8>, CutterError> {
+                self.0.read(t)
+            }
+            fn model(&self) -> CutterModel {
+                self.0.model()
+            }
+            fn description(&self) -> String {
+                "test".into()
+            }
+        }
+        let err = run_job(NoMarks(DryRunTransport::new()), &job(), &AtomicBool::new(false), |_| {}).unwrap_err();
+        assert!(matches!(err, CutterError::MarksNotFound(_)), "{err}");
+    }
+
+    #[test]
+    fn tools_are_named() {
+        assert_eq!(describe_tools("2,7"), "AutoBlade in tool 1, pen in tool 2");
+        assert_eq!(describe_tools(""), "No tool");
+    }
+}

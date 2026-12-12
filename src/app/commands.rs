@@ -1,0 +1,165 @@
+//! Every command the app can run, with its label, shortcut and icon, for the palette, the
+//! keyboard and the buttons alike.
+
+use egui::{Key, KeyboardShortcut, Modifiers};
+
+/// The three steps of the job, shown as tabs in the top bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Cards,
+    Print,
+    Cut,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 3] = [Mode::Cards, Mode::Print, Mode::Cut];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Mode::Cards => "Cards",
+            Mode::Print => "Print",
+            Mode::Cut => "Cut",
+        }
+    }
+
+    pub fn command(self) -> &'static str {
+        match self {
+            Mode::Cards => "mode.cards",
+            Mode::Print => "mode.print",
+            Mode::Cut => "mode.cut",
+        }
+    }
+}
+
+pub struct Command {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub detail: &'static str,
+    pub keywords: &'static str,
+    pub icon: Option<&'static str>,
+    pub shortcut: Option<KeyboardShortcut>,
+}
+
+const fn cmd(id: &'static str, label: &'static str, detail: &'static str, icon: Option<&'static str>) -> Command {
+    Command { id, label, detail, keywords: "", icon, shortcut: None }
+}
+
+const CMD_SHIFT: Modifiers = Modifiers { alt: false, ctrl: false, shift: true, mac_cmd: false, command: true };
+
+const fn with_key(mut c: Command, modifiers: Modifiers, key: Key) -> Command {
+    c.shortcut = Some(KeyboardShortcut::new(modifiers, key));
+    c
+}
+
+const fn kw(mut c: Command, keywords: &'static str) -> Command {
+    c.keywords = keywords;
+    c
+}
+
+pub const COMMANDS: &[Command] = &[
+    with_key(cmd("file.new", "New project", "File", Some("file-plus")), Modifiers::COMMAND, Key::N),
+    with_key(cmd("file.open", "Open project", "File", Some("folder-open")), Modifiers::COMMAND, Key::O),
+    with_key(cmd("file.save", "Save", "File", Some("save")), Modifiers::COMMAND, Key::S),
+    with_key(cmd("file.save_as", "Save as", "File", None), CMD_SHIFT, Key::S),
+    with_key(kw(cmd("file.export", "Save sheets as PDF", "File", Some("file-down")), "export pdf"), CMD_SHIFT, Key::E),
+    with_key(cmd("file.close", "Close project", "File", Some("x")), Modifiers::COMMAND, Key::W),
+    cmd("app.home", "Home", "View", Some("house")),
+    with_key(cmd("edit.undo", "Undo", "Edit", Some("undo-2")), Modifiers::COMMAND, Key::Z),
+    with_key(cmd("edit.redo", "Redo", "Edit", Some("redo-2")), CMD_SHIFT, Key::Z),
+    cmd("mode.cards", "Cards", "Step 1", Some("layout-grid")),
+    cmd("mode.print", "Print", "Step 2", Some("printer")),
+    cmd("mode.cut", "Cut", "Step 3", Some("scissors")),
+    kw(cmd("cards.add_deck", "Add cards from a deck list", "Cards", Some("clipboard-paste")), "scryfall paste import decklist"),
+    kw(cmd("cards.add_images", "Add card images", "Cards", Some("image-plus")), "files png jpg import"),
+    with_key(kw(cmd("cards.remove", "Remove selected card", "Cards", Some("trash-2")), "delete"), Modifiers::NONE, Key::Delete),
+    cmd("cards.replace_image", "Replace image of selected card", "Cards", Some("replace")),
+    kw(cmd("cards.clear", "Remove all cards", "Cards", Some("trash-2")), "clear empty"),
+    with_key(cmd("sheet.next", "Next sheet", "View", Some("chevron-right")), Modifiers::NONE, Key::PageDown),
+    with_key(cmd("sheet.prev", "Previous sheet", "View", Some("chevron-left")), Modifiers::NONE, Key::PageUp),
+    with_key(cmd("print.print", "Print sheets", "Print", Some("printer")), Modifiers::COMMAND, Key::P),
+    cmd("print.refresh", "Look for printers again", "Print", Some("rotate-cw")),
+    kw(cmd("cut.sheet", "Cut sheet", "Cut", Some("scissors")), "cameo silhouette"),
+    cmd("cut.stop", "Stop cutting", "Cut", Some("x")),
+    kw(cmd("cut.refresh", "Look for the cutter again", "Cut", Some("rotate-cw")), "usb cameo connect"),
+    kw(cmd("cut.calibration_pdf", "Save calibration sheet as PDF", "Cut › Calibration", Some("ruler")), "offset alignment"),
+    kw(cmd("cut.calibration_print", "Print calibration sheet", "Cut › Calibration", Some("printer")), "offset alignment"),
+    kw(cmd("cut.calibration_cut", "Cut calibration sheet", "Cut › Calibration", Some("scissors")), "offset alignment"),
+    with_key(kw(cmd("app.settings", "Settings", "App", Some("settings")), "appearance theme dark light"), Modifiers::COMMAND, Key::Comma),
+    kw(cmd("help.workflow", "How print and cut works", "Help", Some("circle-help")), "guide tutorial steps"),
+];
+
+pub fn find(id: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.id == id)
+}
+
+/// Icons drawn anywhere in the app (checked by a test).
+#[cfg(test)]
+pub const ICONS_USED: &[&str] = &[
+    "search",
+    "chevron-down",
+    "chevron-right",
+    "chevron-left",
+    "plus",
+    "minus",
+    "trash-2",
+    "image-plus",
+    "image",
+    "layers",
+    "printer",
+    "scissors",
+    "settings",
+    "folder-open",
+    "save",
+    "x",
+    "check",
+    "circle-check",
+    "triangle-alert",
+    "info",
+    "house",
+    "file-plus",
+    "file-down",
+    "clipboard-paste",
+    "replace",
+    "ruler",
+    "rotate-cw",
+    "layout-grid",
+    "undo-2",
+    "redo-2",
+    "circle-help",
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_and_shortcuts_are_unique() {
+        for (i, a) in COMMANDS.iter().enumerate() {
+            for b in COMMANDS.iter().skip(i + 1) {
+                assert_ne!(a.id, b.id);
+                if a.shortcut.is_some() {
+                    assert_ne!(a.shortcut, b.shortcut, "{} and {}", a.id, b.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shared_commands_use_the_shared_keys() {
+        for c in COMMANDS {
+            if let Some(shared) = craft_ui::shortcuts::for_command(c.id) {
+                assert_eq!(c.shortcut, Some(shared), "{}", c.id);
+            }
+        }
+    }
+
+    #[test]
+    fn command_icons_are_listed() {
+        for c in COMMANDS {
+            if let Some(i) = c.icon {
+                assert!(ICONS_USED.contains(&i), "{} uses {i}", c.id);
+            }
+        }
+    }
+}

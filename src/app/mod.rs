@@ -1,0 +1,1225 @@
+//! The window: the craft shell (top bar, canvas, inspector, status bar) around the print-and-cut
+//! workflow. Cards → Print → Cut are the three task tabs in the top bar.
+
+mod assets;
+mod canvas;
+mod commands;
+mod dialogs;
+mod doc;
+mod inspector;
+mod jobs;
+mod thumbs;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+use egui::{Rect, Ui, UiBuilder, vec2};
+
+use craft_ui::tokens::{space, type_size};
+use craft_ui::{Palette, PaletteItem, Toast, Toasts, Variant};
+
+use crate::cutter::{self, CutterInfo, DryRunTransport, FoundCutter, Progress, UsbTransport};
+use crate::layout::{PageLayout, compute_layout};
+use crate::printing::{self, Printers};
+use crate::project::{self, CardEntry, Project};
+use crate::settings::Settings;
+use crate::{calibration, deck, pdf, scryfall};
+use commands::{COMMANDS, Mode};
+use doc::Doc;
+use jobs::{DialogPurpose, Jobs, Msg};
+use thumbs::Thumbs;
+
+pub const APP_NAME: &str = "MTG Proxy Printer";
+const APP_ID: &str = "mtg-proxy-printer";
+const TOP_BAR_H: f32 = 48.0;
+const STATUS_H: f32 = 28.0;
+const INSPECTOR_W: f32 = 360.0;
+const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif"];
+
+/// The "Add cards" dialog.
+pub(crate) struct AddDialog {
+    pub doc: u64,
+    pub text: String,
+}
+
+/// Headless screenshots for docs and design review: set MTGPP_SCREENSHOT to a PNG path.
+struct Screenshot {
+    path: PathBuf,
+    frame: u32,
+    requested: bool,
+}
+
+pub struct App {
+    settings: Settings,
+    settings_changed_at: Option<f64>,
+    docs: Vec<Doc>,
+    active: usize,
+    closed: Option<Doc>,
+    next_doc_id: u64,
+    home: bool,
+    mode: Mode,
+    palette: Palette,
+    toasts: Toasts,
+    jobs: Jobs,
+    thumbs: Thumbs,
+    printers: Option<Result<Printers, String>>,
+    cutters: Option<Result<Vec<FoundCutter>, String>>,
+    cutters_checked_at: f64,
+    cutter_info: Option<CutterInfo>,
+    dry_run: bool,
+    add_dialog: Option<AddDialog>,
+    settings_open: bool,
+    help_open: bool,
+    confirm_quit: bool,
+    allow_quit: bool,
+    readings: (f64, f64),
+    previous_offsets: Option<(f64, f64)>,
+    pending: Vec<String>,
+    screenshot: Option<Screenshot>,
+    title: String,
+}
+
+/// Open the window. Returns the process exit code.
+pub fn run(open: Option<PathBuf>) -> i32 {
+    let viewport = egui::ViewportBuilder::default()
+        .with_title(APP_NAME)
+        .with_app_id(APP_ID)
+        .with_inner_size([1280.0, 800.0])
+        .with_min_inner_size([900.0, 560.0]);
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    let result = eframe::run_native(APP_NAME, options, Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, open)))));
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("Couldn't open the window: {e}");
+            1
+        }
+    }
+}
+
+impl App {
+    fn new(ctx: &egui::Context, open: Option<PathBuf>) -> Self {
+        egui_extras::install_image_loaders(ctx);
+        craft_ui::fonts::install(ctx, assets::fonts());
+        craft_ui::icons::set_painter(ctx, assets::paint_icon);
+        let mut settings = Settings::load();
+        if let Some(theme) = std::env::var("MTGPP_APPEARANCE").ok().and_then(|a| craft_ui::Appearance::parse(&a)) {
+            settings.theme.appearance = theme;
+        }
+        let mut app = Self {
+            settings,
+            settings_changed_at: None,
+            docs: Vec::new(),
+            active: 0,
+            closed: None,
+            next_doc_id: 1,
+            home: true,
+            mode: Mode::Cards,
+            palette: Palette::default(),
+            toasts: Toasts::default(),
+            jobs: Jobs::default(),
+            thumbs: Thumbs::new(ctx),
+            printers: None,
+            cutters: None,
+            cutters_checked_at: f64::NEG_INFINITY,
+            cutter_info: None,
+            dry_run: false,
+            add_dialog: None,
+            settings_open: false,
+            help_open: false,
+            confirm_quit: false,
+            allow_quit: false,
+            readings: (0.0, 0.0),
+            previous_offsets: None,
+            pending: Vec::new(),
+            screenshot: std::env::var_os("MTGPP_SCREENSHOT").map(|p| Screenshot { path: p.into(), frame: 0, requested: false }),
+            title: String::new(),
+        };
+        craft_ui::apply(ctx, &app.settings.theme);
+        if let Some(path) = open {
+            app.open_project(&path);
+        }
+        if let Ok(m) = std::env::var("MTGPP_MODE") {
+            app.mode = match m.as_str() {
+                "print" => Mode::Print,
+                "cut" => Mode::Cut,
+                _ => Mode::Cards,
+            };
+        }
+        if std::env::var_os("MTGPP_DRY_RUN").is_some() {
+            app.dry_run = true;
+        }
+        app.refresh_printers(ctx);
+        app.refresh_cutters(ctx, 0.0);
+        app
+    }
+
+    fn doc(&self) -> Option<&Doc> {
+        if self.home { None } else { self.docs.get(self.active) }
+    }
+
+    fn doc_mut(&mut self) -> Option<&mut Doc> {
+        if self.home { None } else { self.docs.get_mut(self.active) }
+    }
+
+    fn doc_by_id(&mut self, id: u64) -> Option<&mut Doc> {
+        self.docs.iter_mut().find(|d| d.id == id)
+    }
+
+    fn new_doc_id(&mut self) -> u64 {
+        let id = self.next_doc_id;
+        self.next_doc_id += 1;
+        id
+    }
+
+    fn add_doc(&mut self, doc: Doc) {
+        self.docs.push(doc);
+        self.active = self.docs.len() - 1;
+        self.home = false;
+    }
+
+    fn new_project(&mut self) {
+        let mut project = Project::default();
+        // New projects start from the last layout used.
+        if let Some(d) = self.docs.get(self.active) {
+            project.layout = d.project.layout.clone();
+        }
+        let id = self.new_doc_id();
+        self.add_doc(Doc::new(id, project, None));
+        self.mode = Mode::Cards;
+    }
+
+    fn open_project(&mut self, path: &Path) {
+        if let Some(i) = self.docs.iter().position(|d| d.path.as_deref() == Some(path)) {
+            self.active = i;
+            self.home = false;
+            return;
+        }
+        let id = self.new_doc_id();
+        match Doc::open(id, path) {
+            Ok(doc) => {
+                self.add_doc(doc);
+                self.settings.add_recent(path.to_path_buf());
+                self.settings_touched(0.0);
+            }
+            Err(e) => self.toasts.push(Toast::error(e.to_string())),
+        }
+    }
+
+    fn settings_touched(&mut self, now: f64) {
+        self.settings_changed_at.get_or_insert(now);
+    }
+
+    fn save_settings_if_due(&mut self, now: f64) {
+        if self.settings_changed_at.is_some_and(|t| now - t > 1.0) {
+            self.settings_changed_at = None;
+            if let Err(e) = self.settings.save() {
+                self.toasts.push(Toast::error(format!("Couldn't save settings: {e}")));
+            }
+        }
+    }
+
+    fn refresh_printers(&mut self, ctx: &egui::Context) {
+        if self.jobs.is_running("Looking for printers") {
+            return;
+        }
+        self.jobs.spawn(ctx, "Looking for printers", false, |r| {
+            r.send(Msg::Printers(printing::list_printers().map_err(|e| e.to_string())));
+            Ok(())
+        });
+    }
+
+    fn refresh_cutters(&mut self, ctx: &egui::Context, now: f64) {
+        if self.jobs.is_running("Looking for the cutter") || self.jobs.is_running("Cutting") {
+            return;
+        }
+        self.cutters_checked_at = now;
+        self.jobs.spawn(ctx, "Looking for the cutter", false, |r| {
+            r.send(Msg::Cutters(cutter::find_cutters().map_err(|e| e.to_string())));
+            Ok(())
+        });
+    }
+
+    /// The layout the calibration sheet uses: the open project's, or Letter.
+    fn calibration_layout(&self) -> Result<PageLayout, String> {
+        let s = self.docs.get(self.active).map(|d| d.project.layout.clone()).unwrap_or_default();
+        compute_layout(&s).map_err(|e| e.0)
+    }
+
+    fn cutting(&self) -> bool {
+        self.jobs.is_running("Cutting")
+    }
+
+    // ---- commands ----
+
+    fn palette_items(&self) -> Vec<PaletteItem> {
+        let has_doc = self.doc().is_some();
+        let has_cards = self.doc().is_some_and(|d| !d.project.cards.is_empty());
+        let mut items: Vec<PaletteItem> = COMMANDS
+            .iter()
+            .map(|c| {
+                let enabled = match c.id {
+                    "file.save" | "file.save_as" | "file.close" | "cards.add_deck" | "cards.add_images" => has_doc,
+                    "file.export" | "print.print" | "cards.clear" => has_cards,
+                    "cut.sheet" => has_cards && !self.cutting(),
+                    "cut.stop" => self.cutting(),
+                    "cards.remove" | "cards.replace_image" => self.doc().is_some_and(|d| d.selected.is_some()),
+                    "edit.undo" => self.doc().is_some_and(Doc::can_undo),
+                    "edit.redo" => self.doc().is_some_and(Doc::can_redo),
+                    "sheet.next" => self.doc().is_some_and(|d| d.sheet + 1 < d.sheets()),
+                    "sheet.prev" => self.doc().is_some_and(|d| d.sheet > 0),
+                    _ => true,
+                };
+                let mut item = PaletteItem::command(c.id, c.label).detail(c.detail).keywords(c.keywords).enabled(enabled);
+                if let Some(i) = c.icon {
+                    item = item.icon(i);
+                }
+                if let Some(s) = c.shortcut {
+                    item = item.shortcut(format_shortcut(&s));
+                }
+                item
+            })
+            .collect();
+        for (i, p) in self.settings.recent.iter().enumerate() {
+            let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            items.push(
+                PaletteItem::command(format!("recent.{i}"), name)
+                    .detail(p.parent().map(|d| d.display().to_string()).unwrap_or_default())
+                    .kind(craft_ui::PaletteItemKind::File),
+            );
+        }
+        items
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return; // typing in a field
+        }
+        for c in COMMANDS {
+            if let Some(s) = c.shortcut
+                && ctx.input_mut(|i| i.consume_shortcut(&s))
+            {
+                self.pending.push(c.id.to_owned());
+            }
+        }
+    }
+
+    fn run(&mut self, ctx: &egui::Context, id: &str) {
+        let now = ctx.input(|i| i.time);
+        match id {
+            "file.new" => self.new_project(),
+            "file.open" => self.jobs.dialog(ctx, DialogPurpose::OpenProject, || {
+                rfd::FileDialog::new().set_title("Open project").add_filter("Proxy project", &[project::EXTENSION]).pick_file().into_iter().collect()
+            }),
+            "file.save" => self.save(ctx, false),
+            "file.save_as" => self.save_as(ctx, false),
+            "file.export" => {
+                if let Some(d) = self.doc().filter(|d| !d.project.cards.is_empty()) {
+                    let (doc, name) = (d.id, format!("{}.pdf", d.title()));
+                    self.jobs.dialog(ctx, DialogPurpose::SavePdf { doc }, move || {
+                        rfd::FileDialog::new()
+                            .set_title("Save sheets as PDF")
+                            .set_file_name(name)
+                            .add_filter("PDF", &["pdf"])
+                            .save_file()
+                            .into_iter()
+                            .collect()
+                    });
+                }
+            }
+            "file.close" => self.close_active(),
+            "file.reopen" => {
+                if let Some(d) = self.closed.take() {
+                    self.add_doc(d);
+                }
+            }
+            "app.home" => self.home = true,
+            "edit.undo" => {
+                if let Some(d) = self.doc_mut() {
+                    d.undo();
+                }
+            }
+            "edit.redo" => {
+                if let Some(d) = self.doc_mut() {
+                    d.redo();
+                }
+            }
+            "mode.cards" | "mode.print" | "mode.cut" => {
+                self.mode = Mode::ALL.into_iter().find(|m| m.command() == id).unwrap_or_default();
+                if self.docs.is_empty() {
+                    self.new_project();
+                }
+                self.home = false;
+                if self.mode == Mode::Cut {
+                    self.refresh_cutters(ctx, now);
+                }
+            }
+            "cards.add_deck" | "cards.add" => {
+                if self.doc().is_none() {
+                    self.new_project();
+                }
+                if let Some(d) = self.doc() {
+                    self.add_dialog = Some(AddDialog { doc: d.id, text: String::new() });
+                }
+            }
+            "cards.add_images" => {
+                if self.doc().is_none() {
+                    self.new_project();
+                }
+                if let Some(doc) = self.doc().map(|d| d.id) {
+                    self.jobs.dialog(ctx, DialogPurpose::AddImages { doc }, || {
+                        rfd::FileDialog::new().set_title("Add card images").add_filter("Images", &IMAGE_EXTENSIONS).pick_files().unwrap_or_default()
+                    });
+                }
+            }
+            "cards.remove" => {
+                if let Some(e) = self.doc().and_then(|d| d.selected) {
+                    self.remove_card(e);
+                }
+            }
+            "cards.replace_image" => {
+                if let Some((doc, entry)) = self.doc().and_then(|d| Some((d.id, d.selected?))) {
+                    self.jobs.dialog(ctx, DialogPurpose::ReplaceImage { doc, entry }, || {
+                        rfd::FileDialog::new()
+                            .set_title("Choose the card image")
+                            .add_filter("Images", &IMAGE_EXTENSIONS)
+                            .pick_file()
+                            .into_iter()
+                            .collect()
+                    });
+                }
+            }
+            "cards.clear" => {
+                if let Some(d) = self.doc_mut().filter(|d| !d.project.cards.is_empty()) {
+                    d.edit(|p| p.cards.clear());
+                    self.toasts.push(Toast::undo("Removed all cards"));
+                }
+            }
+            "sheet.next" => {
+                if let Some(d) = self.doc_mut() {
+                    d.sheet = (d.sheet + 1).min(d.sheets().saturating_sub(1));
+                }
+            }
+            "sheet.prev" => {
+                if let Some(d) = self.doc_mut() {
+                    d.sheet = d.sheet.saturating_sub(1);
+                }
+            }
+            "print.print" => self.print(ctx),
+            "print.refresh" => self.refresh_printers(ctx),
+            "cut.sheet" => self.cut(ctx, false),
+            "cut.calibration_cut" => self.cut(ctx, true),
+            "cut.stop" => {
+                if let Some(r) = self.jobs.running.iter().find(|r| r.label == "Cutting") {
+                    r.cancel.store(true, Ordering::Relaxed);
+                }
+            }
+            "cut.refresh" => self.refresh_cutters(ctx, now),
+            "cut.calibration_pdf" => {
+                let doc = self.doc().map_or(0, |d| d.id);
+                self.jobs.dialog(ctx, DialogPurpose::SaveCalibrationPdf { doc }, || {
+                    rfd::FileDialog::new()
+                        .set_title("Save calibration sheet")
+                        .set_file_name("calibration.pdf")
+                        .add_filter("PDF", &["pdf"])
+                        .save_file()
+                        .into_iter()
+                        .collect()
+                });
+            }
+            "cut.calibration_print" => self.print_calibration(ctx),
+            "cut.apply_readings" => {
+                let current = (self.settings.cut.offset_x_mm, self.settings.cut.offset_y_mm);
+                let (x, y) = calibration::corrected_offsets(current, self.readings);
+                self.previous_offsets = Some(current);
+                self.settings.cut.offset_x_mm = x;
+                self.settings.cut.offset_y_mm = y;
+                self.readings = (0.0, 0.0);
+                self.settings_touched(now);
+                self.toasts.push(Toast::info(format!("Offsets now {x:+.2} mm across, {y:+.2} mm down")).with_action("Undo", "cut.undo_readings"));
+            }
+            "cut.undo_readings" => {
+                if let Some((x, y)) = self.previous_offsets.take() {
+                    self.settings.cut.offset_x_mm = x;
+                    self.settings.cut.offset_y_mm = y;
+                    self.settings_touched(now);
+                }
+            }
+            "app.settings" => self.settings_open = true,
+            "help.workflow" => self.help_open = true,
+            other => {
+                if let Some(i) = other.strip_prefix("recent.").and_then(|i| i.parse::<usize>().ok())
+                    && let Some(p) = self.settings.recent.get(i).cloned()
+                {
+                    self.open_project(&p);
+                }
+            }
+        }
+    }
+
+    fn save(&mut self, ctx: &egui::Context, then_close: bool) {
+        let Some(d) = self.doc_mut() else { return };
+        match d.path.clone() {
+            Some(path) => match d.save_to(&path) {
+                Ok(()) => {
+                    if then_close {
+                        self.close_active();
+                    }
+                }
+                Err(e) => self.toasts.push(Toast::error(e.to_string())),
+            },
+            None => self.save_as(ctx, then_close),
+        }
+    }
+
+    fn save_as(&mut self, ctx: &egui::Context, then_close: bool) {
+        let Some(d) = self.doc() else { return };
+        let (doc, name) = (d.id, format!("{}.{}", d.title(), project::EXTENSION));
+        self.jobs.dialog(ctx, DialogPurpose::SaveProject { doc, then_close }, move || {
+            rfd::FileDialog::new()
+                .set_title("Save project")
+                .set_file_name(name)
+                .add_filter("Proxy project", &[project::EXTENSION])
+                .save_file()
+                .into_iter()
+                .collect()
+        });
+    }
+
+    fn close_active(&mut self) {
+        if self.home || self.active >= self.docs.len() {
+            return;
+        }
+        let d = self.docs.remove(self.active);
+        let msg = if d.dirty { format!("Closed {} without saving", d.title()) } else { format!("Closed {}", d.title()) };
+        self.toasts.push(Toast::info(msg).with_action("Undo", "file.reopen"));
+        self.closed = Some(d);
+        self.active = self.active.min(self.docs.len().saturating_sub(1));
+        if self.docs.is_empty() {
+            self.home = true;
+        }
+    }
+
+    fn remove_card(&mut self, e: usize) {
+        let Some(d) = self.doc_mut() else { return };
+        let name = d.project.cards.get(e).map(|c| c.name.clone()).unwrap_or_default();
+        d.edit(|p| {
+            if e < p.cards.len() {
+                p.cards.remove(e);
+            }
+        });
+        d.selected = None;
+        self.toasts.push(Toast::undo(format!("Removed {name}")));
+    }
+
+    fn add_entries(&mut self, doc: u64, entries: Vec<CardEntry>, now: f64) -> usize {
+        let added: usize = entries.iter().map(|e| e.copies as usize).sum();
+        let Some(d) = self.doc_by_id(doc) else { return 0 };
+        d.edit_keyed("", now, |p| {
+            for e in entries {
+                match p.cards.iter_mut().find(|c| c.image == e.image) {
+                    Some(c) => c.copies = (c.copies + e.copies).min(deck::MAX_COPIES),
+                    None => p.cards.push(e),
+                }
+            }
+        });
+        added
+    }
+
+    fn find_cards(&mut self, ctx: &egui::Context, doc: u64, text: String) {
+        self.jobs.spawn(ctx, "Finding cards", true, move |r| {
+            let parsed = deck::parse(&text);
+            if parsed.cards.is_empty() {
+                return Err("That list has no cards in it. Write one card per line, like 4 Lightning Bolt.".into());
+            }
+            let mut client = scryfall::Client::new();
+            r.progress("Looking up cards on Scryfall", None);
+            let (found, missing) = client
+                .resolve(&parsed.cards, |d, t| r.progress(format!("Looking up cards ({d} of {t})"), Some(d as f32 / t.max(1) as f32 * 0.2)))
+                .map_err(|e| e.to_string())?;
+            let total: usize = found.iter().map(|f| f.faces.len()).sum();
+            let mut entries = Vec::new();
+            let mut done = 0;
+            for f in &found {
+                let Some(line) = parsed.cards.get(f.line) else { continue };
+                for face in &f.faces {
+                    if r.cancelled() {
+                        return Err("Stopped finding cards.".into());
+                    }
+                    r.progress(format!("Downloading {}", face.name), Some(0.2 + 0.8 * done as f32 / total.max(1) as f32));
+                    let image = client.image(face).map_err(|e| e.to_string())?;
+                    entries.push(CardEntry {
+                        name: face.name.clone(),
+                        image,
+                        copies: line.count,
+                        set: Some(face.set.clone()),
+                        number: Some(face.number.clone()),
+                    });
+                    done += 1;
+                }
+            }
+            let missing = missing.iter().filter_map(|i| parsed.cards.get(*i)).map(|l| l.name.clone()).collect();
+            r.send(Msg::CardsFound { doc, entries, missing, skipped: parsed.skipped.len() });
+            Ok(())
+        });
+    }
+
+    fn print(&mut self, ctx: &egui::Context) {
+        let Some(d) = self.doc().filter(|d| !d.project.cards.is_empty()) else { return };
+        let Ok(layout) = &d.layout else { return };
+        let (doc, project, title, sheets) = (d.id, d.project.clone(), d.title(), d.sheets());
+        let (print, media) = (self.settings.print.clone(), layout.paper.cups_media);
+        self.jobs.spawn(ctx, "Printing", false, move |r| {
+            let bytes = project
+                .sheets_pdf(&title, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
+                .map_err(|e| e.to_string())?;
+            let path = temp_pdf(&title, &bytes)?;
+            r.progress("Sending to the printer", None);
+            let job = printing::print_pdf(&path, &print, media, &title, 1).map_err(|e| e.to_string())?;
+            let what = if sheets == 1 { "1 sheet".to_owned() } else { format!("{sheets} sheets") };
+            r.send(Msg::Printed { doc, message: format!("Sent {what} to the printer (job {job}). Let the ink dry before cutting.") });
+            Ok(())
+        });
+    }
+
+    fn print_calibration(&mut self, ctx: &egui::Context) {
+        let layout = match self.calibration_layout() {
+            Ok(l) => l,
+            Err(e) => return self.toasts.push(Toast::error(e)),
+        };
+        let print = self.settings.print.clone();
+        let margin = self.docs.get(self.active).map_or(3.0, |d| d.project.layout.printer_margin_mm);
+        self.jobs.spawn(ctx, "Printing", false, move |r| {
+            let path = temp_pdf("calibration", &pdf::calibration_pdf(&layout, margin))?;
+            let job = printing::print_pdf(&path, &print, layout.paper.cups_media, "Calibration", 1).map_err(|e| e.to_string())?;
+            r.send(Msg::Saved { message: format!("Sent the calibration sheet to the printer (job {job}).") });
+            Ok(())
+        });
+    }
+
+    fn cut(&mut self, ctx: &egui::Context, calibration_sheet: bool) {
+        if self.cutting() {
+            return;
+        }
+        let (doc, sheet, job) = if calibration_sheet {
+            match self.calibration_layout() {
+                Ok(l) => (self.doc().map_or(0, |d| d.id), None, project::calibration_job(&l, &self.settings.cut)),
+                Err(e) => return self.toasts.push(Toast::error(e)),
+            }
+        } else {
+            let Some(d) = self.doc() else { return };
+            match d.project.cut_job(d.sheet, &self.settings.cut) {
+                Ok(j) => (d.id, Some(d.sheet), j),
+                Err(e) => return self.toasts.push(Toast::error(e.to_string())),
+            }
+        };
+        let dry = self.dry_run;
+        let what = sheet.map_or("the calibration sheet".to_owned(), |s| format!("sheet {}", s + 1));
+        self.jobs.spawn(ctx, "Cutting", true, move |r| {
+            let report = |p: Progress| match p {
+                Progress::Connected(info) => r.send(Msg::CutterConnected(info)),
+                Progress::LoadMedia => {
+                    r.progress("Load the mat with the printed sheet", None);
+                    r.send(Msg::LoadMedia);
+                }
+                Progress::Registering => r.progress("Reading the registration marks", None),
+                Progress::Cutting(done, total) => r.progress(format!("Cutting {what}"), Some(done as f32 / total.max(1) as f32)),
+                Progress::Finished => {}
+            };
+            let cancel = r.cancel.clone();
+            let result = if dry {
+                cutter::run_job(DryRunTransport::new(), &job, &cancel, report)
+            } else {
+                let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
+                cutter::run_job(t, &job, &cancel, report)
+            };
+            result.map_err(|e| e.to_string())?;
+            r.send(Msg::SheetCut { doc, sheet });
+            Ok(())
+        });
+    }
+
+    fn handle_messages(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        for m in self.jobs.drain() {
+            match m {
+                Msg::Progress { .. } | Msg::Finished { .. } => {}
+                Msg::Failed { message, .. } => self.toasts.push(Toast::error(message)),
+                Msg::CardsFound { doc, entries, missing, skipped } => {
+                    self.add_dialog = None;
+                    let added = self.add_entries(doc, entries, now);
+                    if added > 0 {
+                        self.toasts.push(Toast::undo(if added == 1 { "Added 1 card".to_owned() } else { format!("Added {added} cards") }));
+                    }
+                    if !missing.is_empty() {
+                        let list = missing.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+                        let more = if missing.len() > 5 { format!(" and {} more", missing.len() - 5) } else { String::new() };
+                        self.toasts.push(Toast::error(format!("Not found on Scryfall: {list}{more}. Check the spelling.")));
+                    } else if skipped > 0 {
+                        self.toasts.push(Toast::info(format!("Skipped {skipped} lines that weren't cards")));
+                    }
+                }
+                Msg::Saved { message } => self.toasts.push(Toast::success(message)),
+                Msg::Printed { doc, message } => {
+                    if let Some(d) = self.doc_by_id(doc) {
+                        d.printed = true;
+                    }
+                    self.toasts.push(Toast::success(message));
+                }
+                Msg::CutterConnected(info) => self.cutter_info = Some(info),
+                Msg::LoadMedia => self.toasts.push(Toast::info("Load the mat with the printed sheet: top-left corner against the guide.")),
+                Msg::SheetCut { doc, sheet } => {
+                    let mut next = None;
+                    if let (Some(s), Some(d)) = (sheet, self.doc_by_id(doc)) {
+                        d.cut.insert(s);
+                        if s + 1 < d.sheets() {
+                            d.sheet = s + 1;
+                            next = Some(s + 2);
+                        }
+                    }
+                    let msg = match (sheet, next) {
+                        (None, _) => "Calibration sheet cut. Read the rulers and enter the readings under Calibration.".to_owned(),
+                        (Some(s), Some(n)) => format!("Sheet {} cut. Unload the mat, then load sheet {n}.", s + 1),
+                        (Some(s), None) => format!("Sheet {} cut. That's every sheet.", s + 1),
+                    };
+                    self.toasts.push(Toast::success(msg));
+                }
+                Msg::Cutters(r) => self.cutters = Some(r),
+                Msg::Printers(r) => self.printers = Some(r),
+                Msg::Dialog { purpose, paths } => self.dialog_answer(ctx, purpose, paths),
+            }
+        }
+    }
+
+    fn dialog_answer(&mut self, ctx: &egui::Context, purpose: DialogPurpose, paths: Vec<PathBuf>) {
+        let now = ctx.input(|i| i.time);
+        let Some(first) = paths.first().cloned() else { return };
+        match purpose {
+            DialogPurpose::OpenProject => self.open_project(&first),
+            DialogPurpose::SaveProject { doc, then_close } => {
+                let path = if first.extension().is_some() { first } else { first.with_extension(project::EXTENSION) };
+                let Some(d) = self.doc_by_id(doc) else { return };
+                match d.save_to(&path) {
+                    Ok(()) => {
+                        self.settings.add_recent(path);
+                        self.settings_touched(now);
+                        if then_close && let Some(i) = self.docs.iter().position(|d| d.id == doc) {
+                            self.active = i;
+                            self.close_active();
+                        }
+                    }
+                    Err(e) => self.toasts.push(Toast::error(e.to_string())),
+                }
+            }
+            DialogPurpose::AddImages { doc } => {
+                let entries: Vec<CardEntry> = paths.iter().map(|p| CardEntry::from_image(p)).collect();
+                let n = self.add_entries(doc, entries, now);
+                self.toasts.push(Toast::undo(if n == 1 { "Added 1 card".to_owned() } else { format!("Added {n} cards") }));
+            }
+            DialogPurpose::ReplaceImage { doc, entry } => {
+                self.thumbs.forget(&first);
+                if let Some(d) = self.doc_by_id(doc) {
+                    d.edit(|p| {
+                        if let Some(c) = p.cards.get_mut(entry) {
+                            c.image = first;
+                        }
+                    });
+                    self.toasts.push(Toast::undo("Replaced the image"));
+                }
+            }
+            DialogPurpose::SavePdf { doc } => {
+                let Some(d) = self.docs.iter().find(|d| d.id == doc) else { return };
+                let (project, title) = (d.project.clone(), d.title());
+                let path = if first.extension().is_some() { first } else { first.with_extension("pdf") };
+                self.jobs.spawn(ctx, "Saving PDF", false, move |r| {
+                    let bytes = project
+                        .sheets_pdf(&title, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
+                        .map_err(|e| e.to_string())?;
+                    std::fs::write(&path, bytes).map_err(|e| format!("Couldn't save {}: {e}", path.display()))?;
+                    r.send(Msg::Saved { message: format!("Saved {}. Print it at 100% (actual size).", file_name(&path)) });
+                    Ok(())
+                });
+            }
+            DialogPurpose::SaveCalibrationPdf { .. } => {
+                let layout = match self.calibration_layout() {
+                    Ok(l) => l,
+                    Err(e) => return self.toasts.push(Toast::error(e)),
+                };
+                let margin = self.docs.get(self.active).map_or(3.0, |d| d.project.layout.printer_margin_mm);
+                let path = if first.extension().is_some() { first } else { first.with_extension("pdf") };
+                match std::fs::write(&path, pdf::calibration_pdf(&layout, margin)) {
+                    Ok(()) => self.toasts.push(Toast::success(format!("Saved {}. Print it at 100% (actual size).", file_name(&path)))),
+                    Err(e) => self.toasts.push(Toast::error(format!("Couldn't save {}: {e}", path.display()))),
+                }
+            }
+        }
+    }
+
+    fn handle_drops(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> =
+            ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        if dropped.is_empty() {
+            return;
+        }
+        let now = ctx.input(|i| i.time);
+        let is_image =
+            |p: &PathBuf| p.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
+        for p in dropped.iter().filter(|p| p.extension().is_some_and(|e| e == project::EXTENSION)) {
+            self.open_project(p);
+        }
+        let images: Vec<CardEntry> = dropped.iter().filter(|p| is_image(p)).map(|p| CardEntry::from_image(p)).collect();
+        if !images.is_empty() {
+            if self.doc().is_none() {
+                self.new_project();
+            }
+            if let Some(doc) = self.doc().map(|d| d.id) {
+                let n = self.add_entries(doc, images, now);
+                self.toasts.push(Toast::undo(if n == 1 { "Added 1 card".to_owned() } else { format!("Added {n} cards") }));
+            }
+        }
+    }
+
+    // ---- the shell ----
+
+    fn top_bar(&mut self, ui: &mut Ui, rect: Rect, t: &craft_ui::Tokens) {
+        let p = ui.painter();
+        p.rect_filled(rect, 0.0, t.surface);
+        p.hline(rect.x_range(), rect.bottom() - 0.5, egui::Stroke::new(1.0, t.divider));
+        ui.scope_builder(UiBuilder::new().max_rect(rect.shrink2(vec2(space::MD, 10.0))), |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = space::XS;
+                let home = craft_ui::button(ui, "Home", if self.home { Variant::Secondary } else { Variant::Ghost });
+                if home.clicked() {
+                    self.home = true;
+                }
+                ui.add_space(space::XS);
+                let mut switch = None;
+                for (i, d) in self.docs.iter().enumerate() {
+                    let label = if d.dirty { format!("{} •", d.title()) } else { d.title() };
+                    let active = !self.home && i == self.active;
+                    if craft_ui::button(ui, &label, if active { Variant::Secondary } else { Variant::Ghost }).clicked() {
+                        switch = Some(i);
+                    }
+                }
+                if let Some(i) = switch {
+                    self.active = i;
+                    self.home = false;
+                }
+                if craft_ui::icon_button(ui, "plus", &craft_ui::Tip::new("New project").shortcut(&shortcut_text("file.new")), false).clicked() {
+                    self.pending.push("file.new".into());
+                }
+                // Centre: the three steps, then the search field.
+                let search_w = 260.0;
+                let steps_w = 3.0 * 72.0;
+                let centre_left = rect.center().x - (steps_w + search_w + space::MD) / 2.0;
+                let gap = centre_left - ui.cursor().left();
+                if gap > 0.0 {
+                    ui.add_space(gap);
+                }
+                if !self.home && !self.docs.is_empty() {
+                    let mut i = Mode::ALL.iter().position(|m| *m == self.mode).unwrap_or(0);
+                    let labels: Vec<&str> = Mode::ALL.iter().map(|m| m.label()).collect();
+                    if craft_ui::segmented(ui, &mut i, &labels).changed() {
+                        self.pending.push(Mode::ALL.get(i).copied().unwrap_or_default().command().into());
+                    }
+                    ui.add_space(space::MD);
+                }
+                if craft_ui::search_trigger(ui, "Search or run a command", search_w).clicked() {
+                    self.palette.open();
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.primary_actions(ui));
+            });
+        });
+    }
+
+    /// The step's main action (right of the top bar), and one secondary beside it.
+    fn primary_actions(&mut self, ui: &mut Ui) {
+        if self.home {
+            return; // Home's own buttons carry its actions
+        }
+        let Some(d) = self.doc() else { return };
+        let has_cards = !d.project.cards.is_empty() && d.layout.is_ok();
+        let sheets = d.sheets();
+        match self.mode {
+            Mode::Cards => {
+                if craft_ui::button_with_icon(ui, Some("plus"), "Add cards", Variant::Primary).clicked() {
+                    self.pending.push("cards.add_deck".into());
+                }
+                if craft_ui::button_with_icon(ui, Some("image-plus"), "Add images", Variant::Secondary).clicked() {
+                    self.pending.push("cards.add_images".into());
+                }
+            }
+            Mode::Print => {
+                let busy = self.jobs.is_running("Printing");
+                let label = if sheets == 1 { "Print 1 sheet".to_owned() } else { format!("Print {sheets} sheets") };
+                ui.add_enabled_ui(has_cards && !busy, |ui| {
+                    if craft_ui::button_with_icon(ui, Some("printer"), &label, Variant::Primary).clicked() {
+                        self.pending.push("print.print".into());
+                    }
+                    if craft_ui::button_with_icon(ui, Some("file-down"), "Save PDF", Variant::Secondary).clicked() {
+                        self.pending.push("file.export".into());
+                    }
+                });
+            }
+            Mode::Cut => {
+                if self.cutting() {
+                    if craft_ui::button_with_icon(ui, Some("x"), "Stop cutting", Variant::Secondary).clicked() {
+                        self.pending.push("cut.stop".into());
+                    }
+                } else {
+                    let label = format!("Cut sheet {}", d.sheet + 1);
+                    ui.add_enabled_ui(has_cards, |ui| {
+                        if craft_ui::button_with_icon(ui, Some("scissors"), &label, Variant::Primary).clicked() {
+                            self.pending.push("cut.sheet".into());
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    fn status_bar(&mut self, ui: &mut Ui, rect: Rect, t: &craft_ui::Tokens) {
+        let p = ui.painter();
+        p.rect_filled(rect, 0.0, t.surface);
+        p.hline(rect.x_range(), rect.top() + 0.5, egui::Stroke::new(1.0, t.divider));
+        let small = |s: &str, c| egui::RichText::new(s).size(type_size::SMALL).color(c);
+        ui.scope_builder(UiBuilder::new().max_rect(rect.shrink2(vec2(space::MD, 0.0))), |ui| {
+            ui.horizontal_centered(|ui| {
+                if let Some(d) = self.doc() {
+                    let cards = d.project.total_cards();
+                    let mut parts = vec![if cards == 1 { "1 card".to_owned() } else { format!("{cards} cards") }];
+                    if let Ok(l) = &d.layout {
+                        let s = d.sheets();
+                        parts.push(if s == 1 { "1 sheet".to_owned() } else { format!("{s} sheets") });
+                        parts.push(format!("{} per sheet", l.per_page()));
+                        parts.push(format!("{} {}", l.paper.cups_media, l.orientation_label()));
+                    }
+                    ui.label(small(&parts.join("   ·   "), t.text_muted));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let cutter = if self.dry_run {
+                        "Dry run, no cutter".to_owned()
+                    } else {
+                        match &self.cutters {
+                            Some(Ok(c)) if !c.is_empty() => c.first().map(|c| format!("{} connected", c.model.name)).unwrap_or_default(),
+                            Some(Ok(_)) => "No cutter".to_owned(),
+                            Some(Err(_)) => "USB unavailable".to_owned(),
+                            None => String::new(),
+                        }
+                    };
+                    ui.label(small(&cutter, t.text_muted));
+                    let visible: Vec<jobs::Running> = self.jobs.running.iter().filter(|r| !r.label.starts_with("Looking for")).cloned().collect();
+                    for r in visible {
+                        ui.add_space(space::LG);
+                        if r.cancellable && craft_ui::button(ui, "Stop", Variant::Ghost).clicked() {
+                            self.jobs.cancel(r.id);
+                        }
+                        match r.fraction {
+                            Some(f) => {
+                                ui.add(egui::ProgressBar::new(f).desired_width(120.0).desired_height(6.0));
+                            }
+                            None => {
+                                ui.add(egui::Spinner::new().size(12.0));
+                            }
+                        }
+                        ui.label(small(&r.text, t.text));
+                    }
+                });
+            });
+        });
+    }
+}
+
+fn shortcut_text(id: &str) -> String {
+    commands::find(id).and_then(|c| c.shortcut).map(|s| format_shortcut(&s)).unwrap_or_default()
+}
+
+/// "Ctrl+S" on Linux; the palette and tooltips use the same text.
+fn format_shortcut(s: &egui::KeyboardShortcut) -> String {
+    let mut parts = Vec::new();
+    if s.modifiers.command || s.modifiers.ctrl {
+        parts.push("Ctrl".to_owned());
+    }
+    if s.modifiers.alt {
+        parts.push("Alt".to_owned());
+    }
+    if s.modifiers.shift {
+        parts.push("Shift".to_owned());
+    }
+    parts.push(s.logical_key.name().to_owned());
+    parts.join("+")
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn temp_pdf(title: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!("{APP_ID}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let safe: String = title.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let path = dir.join(format!("{safe}.pdf"));
+    std::fs::write(&path, bytes).map_err(|e| format!("Couldn't write the print file: {e}"))?;
+    Ok(path)
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let _ = self.settings.save();
+    }
+}
+
+impl App {
+    /// One frame of the whole window.
+    fn draw(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let t = craft_ui::apply(&ctx, &self.settings.theme);
+        let now = ctx.input(|i| i.time);
+        self.thumbs.poll(&ctx);
+        self.handle_messages(&ctx);
+        self.handle_drops(&ctx);
+        self.palette.handle_shortcut(&ctx);
+        if !self.palette.open && self.add_dialog.is_none() {
+            self.handle_shortcuts(&ctx);
+        }
+        // Keep an eye out for the cutter being plugged in while on the Cut step.
+        if !self.home && self.mode == Mode::Cut && now - self.cutters_checked_at > 4.0 {
+            self.refresh_cutters(&ctx, now);
+            ctx.request_repaint_after(std::time::Duration::from_secs(4));
+        }
+
+        let full = ui.max_rect();
+        let top = Rect::from_min_size(full.min, vec2(full.width(), TOP_BAR_H));
+        let status = Rect::from_min_max(egui::pos2(full.left(), full.bottom() - STATUS_H), full.max);
+        self.top_bar(ui, top, &t);
+        self.status_bar(ui, status, &t);
+        let body = Rect::from_min_max(egui::pos2(full.left(), top.bottom()), egui::pos2(full.right(), status.top()));
+        if self.home || self.docs.is_empty() {
+            self.home_view(ui, body, &t);
+        } else {
+            let insp = Rect::from_min_max(egui::pos2(body.right() - INSPECTOR_W, body.top()), body.max);
+            let canvas_rect = Rect::from_min_max(body.min, egui::pos2(insp.left(), body.bottom()));
+            let mode = self.mode;
+            let cut = self.settings.cut.clone();
+            let actions = match self.docs.get(self.active) {
+                Some(doc) => {
+                    ui.scope_builder(UiBuilder::new().max_rect(canvas_rect), |ui| canvas::show(ui, doc, &mut self.thumbs, mode, &cut, &t)).inner
+                }
+                None => Vec::new(),
+            };
+            for a in actions {
+                self.canvas_action(a);
+            }
+            ui.painter().rect_filled(insp, 0.0, t.surface);
+            ui.painter().vline(insp.left() + 0.5, insp.y_range(), egui::Stroke::new(1.0, t.divider));
+            ui.scope_builder(UiBuilder::new().max_rect(insp.shrink2(vec2(space::MD, space::SM))), |ui| self.inspector(ui, &t));
+        }
+
+        self.dialogs(&ctx, &t);
+        if let Some(cmd) = self.toasts.show(&ctx, STATUS_H + space::SM) {
+            self.pending.push(cmd);
+        }
+        let items = self.palette_items();
+        if let Some(cmd) = self.palette.show(&ctx, &items) {
+            self.pending.push(cmd);
+        }
+        for cmd in std::mem::take(&mut self.pending) {
+            self.run(&ctx, &cmd);
+        }
+        self.save_settings_if_due(now);
+        if self.settings_changed_at.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(1100));
+        }
+        let title = match self.doc() {
+            Some(d) => format!("{} – {APP_NAME}", d.title()),
+            None => APP_NAME.to_owned(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+        self.quit_guard(&ctx);
+        self.screenshot_step(&ctx);
+    }
+}
+
+impl App {
+    fn canvas_action(&mut self, a: canvas::Action) {
+        match a {
+            canvas::Action::Select(e) => {
+                if let Some(d) = self.doc_mut() {
+                    d.selected = e;
+                }
+            }
+            canvas::Action::AddCards => self.pending.push("cards.add_deck".into()),
+            canvas::Action::Copies(e, n) => {
+                if let Some(d) = self.doc_mut() {
+                    d.edit(|p| {
+                        if let Some(c) = p.cards.get_mut(e) {
+                            c.copies = n;
+                        }
+                    });
+                }
+            }
+            canvas::Action::Remove(e) => self.remove_card(e),
+            canvas::Action::Replace(e) => {
+                if let Some(d) = self.doc_mut() {
+                    d.selected = Some(e);
+                }
+                self.pending.push("cards.replace_image".into());
+            }
+            canvas::Action::Sheet(s) => {
+                if let Some(d) = self.doc_mut() {
+                    d.sheet = s.min(d.sheets().saturating_sub(1));
+                }
+            }
+        }
+    }
+
+    /// Unsaved projects get one question before the window closes: it can't be undone.
+    fn quit_guard(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_quit && self.docs.iter().any(|d| d.dirty) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_quit = true;
+        }
+    }
+
+    fn screenshot_step(&mut self, ctx: &egui::Context) {
+        let Some(s) = &mut self.screenshot else { return };
+        s.frame += 1;
+        let frame = s.frame;
+        ctx.request_repaint();
+        let wait: u32 = std::env::var("MTGPP_SCREENSHOT_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
+        if frame == 5 {
+            if let Ok(q) = std::env::var("MTGPP_PALETTE") {
+                self.palette.open();
+                self.palette.query = q;
+            }
+            if let Ok(cmd) = std::env::var("MTGPP_COMMAND") {
+                self.pending.push(cmd);
+            }
+            if let (Some(d), Ok(sel)) = (self.docs.get_mut(self.active), std::env::var("MTGPP_SELECT")) {
+                d.selected = sel.parse().ok();
+            }
+        }
+        if frame == 7
+            && let (Some(d), Ok(text)) = (&mut self.add_dialog, std::env::var("MTGPP_DECK"))
+        {
+            d.text = text.replace("\\n", "\n");
+        }
+        let Some(s) = &mut self.screenshot else { return };
+        if s.frame >= wait && !s.requested {
+            s.requested = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+        }
+        let shot = ctx.input(|i| {
+            i.raw.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(img) = shot {
+            let [w, h] = img.size;
+            let rgba: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_array()).collect();
+            if let Some(buf) = image::RgbaImage::from_raw(w as u32, h as u32, rgba) {
+                let _ = buf.save(&s.path);
+            }
+            self.allow_quit = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use craft_ui::Appearance;
+
+    fn demo_project(dir: &Path) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut p = Project::default();
+        for (i, copies) in [3u32, 6, 1].into_iter().enumerate() {
+            let img = dir.join(format!("card{i}.png"));
+            image::RgbaImage::from_pixel(63, 88, image::Rgba([40 * i as u8, 90, 160, 255])).save(&img).unwrap();
+            p.cards.push(CardEntry { copies, ..CardEntry::from_image(&img) });
+        }
+        p.cards.push(CardEntry::from_image(&dir.join("missing.png")));
+        let path = dir.join("demo.mtgproxy");
+        p.save(&path).unwrap();
+        path
+    }
+
+    fn frames(ctx: &egui::Context, app: &mut App, size: egui::Vec2, n: usize) {
+        for _ in 0..n {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+            out.textures_delta.clear();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Every step, dialog and appearance draws without panicking, including in a tiny window,
+    /// with a missing image and a selection.
+    #[test]
+    fn every_view_draws() {
+        let dir = std::env::temp_dir().join(format!("mtgpp-ui-{}", std::process::id()));
+        let project = demo_project(&dir);
+        for appearance in [Appearance::Light, Appearance::Dark, Appearance::HighContrast] {
+            for size in [vec2(1280.0, 800.0), vec2(0.0, 0.0), vec2(300.0, 200.0)] {
+                let ctx = egui::Context::default();
+                let mut app = App::new(&ctx, Some(project.clone()));
+                app.settings.theme.appearance = appearance;
+                app.settings_changed_at = None;
+                frames(&ctx, &mut app, size, 3);
+                for mode in Mode::ALL {
+                    app.mode = mode;
+                    if let Some(d) = app.docs.get_mut(app.active) {
+                        d.selected = Some(1);
+                        d.sheet = 1;
+                    }
+                    frames(&ctx, &mut app, size, 2);
+                }
+                for cmd in ["cards.add_deck", "app.settings", "help.workflow", "app.home", "file.new", "file.close", "file.reopen"] {
+                    app.pending.push(cmd.into());
+                    frames(&ctx, &mut app, size, 2);
+                    app.add_dialog = None;
+                    app.settings_open = false;
+                    app.help_open = false;
+                }
+                app.palette.open();
+                app.confirm_quit = true;
+                frames(&ctx, &mut app, size, 2);
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn editing_through_commands_can_be_undone() {
+        let dir = std::env::temp_dir().join(format!("mtgpp-ui-undo-{}", std::process::id()));
+        let project = demo_project(&dir);
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Some(project));
+        app.settings_changed_at = None;
+        let before = app.docs.first().map(|d| d.project.cards.len());
+        app.canvas_action(canvas::Action::Remove(0));
+        assert_eq!(app.docs.first().map(|d| d.project.cards.len()), before.map(|n| n - 1));
+        app.run(&ctx, "edit.undo");
+        assert_eq!(app.docs.first().map(|d| d.project.cards.len()), before);
+        app.run(&ctx, "file.close");
+        assert!(app.docs.is_empty() && app.home);
+        app.run(&ctx, "file.reopen");
+        assert_eq!(app.docs.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn shortcuts_read_like_linux() {
+        let s = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::E);
+        assert_eq!(format_shortcut(&s), "Ctrl+Shift+E");
+    }
+}

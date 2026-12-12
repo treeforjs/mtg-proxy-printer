@@ -1,0 +1,74 @@
+//! Settings that belong to this computer and its machines rather than to a project:
+//! the printer, the blade and the cutter's calibration. Shared by the app and the command line.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::cutter::gpgl::CutSettings;
+use crate::paths;
+use crate::printing::PrintSettings;
+
+const MAX_RECENT: usize = 8;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Settings {
+    pub cut: CutSettings,
+    pub print: PrintSettings,
+    pub theme: craft_ui::Theme,
+    /// Recently opened projects, newest first.
+    pub recent: Vec<PathBuf>,
+}
+
+impl Settings {
+    pub fn path() -> Option<PathBuf> {
+        paths::config_dir().map(|d| d.join("settings.json"))
+    }
+
+    /// The saved settings, or the defaults if there are none or they can't be read.
+    pub fn load() -> Self {
+        Self::path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let Some(path) = Self::path() else { return Err(std::io::Error::other("HOME isn't set")) };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(tmp, path)
+    }
+
+    pub fn add_recent(&mut self, path: PathBuf) {
+        self.recent.retain(|p| *p != path);
+        self.recent.insert(0, path);
+        self.recent.truncate(MAX_RECENT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_projects_are_unique_and_capped() {
+        let mut s = Settings::default();
+        for i in 0..10 {
+            s.add_recent(PathBuf::from(format!("/p{i}")));
+        }
+        s.add_recent(PathBuf::from("/p5"));
+        assert_eq!(s.recent.len(), MAX_RECENT);
+        assert_eq!(s.recent[0], PathBuf::from("/p5"));
+        assert_eq!(s.recent.iter().filter(|p| p.as_path() == std::path::Path::new("/p5")).count(), 1);
+    }
+
+    #[test]
+    fn old_or_partial_files_still_load() {
+        let s: Settings = serde_json::from_str(r#"{"cut":{"force":12}}"#).unwrap();
+        assert_eq!(s.cut.force, 12);
+        assert_eq!(s.cut.speed, CutSettings::default().speed);
+    }
+}
