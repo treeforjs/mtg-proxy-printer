@@ -8,6 +8,7 @@ mod dialogs;
 mod doc;
 mod inspector;
 mod jobs;
+mod measure;
 mod printings;
 mod search;
 mod thumbs;
@@ -27,7 +28,7 @@ use crate::pdf::{Flip, Sides};
 use crate::printing::{self, Printers};
 use crate::project::{self, CardEntry, Project};
 use crate::settings::Settings;
-use crate::{calibration, deck, images, import, pdf, scryfall};
+use crate::{calibration, deck, import, pdf, scryfall};
 use commands::{COMMANDS, Mode};
 use doc::Doc;
 use jobs::{DialogPurpose, Jobs, Msg};
@@ -66,6 +67,10 @@ pub struct App {
     reprint_doc: Option<u64>,
     /// The export card list dialog is open.
     export_open: bool,
+    /// The colour measurement dialog, when it's open.
+    measure: Option<measure::Measure>,
+    /// The paper last removed, to bring back.
+    removed_paper: Option<printing::Paper>,
     home: bool,
     mode: Mode,
     palette: Palette,
@@ -110,6 +115,8 @@ enum CutKind {
     Calibration,
     /// One card outline on blank paper, with no marks: for trying the cutter and blade.
     Test,
+    /// The reference card of the colour chart, found by the chart's registration marks.
+    Reference,
 }
 
 /// Open the window. Returns the process exit code.
@@ -158,6 +165,8 @@ impl App {
             next_doc_id: 1,
             reprint_doc: None,
             export_open: false,
+            measure: None,
+            removed_paper: None,
             home: true,
             mode: Mode::Cards,
             palette: Palette::default(),
@@ -316,7 +325,10 @@ impl App {
                     "cards.export_list" => has_cards,
                     "print.sheet" | "print.color_test" => has_cards,
                     "print.backs" | "print.backs_sheet" => has_cards && self.settings.print.backs.enabled,
-                    "print.reset_color" => !self.settings.print.color.is_identity(),
+                    "print.reset_color" => !self.settings.print.paper.color.sliders_at_zero(),
+                    "print.forget_measurement" => self.settings.print.paper.color.measured.is_some(),
+                    "print.remove_paper" => !self.settings.print.papers.is_empty(),
+                    "print.restore_paper" => self.removed_paper.is_some(),
                     "cut.stop" => self.cutting(),
                     "cards.remove" | "cards.replace_image" | "cards.reprint" => self.doc().is_some_and(|d| d.selected.is_some()),
                     "cards.open_reprints" => self.reprint_doc.is_some_and(|id| self.docs.iter().any(|d| d.id == id)),
@@ -500,11 +512,48 @@ impl App {
             "print.backs_sheet" => self.print(ctx, Sides::Backs, true),
             "print.color_test" => self.print_color_test(ctx),
             "print.reset_color" => {
-                if !self.settings.print.color.is_identity() {
-                    self.settings.print.color = images::ColorAdjust::default();
+                let c = &mut self.settings.print.paper.color;
+                if !c.sliders_at_zero() {
+                    (c.brightness, c.contrast, c.saturation) = (0, 0, 0);
+                    let kept = if c.measured.is_some() { " The measurement is kept." } else { "" };
                     self.settings_touched(now);
-                    self.toasts.push(Toast::info("Colour settings reset: cards print as they are."));
+                    self.toasts.push(Toast::info(format!("Brightness, contrast and saturation set back to 0.{kept}")));
                 }
+            }
+            "print.measure" => self.open_measure(ctx),
+            "print.forget_measurement" => {
+                let p = &mut self.settings.print.paper;
+                if p.color.measured.is_some() {
+                    p.color.measured = None;
+                    p.measured = None;
+                    let name = p.name.clone();
+                    self.settings_touched(now);
+                    self.toasts.push(Toast::info(format!("Forgot the measured colour for {name}.")));
+                }
+            }
+            "print.remove_paper" => {
+                let old = self.settings.print.paper.clone();
+                if self.settings.print.remove_paper() {
+                    let now_in = self.settings.print.paper.name.clone();
+                    self.toasts.push(
+                        Toast::info(format!("Forgot {}. {now_in} is in the printer now.", old.name)).with_action("Undo", "print.restore_paper"),
+                    );
+                    self.removed_paper = Some(old);
+                    self.settings_touched(now);
+                }
+            }
+            "print.restore_paper" => {
+                if let Some(p) = self.removed_paper.take() {
+                    let print = &mut self.settings.print;
+                    let current = std::mem::replace(&mut print.paper, p);
+                    print.papers.push(current);
+                    self.settings_touched(now);
+                }
+            }
+            "print.add_paper" => {
+                let name = self.settings.print.add_paper();
+                self.settings_touched(now);
+                self.toasts.push(Toast::info(format!("Added {name}. Name it and set its paper type in the Print panel.")));
             }
             "print.back_image" => self.jobs.dialog(ctx, DialogPurpose::BackImage, || {
                 rfd::FileDialog::new().set_title("Choose a card back image").add_filter("Images", &IMAGE_EXTENSIONS).pick_file().into_iter().collect()
@@ -789,7 +838,9 @@ impl App {
         let (project, media, print) = (d.project.clone(), layout.paper.cups_media, self.settings.print.clone());
         self.jobs.spawn(ctx, "Printing", false, move |r| {
             let bytes = project
-                .color_test_pdf(entry, print.color, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
+                .color_test_pdf(entry, print.paper.color, |d, t| {
+                    r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32))
+                })
                 .map_err(|e| e.to_string())?;
             let path = temp_pdf("colour-test", &bytes)?;
             r.progress("Sending to the printer", None);
@@ -834,6 +885,10 @@ impl App {
                 };
                 (self.doc().map_or(0, |d| d.id), None, job)
             }
+            CutKind::Reference => match measure::reference_cut(self) {
+                Ok(j) => (self.doc().map_or(0, |d| d.id), None, j),
+                Err(e) => return self.toasts.push(Toast::error(e)),
+            },
             CutKind::Sheet => {
                 let Some(d) = self.doc() else { return };
                 match d.project.cut_job(d.sheet, &self.settings.cut) {
@@ -846,6 +901,7 @@ impl App {
         let test = kind == CutKind::Test;
         let what = match (kind, sheet) {
             (CutKind::Test, _) => "the test card".to_owned(),
+            (CutKind::Reference, _) => "the reference card".to_owned(),
             (_, Some(s)) => format!("sheet {}", s + 1),
             (_, None) => "the calibration sheet".to_owned(),
         };
@@ -868,7 +924,13 @@ impl App {
                 cutter::run_job(t, &job, &cancel, report)
             };
             result.map_err(|e| e.to_string())?;
-            r.send(if test { Msg::TestCut } else { Msg::SheetCut { doc, sheet } });
+            r.send(match kind {
+                CutKind::Test => Msg::TestCut,
+                CutKind::Reference => {
+                    Msg::Saved { message: "Reference card cut out. Lay it on the scanner glass with your real cards, a little apart.".into() }
+                }
+                _ => Msg::SheetCut { doc, sheet },
+            });
             Ok(())
         });
     }
@@ -993,6 +1055,13 @@ impl App {
                 }
                 Msg::Cutters(r) => self.cutters = Some(r),
                 Msg::Printers(r) => self.printers = Some(r),
+                Msg::Scanners(r) => self.scanners_found(r),
+                Msg::Scanned { of, path } => self.scanned(of, path),
+                Msg::Measured(m) => self.measured(*m),
+                Msg::ChartMade { record, paper, message } => {
+                    self.chart_made(record, &paper, now);
+                    self.toasts.push(Toast::success(message));
+                }
                 Msg::Dialog { purpose, paths } => self.dialog_answer(ctx, purpose, paths),
             }
         }
@@ -1059,6 +1128,8 @@ impl App {
                     Err(e) => self.toasts.push(Toast::error(format!("Couldn't save {}: {e}", path.display()))),
                 }
             }
+            DialogPurpose::SaveChartPdf => self.save_chart_to(ctx, first),
+            DialogPurpose::OpenScan(of) => self.scanned(of, first),
             DialogPurpose::BackImage => {
                 self.settings.print.backs.image = Some(first);
                 self.settings.print.backs.enabled = true;
@@ -1460,6 +1531,13 @@ impl App {
             if let Ok(cmd) = std::env::var("MTGPP_COMMAND") {
                 self.pending.push(cmd);
             }
+            // Scans of a colour chart (and of real cards), "CHART[,CARDS]".
+            if let Ok(s) = std::env::var("MTGPP_MEASURE_SCANS") {
+                let mut parts = s.split(',').map(PathBuf::from);
+                if let Some(chart) = parts.next() {
+                    self.measure_scans(ctx, chart, parts.next());
+                }
+            }
             // Calibration readings, "X,Y" per target separated by spaces.
             if let Ok(r) = std::env::var("MTGPP_READINGS") {
                 for (slot, pair) in self.readings.iter_mut().zip(r.split_whitespace()) {
@@ -1644,7 +1722,7 @@ mod tests {
                 app.export_open = false;
                 // Card backs of your own and a colour change, in the Print panel.
                 app.settings.print.backs = printing::BackSettings { enabled: true, image: Some("/backs/mine.png".into()), ..Default::default() };
-                app.settings.print.color.brightness = 10;
+                app.settings.print.paper.color.brightness = 10;
                 app.mode = Mode::Print;
                 frames(&ctx, &mut app, size, 2);
                 app.mode = Mode::Cards;

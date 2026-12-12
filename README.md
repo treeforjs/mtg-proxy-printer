@@ -35,9 +35,16 @@ out with rounded corners. No Silhouette Studio, no Windows.
   brackets) are drawn clear of the cards, and their size adapts to the sheet.
 - **Print** through CUPS at exactly 100% (`print-scaling=none`), with a choice of
   quality and paper type. You can also save the sheets as a PDF.
+- **Papers**: each paper or card stock you use keeps its own paper type and colour
+  settings, so switching stock is one choice in the Print panel.
+- **Measure colour with a scanner.** Print a colour chart, with proxies of cards you
+  own, and scan it next to the real cards. The app measures how the printer prints on
+  that paper and corrects each colour channel to match. Every reading is taken
+  against the bare paper under the scanner's own lamp, so neither the lamp's light
+  nor the paper's tint ends up in the correction.
 - **Card backs** go on the other side of each sheet: the standard Magic back, or an
-  image of your own. **Colour settings** and a colour test sheet make up for an
-  inkjet that prints darker than the screen.
+  image of your own. Brightness, contrast and saturation settings and a colour test
+  sheet adjust colour by eye too.
 - **Reprint** a card that printed or cut badly: it goes on a Reprints sheet of its
   own, to print and cut with the next batch.
 - **Cut** each printed sheet on the Cameo over USB. The cutter finds the marks, cuts
@@ -80,6 +87,11 @@ glossy or laminated paper, which can confuse the cutter's optical sensor.
   `cups` on Fedora and Arch
 - `xdg-desktop-portal` (file dialogs), already present on GNOME and KDE desktops
 - OpenGL graphics (Mesa), on X11 or Wayland
+- Optional, to scan from the app: SANE's `scanimage` (`sane-utils` on Debian and
+  Ubuntu, `sane-backends` on Fedora and Arch) and a driver for your scanner. Many
+  network scanners work with `sane-airscan`; Epson also publishes a Linux driver
+  (Epson Scan 2). `scanimage -L` should list the scanner. Without SANE you can still
+  open scans made another way.
 
 ### 3. Build and install
 
@@ -211,6 +223,9 @@ sheet to change its copies or printing, replace its image or remove it.
 
 - Pick the paper size and printer. Leave the registration marks at their defaults
   unless the cutter has trouble finding them.
+- Under **Printer › Paper**, pick the paper you're loading. Use **+** to add a paper
+  or card stock, give it a name and set its paper type; each paper keeps its own
+  colour settings and measurement.
 - Load card stock and choose **Print sheets** (Ctrl+P), or *Print this sheet* from
   the command palette.
 - Sheets always print at 100%: never "fit to page", because scaling moves every cut.
@@ -239,6 +254,32 @@ the right numbers, select a card with plenty of colour and choose **Colour test*
 It prints that card in every slot of one sheet, each labelled with its settings:
 brightness goes up by 10 across a row and saturation by 15 down each row, and card 2
 is how cards print now. Enter the numbers of the one that looks best.
+
+**Measure colour (with a scanner).** For colour you can measure rather than judge,
+choose **Measure…** under **Colour**. Measure once for each paper you print on:
+inks sit differently on different stock.
+
+1. **Print the colour chart.** Tick a few cards in the project that you own a real
+   copy of: the same printing, not foil, with plenty of colour between them. The
+   chart is one sheet with a reference card of colour squares, a check card printed
+   with the paper's current settings, and a proxy of each ticked card.
+2. **Scan the chart** once the ink is dry: the whole sheet on the glass, printed side
+   down, lid closed. Scanning from the app turns off the scanner's automatic
+   brightness and contrast, so every scan is made the same way. If you scan another
+   way, turn those off and choose **Open a scan…**.
+3. **Scan the cards.** Choose **Cut it out** to cut the reference card from the chart
+   with the Cameo (or cut it with scissors along its frame). Lay it on the glass with
+   your real cards, any way up, and scan again. The reference card ties the two scans
+   together, so the scanner can drift between them.
+4. Choose **Measure**. The app reads the bare paper around the cards to measure the
+   scanner lamp's light across the glass, evens it out, and reads every square
+   relative to the paper's white. It fits a curve to each of red, green and blue,
+   adjusts saturation, and then compares the proxies with the real cards. It reports
+   what it found; choose **Use for (paper)** to keep it.
+
+Brightness, contrast and saturation still work on top of a measurement, for taste.
+**Forget** drops the measurement. The chart and the result are kept with the paper,
+so you can come back and scan later.
 
 **Reprints.** If a card prints or cuts badly, select it and choose **Reprint** on
 the bar under it. A copy goes into a project called *Reprints* (the message offers
@@ -329,6 +370,17 @@ magiccraft print PROJECT [--backs] [--sheet N]
                                     backs, after turning the printed sheets over
 magiccraft color-test PROJECT OUT.pdf [--card N]
                                     Write a colour test sheet of card N
+magiccraft papers [NAME]            List your papers, or put the one named in the
+                                    printer
+magiccraft color-chart PROJECT OUT.pdf|--print [--cards 1,3,5]
+                                    Make a colour chart for the paper in the
+                                    printer, with proxies of cards you own
+magiccraft scan OUT.png [--device NAME]
+                                    Scan the glass at 300 dpi with the scanner's
+                                    automatic adjustments off
+magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run]
+                                    Measure the paper's colour from the scans and
+                                    save it for the paper
 magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                     Cut one printed sheet (sheets count from 1)
 magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
@@ -351,6 +403,11 @@ cutting.
 | Projects | `*.mtgproxy` (JSON). Images beside the project are stored as relative paths |
 | Settings | `~/.config/magiccraft/settings.json` |
 | Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |
+| Scans made in the app | `~/.local/share/magiccraft/scans/` |
+
+Files from before the app was renamed, under `mtg-proxy-printer`, are moved over the
+first time it runs, and projects that point at the old folders still find their
+images.
 
 ## Troubleshooting
 
@@ -376,6 +433,14 @@ error grows across the sheet by more than a few tenths of a millimetre, the prin
 is probably scaling: check the print dialog and the driver's settings for any "fit"
 or "borderless expansion" option. Calibration corrects up to 2% of stretch; more
 than that is refused, because it's a setting to fix rather than an error to measure.
+
+**"No scanner found."** Run `scanimage -L`. If it lists nothing, install a driver
+for the scanner (see Install) and check that it's switched on and connected. The app
+looks again when you choose the refresh button in the Measure dialog.
+
+**The measurement says the paper read at the top of the scale.** The scanner is
+brightening its scans. Scan from the app, or turn off the automatic adjustments in
+the software you scan with.
 
 **A deck link doesn't work.** Check that the deck is public or unlisted. If the site
 turned the app away, use the site's export to copy the list as text and paste that.

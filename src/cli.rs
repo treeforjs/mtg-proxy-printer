@@ -37,6 +37,17 @@ Usage:
   magiccraft color-test PROJECT OUT.pdf [--card N]
                                       Write one sheet of a card at different
                                       brightness and saturation, to pick a colour
+  magiccraft papers [NAME]            List your papers, or put the one named in the printer
+  magiccraft color-chart PROJECT OUT.pdf|--print [--cards 1,3,5]
+                                      Make a colour chart for the paper in the printer,
+                                      with proxies of the cards you own a real copy of
+                                      (numbered as in the project)
+  magiccraft scan OUT.png [--device NAME]
+                                      Scan the glass at 300 dpi, the same way every time
+  magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run]
+                                      Measure the paper's colour from a scan of the chart,
+                                      and of real cards beside the chart's reference card
+                                      (cut out), and save it for the paper
   magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                       Cut one printed sheet (sheets count from 1)
   magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
@@ -64,6 +75,10 @@ pub fn is_command(args: &[String]) -> bool {
                 | "pdf"
                 | "print"
                 | "color-test"
+                | "papers"
+                | "color-chart"
+                | "scan"
+                | "measure-color"
                 | "cut"
                 | "test-cut"
                 | "calibration-pdf"
@@ -196,11 +211,46 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 Some(n) => n.parse::<usize>().ok().filter(|n| *n >= 1).ok_or_else(|| "--card takes a number, like --card 3".to_owned())? - 1,
                 None => 0,
             };
-            let color = Settings::load().print.color;
+            let color = Settings::load().print.paper.color;
             let bytes = p.color_test_pdf(card, color, |_, _| {}).map_err(|e| e.to_string())?;
             std::fs::write(&out, bytes).map_err(|e| format!("Couldn't write {}: {e}", out.display()))?;
             println!("Wrote {}. Print it at 100%, pick the card that looks best, and set those numbers in the app's Print panel.", out.display());
             Ok(())
+        }
+        "papers" => {
+            let a = Args::parse(&rest, &[]);
+            a.unknown_flags(&[])?;
+            papers(a.positional.first().map(String::as_str))
+        }
+        "color-chart" => {
+            let a = Args::parse(&rest, &["--cards"]);
+            a.unknown_flags(&["--print"])?;
+            let path = Path::new(a.arg(0, "the project")?);
+            let p = Project::load(path).map_err(|e| e.to_string())?;
+            let entries = match a.value("--cards") {
+                Some(list) => list
+                    .split(',')
+                    .map(|n| n.trim().parse::<usize>().ok().filter(|n| *n >= 1).map(|n| n - 1))
+                    .collect::<Option<Vec<usize>>>()
+                    .ok_or_else(|| "--cards takes card numbers, like --cards 1,3,5".to_owned())?,
+                None => Vec::new(),
+            };
+            let out = a.positional.get(1).map(PathBuf::from);
+            if out.is_none() && !a.flag("--print") {
+                return Err(format!("Give a PDF to write, or --print.\n\n{USAGE}"));
+            }
+            color_chart(&p, &entries, out.as_deref())
+        }
+        "scan" => {
+            let a = Args::parse(&rest, &["--device"]);
+            a.unknown_flags(&[])?;
+            scan(Path::new(a.arg(0, "the PNG to write")?), a.value("--device"))
+        }
+        "measure-color" => {
+            let a = Args::parse(&rest, &[]);
+            a.unknown_flags(&["--dry-run"])?;
+            let chart = Path::new(a.arg(0, "the scan of the colour chart")?);
+            measure_color(chart, a.positional.get(1).map(Path::new), a.flag("--dry-run"))
         }
         "cut" => {
             let a = Args::parse(&rest, &["--sheet", "--svg"]);
@@ -471,6 +521,110 @@ fn cut(job: &CutJob, dry_run: bool) -> Result<(), String> {
         cutter::run_job(t, job, &cancel, report)
     };
     result.map_err(|e| e.to_string())
+}
+
+fn paper_line(p: &crate::printing::Paper) -> String {
+    // `describe` ends with "measured" when the curves are in use; say when.
+    let when = match (&p.measured, p.color.measured.is_some()) {
+        (Some(m), true) => format!(" {}", crate::colorcal::date_label(m.at)),
+        (Some(m), false) => format!("; last measured {}, not in use", crate::colorcal::date_label(m.at)),
+        (None, _) => String::new(),
+    };
+    format!("{} ({}; colour: {}{when})", p.name, p.media_label(), p.color.describe())
+}
+
+fn papers(switch_to: Option<&str>) -> Result<(), String> {
+    let mut settings = Settings::load();
+    if let Some(name) = switch_to {
+        if name != settings.print.paper.name && !settings.print.switch_paper(name) {
+            let names = settings.print.paper_names().join(", ");
+            return Err(format!("There's no paper called {name}. Your papers: {names}."));
+        }
+        settings.save().map_err(|e| format!("Couldn't save the settings: {e}"))?;
+    }
+    println!("In the printer: {}", paper_line(&settings.print.paper));
+    let mut others: Vec<&crate::printing::Paper> = settings.print.papers.iter().collect();
+    others.sort_by_key(|p| p.name.to_lowercase());
+    for p in others {
+        println!("  {}", paper_line(p));
+    }
+    Ok(())
+}
+
+fn color_chart(p: &Project, entries: &[usize], out: Option<&Path>) -> Result<(), String> {
+    let mut settings = Settings::load();
+    let record = crate::colorcal::chart_for(p, entries, settings.print.paper.color)?;
+    let bytes = crate::colorcal::chart_pdf(&record)?;
+    let paper = settings.print.paper.name.clone();
+    match out {
+        Some(out) => {
+            std::fs::write(out, &bytes).map_err(|e| format!("Couldn't write {}: {e}", out.display()))?;
+            println!("Wrote {}. Print it at 100% on {paper}, with the printer set as for cards.", out.display());
+        }
+        None => {
+            let layout = record.page()?;
+            let path = std::env::temp_dir().join(format!("magiccraft-colour-chart-{}.pdf", std::process::id()));
+            std::fs::write(&path, &bytes).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+            let job = printing::print_pdf(&path, &settings.print, layout.paper.cups_media, "Colour chart", 1).map_err(|e| e.to_string())?;
+            println!("Sent the colour chart to the printer (job {job}), on {paper}.");
+        }
+    }
+    let real = record.cards.len();
+    settings.print.paper.chart = Some(record);
+    settings.save().map_err(|e| format!("Couldn't save the settings: {e}"))?;
+    println!(
+        "Let it dry, then scan the whole sheet: magiccraft scan chart.png{}",
+        if real > 0 {
+            ". Then cut out the reference card (the one of coloured squares), lay it on the glass with your real cards, a little apart, and scan them too"
+        } else {
+            ""
+        }
+    );
+    Ok(())
+}
+
+fn scan(out: &Path, device: Option<&str>) -> Result<(), String> {
+    let device = match device {
+        Some(d) => d.to_owned(),
+        None => {
+            let found = crate::scanner::list()?;
+            let first = found.first().ok_or("No scanner found. Check it's on and connected, and that SANE sees it (scanimage -L).")?;
+            println!("Scanning with {}", first.label);
+            first.device.clone()
+        }
+    };
+    crate::scanner::scan(&device, out)?;
+    println!("Wrote {}", out.display());
+    Ok(())
+}
+
+fn measure_color(chart: &Path, cards: Option<&Path>, dry_run: bool) -> Result<(), String> {
+    let mut settings = Settings::load();
+    let paper = &settings.print.paper;
+    let record = paper
+        .chart
+        .clone()
+        .ok_or_else(|| format!("No colour chart has been printed on {}. Make one first: magiccraft color-chart PROJECT --print", paper.name))?;
+    let reading = crate::colorcal::read_chart(&crate::colorcal::load_scan(chart)?, &record)?;
+    let cards = match cards {
+        Some(path) => Some(crate::colorcal::read_cards(&crate::colorcal::load_scan(path)?, &record, &reading)?),
+        None => None,
+    };
+    let m = crate::colorcal::fit(&record, &reading, cards.as_ref(), paper.measured.as_ref(), crate::colorcal::now())?;
+    for line in &m.reading.report {
+        println!("{line}");
+    }
+    if dry_run {
+        println!("Nothing saved (--dry-run).");
+        return Ok(());
+    }
+    let paper = &mut settings.print.paper;
+    paper.color = m.color;
+    paper.measured = Some(m.reading);
+    let name = paper.name.clone();
+    settings.save().map_err(|e| format!("Couldn't save the settings: {e}"))?;
+    println!("Saved for {name}. Cards printed on it from now on use these settings.");
+    Ok(())
 }
 
 #[cfg(test)]

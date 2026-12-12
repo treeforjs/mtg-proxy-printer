@@ -23,6 +23,8 @@ pub enum DialogPurpose {
     SaveCalibrationPdf { doc: u64 },
     BackImage,
     SaveList { doc: u64, format: crate::export::ListFormat },
+    SaveChartPdf,
+    OpenScan(super::measure::ScanOf),
 }
 
 #[derive(Debug)]
@@ -113,6 +115,18 @@ pub enum Msg {
     TestCut,
     Cutters(Result<Vec<FoundCutter>, String>),
     Printers(Result<Printers, String>),
+    Scanners(Result<Vec<crate::scanner::Scanner>, String>),
+    Scanned {
+        of: super::measure::ScanOf,
+        path: PathBuf,
+    },
+    Measured(Box<crate::colorcal::Measurement>),
+    /// A colour chart printed or saved, made as `record` says, on the paper named.
+    ChartMade {
+        record: crate::colorcal::ChartRecord,
+        paper: String,
+        message: String,
+    },
     Dialog {
         purpose: DialogPurpose,
         paths: Vec<PathBuf>,

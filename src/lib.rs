@@ -4,6 +4,7 @@
 pub mod app;
 pub mod calibration;
 pub mod cli;
+pub mod colorcal;
 pub mod cutpaths;
 pub mod cutter;
 pub mod deck;
@@ -15,5 +16,6 @@ pub mod paths;
 pub mod pdf;
 pub mod printing;
 pub mod project;
+pub mod scanner;
 pub mod scryfall;
 pub mod settings;

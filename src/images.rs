@@ -12,8 +12,94 @@ use serde::{Deserialize, Serialize};
 
 use crate::paths;
 
+/// How many points of a measured tone curve are kept: inputs 0, 16, 32 … 240 and 255.
+pub const CURVE_POINTS: usize = 17;
+
+/// What a scan of the colour chart showed this printer and paper need: tone curves for red,
+/// green and blue, which turn the colours wanted into what to send the printer to get them,
+/// and how much more (or less) vivid to make colours first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Measured {
+    /// For each channel, the output at each point, in 1/256ths of a level.
+    pub points: [[u16; CURVE_POINTS]; 3],
+    /// Like the saturation slider, -50 to +50.
+    pub saturation: i32,
+}
+
+impl Measured {
+    /// The input level of point `i`.
+    pub fn input(i: usize) -> f64 {
+        (i * 16).min(255) as f64
+    }
+
+    /// Keep the points of three full lookup tables (outputs 0 to 255 for inputs 0 to 255).
+    pub fn from_tables(tables: &[[f64; 256]; 3], saturation: i32) -> Self {
+        let mut points = [[0u16; CURVE_POINTS]; 3];
+        for (out, table) in points.iter_mut().zip(tables) {
+            for (i, p) in out.iter_mut().enumerate() {
+                let v = table.get(Self::input(i) as usize).copied().unwrap_or(0.0);
+                *p = (v.clamp(0.0, 255.0) * 256.0).round() as u16;
+            }
+        }
+        Self { points, saturation: saturation.clamp(-ColorAdjust::LIMIT, ColorAdjust::LIMIT) }
+    }
+
+    /// Lookup tables for the three channels, smooth between the points and never turning back.
+    pub fn tables(&self) -> [[u8; 256]; 3] {
+        let mut out = [[0u8; 256]; 3];
+        for (lut, pts) in out.iter_mut().zip(&self.points) {
+            let xs: Vec<f64> = (0..CURVE_POINTS).map(Self::input).collect();
+            let ys: Vec<f64> = pts.iter().map(|p| f64::from(*p) / 256.0).collect();
+            for (i, o) in lut.iter_mut().enumerate() {
+                *o = monotone_cubic(&xs, &ys, i as f64).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+        out
+    }
+}
+
+/// Monotone cubic interpolation through (xs, ys), xs increasing: smooth, and never
+/// overshooting, so a curve that only rises keeps rising.
+pub fn monotone_cubic(xs: &[f64], ys: &[f64], x: f64) -> f64 {
+    let n = xs.len().min(ys.len());
+    if n == 0 {
+        return x;
+    }
+    let at = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(0.0);
+    if n == 1 || x <= at(xs, 0) {
+        return at(ys, 0);
+    }
+    if x >= at(xs, n - 1) {
+        return at(ys, n - 1);
+    }
+    let k = (1..n).find(|&i| x <= at(xs, i)).unwrap_or(n - 1) - 1;
+    let secant = |i: usize| (at(ys, i + 1) - at(ys, i)) / (at(xs, i + 1) - at(xs, i)).max(1e-9);
+    let tangent = |i: usize| {
+        if i == 0 {
+            return secant(0);
+        }
+        if i >= n - 1 {
+            return secant(n - 2);
+        }
+        // The harmonic mean of the neighbouring slopes (Fritsch–Butland): flat where the
+        // data turns, and never steep enough to overshoot.
+        let (a, b) = (secant(i - 1), secant(i));
+        if a * b <= 0.0 { 0.0 } else { 2.0 * a * b / (a + b) }
+    };
+    let (x0, x1) = (at(xs, k), at(xs, k + 1));
+    let h = x1 - x0;
+    let t = (x - x0) / h;
+    let (y0, y1) = (at(ys, k), at(ys, k + 1));
+    let (m0, m1) = (tangent(k), tangent(k + 1));
+    let (t2, t3) = (t * t, t * t * t);
+    (2.0 * t3 - 3.0 * t2 + 1.0) * y0 + (t3 - 2.0 * t2 + t) * h * m0 + (-2.0 * t3 + 3.0 * t2) * y1 + (t3 - t2) * h * m1
+}
+
 /// Colour changes made to card images before they're printed, for printers and papers that
-/// come out too dark or too dull. Each runs from -50 to +50; 0 leaves the image alone.
+/// come out too dark or too dull. Each slider runs from -50 to +50; 0 leaves the image alone.
+/// A measurement, when there is one, comes after the sliders: they're changes to taste on top
+/// of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ColorAdjust {
@@ -21,6 +107,8 @@ pub struct ColorAdjust {
     pub brightness: i32,
     pub contrast: i32,
     pub saturation: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured: Option<Measured>,
 }
 
 impl ColorAdjust {
@@ -30,10 +118,15 @@ impl ColorAdjust {
         *self == Self::default()
     }
 
+    /// Whether the sliders are all at 0 (a measurement aside).
+    pub fn sliders_at_zero(&self) -> bool {
+        self.brightness == 0 && self.contrast == 0 && self.saturation == 0
+    }
+
     /// Every value kept within ±[`Self::LIMIT`].
     pub fn clamped(self) -> Self {
         let c = |v: i32| v.clamp(-Self::LIMIT, Self::LIMIT);
-        Self { brightness: c(self.brightness), contrast: c(self.contrast), saturation: c(self.saturation) }
+        Self { brightness: c(self.brightness), contrast: c(self.contrast), saturation: c(self.saturation), measured: self.measured }
     }
 
     /// "brightness +10, saturation -5", or "no change".
@@ -42,6 +135,7 @@ impl ColorAdjust {
             .iter()
             .filter(|(_, v)| *v != 0)
             .map(|(n, v)| format!("{n} {v:+}"))
+            .chain(self.measured.map(|_| "measured".to_owned()))
             .collect();
         if parts.is_empty() { "no change".into() } else { parts.join(", ") }
     }
@@ -65,11 +159,19 @@ impl ColorAdjust {
             return;
         }
         let lut = self.tone_curve();
-        let sat = 1.0 + f64::from(self.clamped().saturation) / 100.0;
+        let measured_sat = self.measured.map_or(0, |m| m.saturation.clamp(-Self::LIMIT, Self::LIMIT));
+        let sat = (1.0 + f64::from(self.clamped().saturation) / 100.0) * (1.0 + f64::from(measured_sat) / 100.0);
+        let curves = self.measured.map(|c| c.tables());
         for p in img.pixels_mut() {
             let [r, g, b] = p.0.map(|v| f64::from(lut.get(usize::from(v)).copied().unwrap_or(v)));
             let grey = 0.299 * r + 0.587 * g + 0.114 * b;
-            p.0 = [r, g, b].map(|v| (grey + (v - grey) * sat).round().clamp(0.0, 255.0) as u8);
+            let mut out = [r, g, b].map(|v| (grey + (v - grey) * sat).round().clamp(0.0, 255.0) as u8);
+            if let Some(tables) = &curves {
+                for (v, t) in out.iter_mut().zip(tables) {
+                    *v = t.get(usize::from(*v)).copied().unwrap_or(*v);
+                }
+            }
+            p.0 = out;
         }
     }
 }
@@ -298,6 +400,9 @@ fn cache_key(source: &[u8], card_w: f64, card_h: f64, bleed: f64, color: ColorAd
     if !color.is_identity() {
         params.push_str(&format!(":{}:{}:{}", color.brightness, color.contrast, color.saturation));
     }
+    if let Some(c) = color.measured {
+        params.push_str(&format!(":{:?}:{}", c.points, c.saturation));
+    }
     format!("{:016x}", fnv1a(source, fnv1a(params.as_bytes(), 0)))
 }
 
@@ -434,8 +539,8 @@ mod tests {
         let lut = ColorAdjust { contrast: 30, ..Default::default() }.tone_curve();
         assert!(lut[64] < 64 && lut[192] > 192 && lut[0] == 0 && lut[255] == 255);
         assert_eq!(
-            ColorAdjust { brightness: 90, contrast: -80, saturation: 3 }.clamped(),
-            ColorAdjust { brightness: 50, contrast: -50, saturation: 3 }
+            ColorAdjust { brightness: 90, contrast: -80, saturation: 3, ..Default::default() }.clamped(),
+            ColorAdjust { brightness: 50, contrast: -50, saturation: 3, ..Default::default() }
         );
         assert_eq!(ColorAdjust { brightness: 10, saturation: -5, ..Default::default() }.describe(), "brightness +10, saturation -5");
     }

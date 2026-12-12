@@ -127,6 +127,9 @@ impl Project {
                 }
             }
         }
+        for c in &mut p.cards {
+            c.image = crate::paths::follow_rename(&c.image);
+        }
         Ok(p)
     }
 
@@ -364,7 +367,7 @@ mod tests {
 
     #[test]
     fn colour_variants_step_around_the_current_settings() {
-        let base = ColorAdjust { brightness: 10, contrast: 5, saturation: 0 };
+        let base = ColorAdjust { brightness: 10, contrast: 5, saturation: 0, ..Default::default() };
         let v = color_variants(base, 3, 9);
         assert_eq!(v.len(), 9);
         assert_eq!(v[1], base, "the second card prints as things are now");

@@ -32,7 +32,15 @@ impl Settings {
 
     /// The saved settings, or the defaults if there are none or they can't be read.
     pub fn load() -> Self {
-        Self::path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        let mut s: Self = Self::path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        // Files kept in the app's own folders before it was renamed.
+        for p in &mut s.recent {
+            *p = crate::paths::follow_rename(p);
+        }
+        if let Some(back) = &mut s.print.backs.image {
+            *back = crate::paths::follow_rename(back);
+        }
+        s
     }
 
     pub fn save(&self) -> std::io::Result<()> {

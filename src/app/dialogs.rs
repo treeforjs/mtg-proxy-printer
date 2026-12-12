@@ -91,7 +91,7 @@ fn cube_choices(ui: &mut Ui, profile: &CubeProfile, thumbs: &mut Thumbs, t: &Tok
     picked
 }
 
-fn modal_frame(t: &Tokens) -> egui::Frame {
+pub(super) fn modal_frame(t: &Tokens) -> egui::Frame {
     egui::Frame::NONE
         .fill(t.surface_raised)
         .stroke(egui::Stroke::new(1.0, t.border))
@@ -100,7 +100,7 @@ fn modal_frame(t: &Tokens) -> egui::Frame {
         .shadow(egui::Shadow { offset: [0, 8], blur: 32, spread: 0, color: t.shadow })
 }
 
-fn title(ui: &mut Ui, text: &str, t: &Tokens) {
+pub(super) fn title(ui: &mut Ui, text: &str, t: &Tokens) {
     ui.label(RichText::new(text).font(craft_ui::fonts::semibold(ui.ctx(), type_size::TITLE)).color(t.text));
     ui.add_space(space::SM);
 }
@@ -192,6 +192,7 @@ impl App {
     pub(super) fn dialogs(&mut self, ctx: &egui::Context, t: &Tokens) {
         self.add_cards_dialog(ctx, t);
         self.export_dialog(ctx, t);
+        self.measure_dialog(ctx, t);
         if self.settings_open {
             let r = egui::Modal::new(egui::Id::new("settings")).frame(modal_frame(t)).show(ctx, |ui| {
                 ui.set_width(420.0);

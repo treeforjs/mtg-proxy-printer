@@ -8,6 +8,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+use crate::colorcal::{ChartRecord, PaperReading};
 use crate::images::ColorAdjust;
 use crate::pdf::{Flip, Sides};
 use crate::project::{CardBack, SheetsOptions};
@@ -63,27 +64,131 @@ pub const MEDIA_TYPES: [(&str, &str); 6] = [
     ("photographic-glossy", "Glossy photo paper"),
 ];
 
+/// A paper or card stock you print on, and what suits it. Each takes ink, and reflects the
+/// scanner's lamp, in its own way, so each has its own colour settings and is measured on its
+/// own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct Paper {
+    pub name: String,
+    /// The paper type the printer is told: one of [`MEDIA_TYPES`] (empty for its default).
+    pub media_type: String,
+    /// Colour changes made to every card image printed on it.
+    pub color: ColorAdjust,
+    /// What the last colour measurement on it found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured: Option<PaperReading>,
+    /// The colour chart last printed on it, waiting for its scan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chart: Option<ChartRecord>,
+}
+
+impl Default for Paper {
+    fn default() -> Self {
+        Self::new("Card stock", "stationery-heavyweight")
+    }
+}
+
+impl Paper {
+    pub fn new(name: &str, media_type: &str) -> Self {
+        Self { name: name.into(), media_type: media_type.into(), color: ColorAdjust::default(), measured: None, chart: None }
+    }
+
+    /// The name of a paper type, as the printer settings show it.
+    pub fn media_label(&self) -> &'static str {
+        MEDIA_TYPES.iter().find(|m| m.0 == self.media_type).map_or("Printer default", |m| m.1)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, from = "PrintSettingsFile")]
 pub struct PrintSettings {
     /// Empty: the system default printer.
     pub printer: String,
     pub quality: Quality,
-    pub media_type: String,
-    /// Colour changes for this printer and paper, made to every card image.
-    pub color: ColorAdjust,
+    /// The paper in the printer.
+    pub paper: Paper,
+    /// The other papers.
+    pub papers: Vec<Paper>,
     pub backs: BackSettings,
 }
 
 impl Default for PrintSettings {
     fn default() -> Self {
-        Self {
-            printer: String::new(),
-            quality: Quality::High,
-            media_type: "stationery-heavyweight".into(),
-            color: ColorAdjust::default(),
-            backs: BackSettings::default(),
-        }
+        Self { printer: String::new(), quality: Quality::High, paper: Paper::default(), papers: Vec::new(), backs: BackSettings::default() }
+    }
+}
+
+/// Print settings as saved, including how they were saved before papers were kept apart: one
+/// paper type and one set of colour changes.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct PrintSettingsFile {
+    printer: String,
+    quality: Quality,
+    paper: Option<Paper>,
+    papers: Vec<Paper>,
+    backs: BackSettings,
+    media_type: Option<String>,
+    color: Option<ColorAdjust>,
+}
+
+impl From<PrintSettingsFile> for PrintSettings {
+    fn from(f: PrintSettingsFile) -> Self {
+        let paper = f.paper.unwrap_or_else(|| {
+            let mut p = Paper::default();
+            if let Some(m) = f.media_type {
+                p.name = MEDIA_TYPES.iter().find(|t| t.0 == m && !m.is_empty()).map_or("Paper", |t| t.1).to_owned();
+                p.media_type = m;
+            }
+            p.color = f.color.unwrap_or_default();
+            p
+        });
+        Self { printer: f.printer, quality: f.quality, paper, papers: f.papers, backs: f.backs }
+    }
+}
+
+impl PrintSettings {
+    /// Every paper's name, the one in the printer first, then the others A to Z.
+    pub fn paper_names(&self) -> Vec<String> {
+        let mut others: Vec<String> = self.papers.iter().map(|p| p.name.clone()).collect();
+        others.sort_by_key(|n| n.to_lowercase());
+        std::iter::once(self.paper.name.clone()).chain(others).collect()
+    }
+
+    /// Put the paper named `name` in the printer. False if there's none.
+    pub fn switch_paper(&mut self, name: &str) -> bool {
+        let Some(i) = self.papers.iter().position(|p| p.name == name) else { return false };
+        let next = self.papers.remove(i);
+        let old = std::mem::replace(&mut self.paper, next);
+        self.papers.push(old);
+        true
+    }
+
+    /// Add a paper, of the same type as the one in the printer but with no colour changes, and
+    /// put it in the printer. Returns its name.
+    pub fn add_paper(&mut self) -> String {
+        let taken = self.paper_names();
+        let name = (2..).map(|n| format!("Paper {n}")).find(|n| !taken.contains(n)).unwrap_or_default();
+        let next = Paper::new(&name, &self.paper.media_type);
+        let old = std::mem::replace(&mut self.paper, next);
+        self.papers.push(old);
+        name
+    }
+
+    /// Forget the paper in the printer and put the first of the others in. False if it's the
+    /// only one.
+    pub fn remove_paper(&mut self) -> bool {
+        let mut names = self.paper_names();
+        names.remove(0);
+        let Some(next) = names.first().and_then(|n| self.papers.iter().position(|p| &p.name == n)) else { return false };
+        self.paper = self.papers.remove(next);
+        true
+    }
+
+    /// Whether another paper has this name.
+    pub fn name_taken(&self, name: &str) -> bool {
+        self.papers.iter().any(|p| p.name.eq_ignore_ascii_case(name.trim()))
     }
 }
 
@@ -127,7 +232,7 @@ impl PrintSettings {
         let back = if sides == Sides::Fronts { None } else { self.backs.card_back()? };
         // A PDF of both sides with backs turned off is just the fronts.
         let sides = if sides == Sides::Both && back.is_none() { Sides::Fronts } else { sides };
-        Ok(SheetsOptions { color: self.color, back, sides, sheet })
+        Ok(SheetsOptions { color: self.paper.color, back, sides, sheet })
     }
 }
 
@@ -176,8 +281,8 @@ pub fn lp_args(pdf: &Path, settings: &PrintSettings, cups_media: &str, title: &s
     opt("fit-to-page=false".into());
     opt("sides=one-sided".into());
     opt(format!("print-quality={}", settings.quality.ipp()));
-    if !settings.media_type.is_empty() {
-        opt(format!("media-type={}", settings.media_type));
+    if !settings.paper.media_type.is_empty() {
+        opt(format!("media-type={}", settings.paper.media_type));
     }
     a.push("--".into());
     a.push(pdf.display().to_string());
@@ -207,7 +312,7 @@ mod tests {
             a,
             "-d EPSON_ET_8550 -t Deck -n 1 -o media=Letter -o print-scaling=none -o fit-to-page=false -o sides=one-sided -o print-quality=5 -o media-type=stationery-heavyweight -- /tmp/x.pdf"
         );
-        let s = PrintSettings { printer: String::new(), media_type: String::new(), quality: Quality::Normal, ..Default::default() };
+        let s = PrintSettings { printer: String::new(), paper: Paper::new("Plain", ""), quality: Quality::Normal, ..Default::default() };
         let a = lp_args(Path::new("/x.pdf"), &s, "A4", "T", 0).join(" ");
         assert!(!a.contains("-d ") && !a.contains("media-type") && a.contains("-n 1"));
     }
@@ -219,7 +324,7 @@ mod tests {
         assert_eq!((o.sides, o.back.is_none()), (Sides::Fronts, true), "a PDF of both sides is just the fronts");
         assert!(s.sheets_options(Sides::Backs, Some(1)).unwrap_err().contains("Print panel"));
         s.backs = BackSettings { enabled: true, flip: Flip::TopToBottom, nudge_x_mm: 0.5, nudge_y_mm: -1.0, image: Some("/my/back.png".into()) };
-        s.color.brightness = 20;
+        s.paper.color.brightness = 20;
         let o = s.sheets_options(Sides::Both, None).unwrap();
         let back = o.back.unwrap();
         assert_eq!((o.sides, o.color.brightness), (Sides::Both, 20));
@@ -230,7 +335,41 @@ mod tests {
     #[test]
     fn older_settings_read_with_backs_off() {
         let s: PrintSettings = serde_json::from_str(r#"{"printer":"","media_type":"","quality":"normal"}"#).unwrap();
-        assert!(!s.backs.enabled && s.color.is_identity());
+        assert!(!s.backs.enabled && s.paper.color.is_identity());
+        assert_eq!((s.paper.name.as_str(), s.paper.media_type.as_str(), s.quality), ("Paper", "", Quality::Normal));
+    }
+
+    #[test]
+    fn settings_from_before_papers_become_one_paper() {
+        let s: PrintSettings =
+            serde_json::from_str(r#"{"media_type":"photographic-matte","color":{"brightness":12,"contrast":0,"saturation":-4}}"#).unwrap();
+        assert_eq!((s.paper.name.as_str(), s.paper.media_type.as_str()), ("Matte photo paper", "photographic-matte"));
+        assert_eq!((s.paper.color.brightness, s.paper.color.saturation), (12, -4));
+        assert!(s.papers.is_empty());
+        let again: PrintSettings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(again, s, "saved and read back unchanged");
+        let saved: serde_json::Value = serde_json::to_value(&s).unwrap();
+        assert!(saved.get("media_type").is_none() && saved.get("color").is_none(), "saved the new way, per paper");
+    }
+
+    #[test]
+    fn papers_switch_add_and_remove() {
+        let mut s = PrintSettings::default();
+        s.paper.color.brightness = 10;
+        let name = s.add_paper();
+        assert_eq!(name, "Paper 2");
+        assert_eq!((s.paper.media_type.as_str(), s.paper.color.is_identity()), ("stationery-heavyweight", true));
+        s.paper.name = "Glossy".into();
+        s.paper.media_type = "photographic-glossy".into();
+        assert_eq!(s.paper_names(), ["Glossy", "Card stock"]);
+        assert!(s.switch_paper("Card stock"));
+        assert_eq!((s.paper.color.brightness, s.paper_names()), (10, vec!["Card stock".to_owned(), "Glossy".to_owned()]));
+        assert!(!s.switch_paper("Card stock"), "the one in the printer isn't among the others");
+        assert!(s.name_taken("glossy") && !s.name_taken("Card stock"));
+        assert!(s.remove_paper());
+        assert_eq!(s.paper_names(), ["Glossy"]);
+        assert!(!s.remove_paper(), "the last paper stays");
+        assert!(lp_args(Path::new("/x.pdf"), &s, "A4", "T", 1).contains(&"media-type=photographic-glossy".to_owned()));
     }
 
     #[test]

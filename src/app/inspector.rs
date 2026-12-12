@@ -332,6 +332,7 @@ impl App {
         let mut changed = false;
         let (has_cards, sheet) = self.docs.get(self.active).map_or((false, 0), |d| (!d.project.cards.is_empty(), d.sheet));
         let print = &mut self.settings.print;
+        let mut run: Vec<&str> = Vec::new();
         craft_ui::section(ui, "printer", "Printer", true, |ui| {
             match &self.printers {
                 Some(Ok(p)) => {
@@ -364,19 +365,62 @@ impl App {
                     changed = true;
                 }
             });
-            row(ui, "Paper type", t, |ui| {
-                let current = MEDIA_TYPES.iter().find(|m| m.0 == print.media_type).map_or("Printer default", |m| m.1);
-                egui::ComboBox::from_id_salt("media").selected_text(current).width(170.0).show_ui(ui, |ui| {
-                    for (k, label) in MEDIA_TYPES {
-                        changed |= ui.selectable_value(&mut print.media_type, k.to_owned(), label).changed();
+            let names = print.paper_names();
+            let mut switch_to: Option<String> = None;
+            row(ui, "Paper", t, |ui| {
+                egui::ComboBox::from_id_salt("paper").selected_text(print.paper.name.as_str()).width(118.0).show_ui(ui, |ui| {
+                    for n in &names {
+                        if ui.selectable_label(*n == print.paper.name, n).clicked() && *n != print.paper.name {
+                            switch_to = Some(n.clone());
+                        }
+                    }
+                });
+                if craft_ui::icon_button(ui, "plus", &Tip::new("Add a paper or card stock"), false).clicked() {
+                    run.push("print.add_paper");
+                }
+                ui.add_enabled_ui(names.len() > 1, |ui| {
+                    if craft_ui::icon_button(ui, "trash-2", &Tip::new("Forget this paper"), false).clicked() {
+                        run.push("print.remove_paper");
                     }
                 });
             });
-            note(ui, "Sheets always print at 100%. Scaling would move every cut.", t);
+            if let Some(n) = switch_to {
+                changed |= print.switch_paper(&n);
+            }
+            row(ui, "Name", t, |ui| {
+                changed |= ui.add(egui::TextEdit::singleline(&mut print.paper.name).desired_width(170.0)).changed();
+            });
+            if print.name_taken(&print.paper.name) {
+                warning(ui, "Another paper has this name.", t);
+            }
+            row(ui, "Paper type", t, |ui| {
+                let current = MEDIA_TYPES.iter().find(|m| m.0 == print.paper.media_type).map_or("Printer default", |m| m.1);
+                egui::ComboBox::from_id_salt("media").selected_text(current).width(170.0).show_ui(ui, |ui| {
+                    for (k, label) in MEDIA_TYPES {
+                        changed |= ui.selectable_value(&mut print.paper.media_type, k.to_owned(), label).changed();
+                    }
+                });
+            });
+            note(ui, "Each paper keeps its own colour settings. Sheets always print at 100%: scaling would move every cut.", t);
         });
-        let mut run: Vec<&str> = Vec::new();
         craft_ui::section(ui, "color", "Colour", true, |ui| {
-            let c = &mut print.color;
+            note(ui, &super::measure::status(&print.paper), t);
+            ui.horizontal(|ui| {
+                if craft_ui::button_with_icon(ui, Some("scan"), "Measure\u{2026}", Variant::Secondary)
+                    .on_hover_text("Print a colour chart on this paper, scan it, and set its colour from what the scan shows")
+                    .clicked()
+                {
+                    run.push("print.measure");
+                }
+                if print.paper.color.measured.is_some()
+                    && craft_ui::button(ui, "Forget", Variant::Ghost).on_hover_text("Stop using the measured colour on this paper").clicked()
+                {
+                    run.push("print.forget_measurement");
+                }
+            });
+            ui.add_space(space::SM);
+            let measured = print.paper.color.measured.is_some();
+            let c = &mut print.paper.color;
             for (label, v, tip) in [
                 ("Brightness", &mut c.brightness, "Inkjets usually print darker than the screen. Raise this to lighten the prints."),
                 ("Contrast", &mut c.contrast, "Spreads the darks and lights apart, or brings them together."),
@@ -392,7 +436,15 @@ impl App {
                     changed |= ui.add(drag).on_hover_text(tip).changed();
                 });
             }
-            note(ui, "These change the printed sheets, not the preview.", t);
+            note(
+                ui,
+                if measured {
+                    "Changes to taste, on top of the measurement. They change the printed sheets, not the preview."
+                } else {
+                    "These change the printed sheets, not the preview."
+                },
+                t,
+            );
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(has_cards, |ui| {
                     if craft_ui::button_with_icon(ui, Some("printer"), "Colour test", Variant::Secondary)
@@ -402,8 +454,9 @@ impl App {
                         run.push("print.color_test");
                     }
                 });
-                ui.add_enabled_ui(!print.color.is_identity(), |ui| {
-                    if craft_ui::button_with_icon(ui, Some("rotate-cw"), "Reset", Variant::Ghost).clicked() {
+                ui.add_enabled_ui(!print.paper.color.sliders_at_zero(), |ui| {
+                    if craft_ui::button_with_icon(ui, Some("rotate-cw"), "Reset", Variant::Ghost).on_hover_text("Set the sliders back to 0").clicked()
+                    {
                         run.push("print.reset_color");
                     }
                 });
