@@ -334,8 +334,8 @@ using the app.
 
 Proxies are for casual and playtest games, not for sale or for sanctioned play. This
 project isn't affiliated with or endorsed by Wizards of the Coast, Silhouette
-America, Epson, Scryfall or any of the deck sites it reads. Magic: The Gathering is a trademark of Wizards of the
-Coast LLC. Please follow
+America, Epson, Scryfall or any of the deck sites it reads. Magic: The Gathering is
+a trademark of Wizards of the Coast LLC. Please follow
 [Scryfall's API guidelines](https://scryfall.com/docs/api); the app limits its
 request rate and caches images to keep the load light.
 

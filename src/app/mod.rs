@@ -1322,7 +1322,13 @@ impl App {
             && let (Some(d), Ok(text)) = (&mut self.add_dialog, std::env::var("MTGPP_DECK"))
         {
             d.text = text.replace("\\n", "\n");
-            if std::env::var_os("MTGPP_FIND").is_some() {
+            // A saved Cube Cobra profile page stands in for the site, for screenshots.
+            if let Some(profile) = std::env::var_os("MTGPP_PROFILE_FIXTURE")
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|html| import::cubecobra_profile_page(&html))
+            {
+                d.profile = Some((d.text.clone(), profile));
+            } else if std::env::var_os("MTGPP_FIND").is_some() {
                 self.find_from_dialog(ctx);
             }
         }

@@ -503,7 +503,7 @@ pub fn profile_message(p: &CubeProfile) -> String {
 }
 
 /// A Cube Cobra profile page: the page's data sits in `window.reactProps`, a script object.
-fn cubecobra_profile_page(html: &str) -> Option<CubeProfile> {
+pub(crate) fn cubecobra_profile_page(html: &str) -> Option<CubeProfile> {
     let at = html.find("window.reactProps")?;
     let after = html.get(at..)?;
     let v = js_object(after.get(after.find('{')?..)?)?;
