@@ -3,7 +3,7 @@
 Each release's downloads (a `.deb` and a tarball that installs without building) are on
 the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 
-## 0.1.0 (not released yet)
+## 0.1.0 (2026-12-12)
 
 The first release.
 
