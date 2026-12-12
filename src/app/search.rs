@@ -9,7 +9,7 @@ use craft_ui::tokens::{radius, space, type_size};
 
 use super::App;
 use super::jobs::Msg;
-use super::thumbs::Thumb;
+use super::thumbs::{Thumb, Thumbs};
 use crate::scryfall::{self, SearchCard, SearchPage};
 
 const SYNTAX_URL: &str = "https://scryfall.com/docs/syntax";
@@ -138,7 +138,7 @@ impl App {
             for face in &faces {
                 r.progress(format!("Downloading {}", face.name), None);
                 let image = client.image(face).map_err(|e| e.to_string())?;
-                entries.push(crate::import::entry_for(face, image, 1));
+                entries.push(crate::import::entry_for(face, image, 1, false));
             }
             r.send(Msg::SearchAdded { doc, entries });
             Ok(())
@@ -241,75 +241,15 @@ impl App {
                 }
             }
         }
-        let width = ui.available_width();
-        let tile_w = ((width - GAP) / 2.0).floor().max(40.0);
-        let image_h = (tile_w * 88.0 / 63.0).round();
-        let preview_dir = scryfall::previews_dir();
-        let mut add = None;
         let adding: Vec<String> = self.search.adding.values().cloned().collect();
-        for pair in self.search.results.chunks(2) {
-            let (row, _) = ui.allocate_exact_size(vec2(width, image_h + CAPTION_H), Sense::hover());
-            for (col, card) in pair.iter().enumerate() {
-                let tile = Rect::from_min_size(row.min + vec2(col as f32 * (tile_w + GAP), 0.0), vec2(tile_w, image_h + CAPTION_H));
-                if !ui.is_rect_visible(tile) {
-                    continue;
-                }
-                let image = Rect::from_min_size(tile.min, vec2(tile_w, image_h));
-                let resp = ui.interact(image, ui.id().with(("result", &card.id)), Sense::click());
-                let rounding = CornerRadius::same((tile_w * 0.045).round().clamp(2.0, 255.0) as u8);
-                let thumb = match (&card.preview_url, &preview_dir) {
-                    (Some(url), Some(dir)) => self.thumbs.get_remote(url, &dir.join(card.preview_name())),
-                    _ => &Thumb::Failed,
-                };
-                match thumb {
-                    Thumb::Ready { texture, .. } => {
-                        egui::Image::from_texture(texture).corner_radius(rounding).paint_at(ui, image);
-                    }
-                    other => {
-                        ui.painter().rect_filled(image, rounding, t.hover);
-                        if matches!(other, Thumb::Loading) {
-                            egui::Spinner::new().size(16.0).paint_at(ui, Rect::from_center_size(image.center(), vec2(16.0, 16.0)));
-                        } else {
-                            let galley = ui.painter().layout(
-                                card.name.clone(),
-                                craft_ui::fonts::regular(type_size::SMALL),
-                                t.text_muted,
-                                image.width() - 16.0,
-                            );
-                            ui.painter().galley(image.center() - galley.size() / 2.0, galley, t.text_muted);
-                        }
-                    }
-                }
-                let busy = adding.contains(&card.id);
-                if busy {
-                    ui.painter().rect_filled(image, rounding, Color32::from_black_alpha(90));
-                    egui::Spinner::new().size(22.0).color(Color32::WHITE).paint_at(ui, Rect::from_center_size(image.center(), vec2(22.0, 22.0)));
-                } else if resp.hovered() {
-                    ui.painter().rect_filled(image, rounding, Color32::from_black_alpha(70));
-                    ui.painter().circle_filled(image.center(), 18.0, t.accent);
-                    craft_ui::icons::paint(ui, Rect::from_center_size(image.center(), vec2(18.0, 18.0)), "plus", t.text_on_accent);
-                }
-                if let Some(n) = in_project.get(&(card.set.to_ascii_lowercase(), card.number.clone())) {
-                    let text = ui.painter().layout_no_wrap(format!("{n}\u{d7}"), craft_ui::fonts::medium(&ctx, type_size::SMALL), t.text_on_accent);
-                    let pill = Rect::from_min_size(
-                        pos2(image.right() - text.size().x - 18.0, image.top() + 6.0),
-                        vec2(text.size().x + 12.0, text.size().y + 4.0),
-                    );
-                    ui.painter().rect_filled(pill, CornerRadius::same(radius::MD), t.accent);
-                    ui.painter().galley(pill.center() - text.size() / 2.0, text, t.text_on_accent);
-                }
-                let caption = if card.set_name.is_empty() { card.printing() } else { format!("{}  \u{b7}  {}", card.printing(), card.set_name) };
-                let mut job = egui::text::LayoutJob::simple_singleline(caption, craft_ui::fonts::regular(type_size::SMALL), t.text_muted);
-                job.wrap = egui::text::TextWrapping::truncate_at_width(tile_w);
-                let galley = ui.painter().layout_job(job);
-                ui.painter().galley(pos2(tile.left(), image.bottom() + 4.0), galley, t.text_muted);
-                let tip = format!("Add {} ({})", card.name, card.printing());
-                if resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !busy {
-                    add = Some(card.clone());
-                }
-            }
-            ui.add_space(GAP);
-        }
+        let cards: Vec<&SearchCard> = self.search.results.iter().collect();
+        let add = card_grid(ui, &cards, &mut self.thumbs, t, "plus", |card| Tile {
+            badge: in_project.get(&(card.set.to_ascii_lowercase(), card.number.clone())).map(|n| format!("{n}\u{d7}")),
+            busy: adding.contains(&card.id),
+            current: false,
+            caption: if card.set_name.is_empty() { card.printing() } else { format!("{}  \u{b7}  {}", card.printing(), card.set_name) },
+            tip: format!("Add {} ({})", card.name, card.printing()),
+        });
         if let Some(card) = add {
             self.add_search_card(&ctx, &card);
         }
@@ -329,6 +269,97 @@ impl App {
             ui.add_space(space::MD);
         }
     }
+}
+
+/// How one tile of a card grid looks.
+pub(super) struct Tile {
+    /// A pill in the top-right corner, like "2×".
+    pub badge: Option<String>,
+    /// Downloading: a spinner over the card, and clicks do nothing.
+    pub busy: bool,
+    /// The one in use: outlined, and no hover icon.
+    pub current: bool,
+    pub caption: String,
+    pub tip: String,
+}
+
+/// Scryfall cards in two columns with captions under them. Returns the card clicked.
+pub(super) fn card_grid(
+    ui: &mut Ui,
+    cards: &[&SearchCard],
+    thumbs: &mut Thumbs,
+    t: &Tokens,
+    hover_icon: &str,
+    tile_of: impl Fn(&SearchCard) -> Tile,
+) -> Option<SearchCard> {
+    let ctx = ui.ctx().clone();
+    let width = ui.available_width();
+    let tile_w = ((width - GAP) / 2.0).floor().max(40.0);
+    let image_h = (tile_w * 88.0 / 63.0).round();
+    let preview_dir = scryfall::previews_dir();
+    let mut clicked = None;
+    for pair in cards.chunks(2) {
+        let (row, _) = ui.allocate_exact_size(vec2(width, image_h + CAPTION_H), Sense::hover());
+        for (col, card) in pair.iter().enumerate() {
+            let tile = Rect::from_min_size(row.min + vec2(col as f32 * (tile_w + GAP), 0.0), vec2(tile_w, image_h + CAPTION_H));
+            if !ui.is_rect_visible(tile) {
+                continue;
+            }
+            let look = tile_of(card);
+            let image = Rect::from_min_size(tile.min, vec2(tile_w, image_h));
+            let resp = ui.interact(image, ui.id().with(("result", &card.id)), Sense::click());
+            let rounding = CornerRadius::same((tile_w * 0.045).round().clamp(2.0, 255.0) as u8);
+            let thumb = match (&card.preview_url, &preview_dir) {
+                (Some(url), Some(dir)) => thumbs.get_remote(url, &dir.join(card.preview_name())),
+                _ => &Thumb::Failed,
+            };
+            match thumb {
+                Thumb::Ready { texture, .. } => {
+                    egui::Image::from_texture(texture).corner_radius(rounding).paint_at(ui, image);
+                }
+                other => {
+                    ui.painter().rect_filled(image, rounding, t.hover);
+                    if matches!(other, Thumb::Loading) {
+                        egui::Spinner::new().size(16.0).paint_at(ui, Rect::from_center_size(image.center(), vec2(16.0, 16.0)));
+                    } else {
+                        let galley =
+                            ui.painter().layout(card.name.clone(), craft_ui::fonts::regular(type_size::SMALL), t.text_muted, image.width() - 16.0);
+                        ui.painter().galley(image.center() - galley.size() / 2.0, galley, t.text_muted);
+                    }
+                }
+            }
+            if look.current {
+                ui.painter().rect_stroke(image.expand(2.0), rounding, Stroke::new(3.0, t.accent), StrokeKind::Outside);
+            }
+            if look.busy {
+                ui.painter().rect_filled(image, rounding, Color32::from_black_alpha(90));
+                egui::Spinner::new().size(22.0).color(Color32::WHITE).paint_at(ui, Rect::from_center_size(image.center(), vec2(22.0, 22.0)));
+            } else if resp.hovered() && !look.current {
+                ui.painter().rect_filled(image, rounding, Color32::from_black_alpha(70));
+                ui.painter().circle_filled(image.center(), 18.0, t.accent);
+                craft_ui::icons::paint(ui, Rect::from_center_size(image.center(), vec2(18.0, 18.0)), hover_icon, t.text_on_accent);
+            }
+            if let Some(badge) = look.badge {
+                let text = ui.painter().layout_no_wrap(badge, craft_ui::fonts::medium(&ctx, type_size::SMALL), t.text_on_accent);
+                let pill = Rect::from_min_size(
+                    pos2(image.right() - text.size().x - 18.0, image.top() + 6.0),
+                    vec2(text.size().x + 12.0, text.size().y + 4.0),
+                );
+                ui.painter().rect_filled(pill, CornerRadius::same(radius::MD), t.accent);
+                ui.painter().galley(pill.center() - text.size() / 2.0, text, t.text_on_accent);
+            }
+            let mut job = egui::text::LayoutJob::simple_singleline(look.caption, craft_ui::fonts::regular(type_size::SMALL), t.text_muted);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(tile_w);
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(pos2(tile.left(), image.bottom() + 4.0), galley, t.text_muted);
+            let cursor = if look.current { egui::CursorIcon::Default } else { egui::CursorIcon::PointingHand };
+            if resp.on_hover_text(look.tip).on_hover_cursor(cursor).clicked() && !look.busy && !look.current {
+                clicked = Some((*card).clone());
+            }
+        }
+        ui.add_space(GAP);
+    }
+    clicked
 }
 
 #[cfg(test)]

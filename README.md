@@ -5,18 +5,21 @@ out on a sheet, print it on your inkjet (written with Epson printers in mind),
 then let a **Silhouette Cameo 5** read the registration marks and cut every card
 out with rounded corners. No Silhouette Studio, no Windows.
 
-![Cards view, light appearance](docs/images/cards-light.png)
+![Cards view, light appearance](docs/images/cards-light.jpg)
 
 | Print | Cut |
 | --- | --- |
-| ![Print view, dark appearance](docs/images/print-dark.png) | ![Cut view, dark appearance](docs/images/cut-dark.png) |
+| ![Print view, dark appearance](docs/images/print-dark.jpg) | ![Cut view, dark appearance](docs/images/cut-dark.jpg) |
 
 ## What it does
 
 - **Add cards** by pasting a deck list, a link to a deck (Moxfield, Archidekt,
-  MTGGoldfish, Deckstats, TappedOut, AetherHub, Scryfall) or a Cube Cobra cube, or by
-  opening a CSV card list. Or **search Scryfall** from the Cards panel and click the
-  printings you want. Images come from [Scryfall](https://scryfall.com) and are
+  MTGGoldfish, Deckstats, TappedOut, AetherHub, Scryfall), a Cube Cobra cube or a
+  Cube Cobra profile (pick one of its cubes), or by opening a CSV card list. Or
+  **search Scryfall** from the Cards panel and click the printings you want.
+- **Choose printings.** When a list names only the card, Scryfall picks a printing.
+  The app marks those cards and lets you go through them, picking the printing you
+  want from every one Scryfall has. Images come from [Scryfall](https://scryfall.com) and are
   cached on disk. You can also add your own images (PNG, JPEG, WebP, BMP, GIF, TIFF).
   Images that already have a 1/8 in bleed (the usual "MPC" size) are detected and
   trimmed correctly.
@@ -104,9 +107,10 @@ Choose **Add cards** and paste a deck list. Most export formats work:
 SB: 2 Pyroblast
 ```
 
-A set code and collector number pick that exact printing. Without them you get the
-default printing. Section headers (Deck, Sideboard, Commander…), comments and blank
-lines are skipped. Double-faced cards get both faces.
+A set code and collector number pick that exact printing. Without them Scryfall picks
+one, usually the newest, and the card list marks it *default printing* (see
+**Choosing printings** below). Section headers (Deck, Sideboard, Commander…),
+comments and blank lines are skipped. Double-faced cards get both faces.
 
 **Links.** Paste a deck's address instead of its list:
 
@@ -119,13 +123,18 @@ lines are skipped. Double-faced cards get both faces.
 | TappedOut | `https://tappedout.net/mtg-decks/name/` |
 | AetherHub | `https://aetherhub.com/Deck/name` |
 | Scryfall | a deck (`https://scryfall.com/@user/decks/…`), a search (up to 500 cards) or a card |
-| Cube Cobra | `https://cubecobra.com/cube/overview/…` |
+| Cube Cobra | a cube (`https://cubecobra.com/cube/overview/…`) or a profile (`https://cubecobra.com/user/view/…`) |
 
 The deck's own printings are kept where the site says which they are, the
 sideboard and commanders come along, and maybeboards are left out. Decks must be
 public or unlisted. Some sites turn away apps (Moxfield, and MTGGoldfish, Deckstats
 and AetherHub, which check for a browser): the message then says so, and the site's
 **Export** button gives a text list you can paste instead.
+
+A Cube Cobra profile holds cubes rather than cards: choose **Find cubes** and click
+the cube to import.
+
+![A Cube Cobra profile's cubes in the Add cards dialog](docs/images/cubes-light.jpg)
 
 **CSV card lists.** Choose **Open a list** in the Add cards dialog, use
 **Import a card list file** from the command palette, drop a `.csv` or `.txt` file
@@ -140,10 +149,21 @@ have them. Commas, semicolons and tabs all work as separators.
 `!"Lightning Bolt"`. Click a card to add it. Turn on **All printings** to choose a
 particular printing.
 
-![Scryfall search in the Cards panel](docs/images/search-light.png)
+![Scryfall search in the Cards panel](docs/images/search-light.jpg)
+
+**Choosing printings.** After an import, a note above the card list says how many
+cards got Scryfall's default printing. Click **Choose** there, or **Choose printings**
+on the message after the import, to go through them one at a time: the Cards panel
+shows every printing of the card, newest first, with the one in use outlined. Click a
+printing to use it; the app downloads it and moves on to the next card. Filter by set
+code, set name, collector number or year. Both faces of a double-faced card change
+together, and **Undo** puts the old printing back. To change any card's printing,
+use the layers button on its row, or **Printing** on the bar under a selected card.
+
+![Choosing a printing of Lightning Bolt](docs/images/printings-light.jpg)
 
 Or choose **Add images**, or drop image files onto the window. Select a card on the
-sheet to change its copies, replace its image or remove it.
+sheet to change its copies or printing, replace its image or remove it.
 
 ### 2. Print
 
@@ -205,7 +225,8 @@ mtg-proxy-printer [PROJECT.mtgproxy]       Open the app
 mtg-proxy-printer devices                  List cutters and printers
 mtg-proxy-printer import LIST|LINK OUT.mtgproxy
                                            Look up a deck list or CSV card list file, or a
-                                           deck link, and save a project
+                                           deck link, and save a project. A Cube Cobra
+                                           profile link lists its cubes' links
 mtg-proxy-printer pdf PROJECT OUT.pdf      Write the print sheets
 mtg-proxy-printer print PROJECT            Print the sheets at 100%
 mtg-proxy-printer cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]

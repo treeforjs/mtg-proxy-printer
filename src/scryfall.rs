@@ -221,12 +221,20 @@ impl Http for UreqHttp {
     }
 }
 
+/// Whether Scryfall could know `s` as a set code: 3 to 6 letters and digits. Anything else in an
+/// identifier makes Scryfall refuse the whole batch.
+pub fn is_set_code(s: &str) -> bool {
+    (3..=6).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 /// The identifier the collection endpoint wants for a deck line.
 pub fn identifier(line: &DeckLine) -> Value {
     if let Some(id) = &line.id {
         return json!({ "id": id });
     }
-    match (&line.set, &line.number) {
+    let set = line.set.as_ref().filter(|s| is_set_code(s));
+    let number = line.number.as_ref().filter(|n| !n.trim().is_empty() && n.len() <= 16);
+    match (set, number) {
         (Some(set), Some(number)) => json!({ "set": set, "collector_number": number }),
         (Some(set), None) => json!({ "name": front_name(&line.name), "set": set }),
         _ => json!({ "name": front_name(&line.name) }),
@@ -286,6 +294,8 @@ pub struct SearchCard {
     pub set: String,
     pub set_name: String,
     pub number: String,
+    /// When the printing came out, as Scryfall writes it: "2009-07-17".
+    pub released: String,
     /// A mid-size image of the front, for the results grid.
     pub preview_url: Option<String>,
     pub faces: Vec<Face>,
@@ -308,6 +318,7 @@ impl SearchCard {
             set: str_field(card, "set").to_owned(),
             set_name: str_field(card, "set_name").to_owned(),
             number: str_field(card, "collector_number").to_owned(),
+            released: str_field(card, "released_at").to_owned(),
             preview_url,
             faces: faces(card),
         })
@@ -316,6 +327,11 @@ impl SearchCard {
     /// "LEA 161".
     pub fn printing(&self) -> String {
         format!("{} {}", self.set.to_ascii_uppercase(), self.number)
+    }
+
+    /// The year it came out, when known.
+    pub fn year(&self) -> Option<&str> {
+        self.released.get(..4).filter(|y| y.chars().all(|c| c.is_ascii_digit()))
     }
 
     /// File name of the preview in the cache.
@@ -448,12 +464,13 @@ impl<H: Http> Client<H> {
         for i in missing {
             let Some(line) = lines.get(i) else { continue };
             self.pace();
+            let set = line.set.as_deref().filter(|s| is_set_code(s));
             let mut query = vec![("fuzzy", front_name(&line.name))];
-            if let Some(set) = &line.set {
-                query.push(("set", set.as_str()));
+            if let Some(set) = set {
+                query.push(("set", set));
             }
             let mut card = self.http.get_json(&format!("{}/cards/named", self.api), &query)?;
-            if card.is_none() && line.set.is_some() {
+            if card.is_none() && set.is_some() {
                 // A set Scryfall doesn't know (a full set name, a typo): any printing beats none.
                 self.pace();
                 card = self.http.get_json(&format!("{}/cards/named", self.api), &[("fuzzy", front_name(&line.name))])?;
@@ -502,6 +519,32 @@ impl<H: Http> Client<H> {
             return Err(ScryfallError("Scryfall pointed the next page somewhere unexpected.".into()));
         }
         let (status, body) = self.get_raw(next, &[])?;
+        parse_search(status, &body)
+    }
+
+    /// Every printing of a card, newest first, a page at a time. `name` may be either face's.
+    pub fn printings(&mut self, name: &str) -> Result<SearchPage, ScryfallError> {
+        let name = name.trim();
+        let named = format!("{}/cards/named", self.api);
+        let mut card = None;
+        for mode in ["exact", "fuzzy"] {
+            let (status, body) = self.get_raw(&named, &[(mode, name)])?;
+            match status {
+                200 => {
+                    card = serde_json::from_slice::<Value>(&body).ok();
+                    break;
+                }
+                404 => {}
+                429 => return Err(slow_down()),
+                s => return Err(ScryfallError(format!("Scryfall answered {s} when asked about {name}."))),
+            }
+        }
+        let card = card.ok_or_else(|| ScryfallError(format!("Scryfall doesn\u{2019}t know a card called {name}.")))?;
+        let prints = str_field(&card, "prints_search_uri");
+        if !prints.starts_with(&format!("{}/", self.api)) {
+            return Err(ScryfallError(format!("Scryfall didn\u{2019}t say where the printings of {name} are.")));
+        }
+        let (status, body) = self.get_raw(prints, &[])?;
         parse_search(status, &body)
     }
 
@@ -562,6 +605,27 @@ mod tests {
         assert_eq!(more.next, None);
         assert!(c.search_more("https://elsewhere.example/cards?page=2").is_err(), "paging stays on Scryfall");
         assert_eq!(c.http.gets.borrow()[0], "https://api/cards/search t:goblin");
+    }
+
+    #[test]
+    fn printings_follow_scryfalls_list_of_prints() {
+        let mut c = Client::with_http(mock(), "https://api", None);
+        let page = c.printings(" Bolt ").unwrap();
+        assert_eq!((page.total, page.cards.len()), (2, 2));
+        assert_eq!((page.cards[0].printing(), page.cards[0].year()), ("M10 146".to_owned(), Some("2009")));
+        assert_eq!(page.cards[1].year(), None, "no release date, no year");
+        assert_eq!(
+            *c.http.gets.borrow(),
+            vec![
+                "https://api/cards/named exact=Bolt",
+                "https://api/cards/named fuzzy=Bolt",
+                "https://api/cards/search?order=released&q=oracleid%3Ax&unique=prints"
+            ],
+            "an exact name first, then Scryfall's best guess"
+        );
+        let e = c.printings("Insectile Aberration").unwrap_err();
+        assert_eq!(e.0, "Scryfall didn\u{2019}t say where the printings of Insectile Aberration are.", "the list stays on Scryfall");
+        assert_eq!(c.printings("Nothing").unwrap_err().0, "Scryfall doesn\u{2019}t know a card called Nothing.");
     }
 
     #[test]
@@ -628,6 +692,24 @@ mod tests {
 
         fn send(&self, req: &Raw) -> Result<(u16, Vec<u8>), ScryfallError> {
             let (url, query) = (req.url, req.query);
+            if url.ends_with("/cards/named") {
+                let (mode, name) = query.first().copied().unwrap_or_default();
+                self.gets.borrow_mut().push(format!("{url} {mode}={name}"));
+                let prints = match (mode, name) {
+                    ("fuzzy", "Bolt") => "https://api/cards/search?order=released&q=oracleid%3Ax&unique=prints",
+                    ("exact", "Insectile Aberration") => "https://elsewhere.example/cards/search",
+                    _ => return Ok((404, br#"{"object":"error"}"#.to_vec())),
+                };
+                let body = json!({ "name": "Lightning Bolt", "prints_search_uri": prints });
+                return Ok((200, serde_json::to_vec(&body).unwrap()));
+            }
+            if url.contains("oracleid") {
+                self.gets.borrow_mut().push(url.to_owned());
+                let mut m10 = card("Lightning Bolt", "m10", "146");
+                m10["released_at"] = json!("2009-07-17");
+                let body = json!({ "total_cards": 2, "has_more": false, "data": [m10, card("Lightning Bolt", "lea", "161")] });
+                return Ok((200, serde_json::to_vec(&body).unwrap()));
+            }
             let q = query.iter().find(|(k, _)| *k == "q").map_or("", |p| p.1);
             self.gets.borrow_mut().push(format!("{url} {q}"));
             let (status, body) = if url.ends_with("page=2") {
@@ -683,6 +765,9 @@ mod tests {
         assert_eq!(identifier(&l), json!({ "set": "c21", "collector_number": "263" }));
         let l = DeckLine { count: 1, name: "Fire // Ice".into(), set: None, number: None, id: None };
         assert_eq!(identifier(&l), json!({ "name": "Fire" }));
+        // A code Scryfall can't have would make it refuse the whole batch.
+        let l = DeckLine { count: 1, name: "Opt".into(), set: Some("uz".into()), number: Some("65".into()), id: None };
+        assert_eq!(identifier(&l), json!({ "name": "Opt" }));
     }
 
     #[test]

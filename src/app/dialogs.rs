@@ -5,7 +5,9 @@ use egui::{Rect, RichText, Sense, Ui, UiBuilder, vec2};
 use craft_ui::tokens::{radius, space, type_size};
 use craft_ui::{Tokens, Variant};
 
+use super::thumbs::{Thumb, Thumbs};
 use super::{App, IMAGE_EXTENSIONS};
+use crate::import::{CubeProfile, Link};
 
 const STEPS: [(&str, &str, &str); 4] = [
     ("layout-grid", "Add cards", "Paste a deck list or a deck link, open a CSV, or search Scryfall. Or add your own images."),
@@ -15,10 +17,75 @@ const STEPS: [(&str, &str, &str); 4] = [
 ];
 
 /// A supported link, or a list with at least one card.
-fn ready_to_find(text: &str) -> bool {
+pub(super) fn ready_to_find(text: &str) -> bool {
     use crate::import::{card_list_csv, detect, looks_like_link};
     detect(text).is_some()
         || (!looks_like_link(text) && (card_list_csv(text).is_some_and(|l| !l.cards.is_empty()) || crate::deck::parse(text).total() > 0))
+}
+
+const CUBE_ROW_H: f32 = 60.0;
+
+/// A Cube Cobra profile's cubes as rows; the link of the one clicked.
+fn cube_choices(ui: &mut Ui, profile: &CubeProfile, thumbs: &mut Thumbs, t: &Tokens) -> Option<String> {
+    ui.label(RichText::new(profile.heading()).size(type_size::SMALL).strong().color(t.text));
+    if profile.cubes.is_empty() {
+        ui.label(RichText::new("This profile has no public cubes.").size(type_size::SMALL).color(t.text_muted));
+        return None;
+    }
+    ui.add_space(space::XS);
+    let dir = crate::scryfall::previews_dir();
+    let mut picked = None;
+    egui::ScrollArea::vertical().id_salt("cubes").max_height(CUBE_ROW_H * 4.0).show(ui, |ui| {
+        for cube in &profile.cubes {
+            let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CUBE_ROW_H), Sense::click());
+            let painter = ui.painter().clone();
+            if resp.hovered() {
+                painter.rect_filled(row, egui::CornerRadius::same(radius::MD), t.hover);
+            }
+            let art = Rect::from_min_size(row.min + vec2(6.0, 6.0), vec2(66.0, CUBE_ROW_H - 12.0));
+            let rounding = egui::CornerRadius::same(radius::SM);
+            let thumb = match (cube.art_url(), &dir, &cube.art) {
+                (Some(url), Some(dir), Some(id)) => thumbs.get_remote(&url, &dir.join(format!("art-{id}.jpg"))),
+                _ => &Thumb::Failed,
+            };
+            match thumb {
+                Thumb::Ready { texture, .. } => {
+                    egui::Image::from_texture(texture).corner_radius(rounding).paint_at(ui, art);
+                }
+                Thumb::Loading => {
+                    painter.rect_filled(art, rounding, t.hover);
+                    egui::Spinner::new().size(14.0).paint_at(ui, Rect::from_center_size(art.center(), vec2(14.0, 14.0)));
+                }
+                Thumb::Failed => {
+                    painter.rect_filled(art, rounding, t.hover);
+                    craft_ui::icons::paint(ui, Rect::from_center_size(art.center(), vec2(18.0, 18.0)), "layers", t.text_muted);
+                }
+            }
+            let text_left = art.right() + space::MD;
+            let text_w = (row.right() - 36.0 - text_left).max(40.0);
+            let name = painter.layout(cube.name.clone(), craft_ui::fonts::medium(ui.ctx(), type_size::BODY), t.text, text_w);
+            let cards = if cube.cards == 1 { "1 card".to_owned() } else { format!("{} cards", cube.cards) };
+            let detail = if cube.category.is_empty() { cards } else { format!("{cards}  \u{b7}  {}", cube.category) };
+            let detail = painter.layout_no_wrap(detail, craft_ui::fonts::regular(type_size::SMALL), t.text_muted);
+            let top = row.center().y - (name.size().y + 2.0 + detail.size().y) / 2.0;
+            let detail_top = top + name.size().y + 2.0;
+            painter.galley(egui::pos2(text_left, top), name, t.text);
+            painter.galley(egui::pos2(text_left, detail_top), detail, t.text_muted);
+            let chevron = Rect::from_center_size(egui::pos2(row.right() - 18.0, row.center().y), vec2(16.0, 16.0));
+            craft_ui::icons::paint(ui, chevron, "chevron-right", if resp.hovered() { t.accent } else { t.text_muted });
+            if resp.on_hover_text(format!("Import {}", cube.name)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                picked = Some(cube.link());
+            }
+        }
+    });
+    if profile.more {
+        ui.label(
+            RichText::new("The profile has more cubes than these. To import one of those, paste its link.")
+                .size(type_size::SMALL)
+                .color(t.text_muted),
+        );
+    }
+    picked
 }
 
 fn modal_frame(t: &Tokens) -> egui::Frame {
@@ -253,7 +320,7 @@ impl App {
             ui.label(
                 RichText::new(
                     "Paste a deck list, one card per line, a CSV card list, or a link to a deck on Moxfield, Archidekt, \
-                     MTGGoldfish, Deckstats, TappedOut, AetherHub or Scryfall, or a Cube Cobra cube.",
+                     MTGGoldfish, Deckstats, TappedOut, AetherHub or Scryfall, or a Cube Cobra cube or profile.",
                 )
                 .size(type_size::BODY)
                 .color(t.text_muted),
@@ -270,6 +337,9 @@ impl App {
                 resp.request_focus();
             }
             ui.add_space(space::SM);
+            let link = crate::import::detect(&dlg.text);
+            let is_profile = matches!(link, Some(Link::CubeCobraUser(_)));
+            let mut cube = None;
             if let Some((text, fraction)) = &progress {
                 ui.horizontal(|ui| {
                     match fraction {
@@ -278,11 +348,17 @@ impl App {
                     };
                     ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
                 });
-            } else if let Some(link) = crate::import::detect(&dlg.text) {
+            } else if let Some((_, profile)) = dlg.profile.as_ref().filter(|(text, _)| text.as_str() == dlg.text.trim()) {
+                cube = cube_choices(ui, profile, &mut self.thumbs, t);
+            } else if let Some(link) = &link {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
                     craft_ui::icons::paint(ui, r, "circle-check", t.success);
-                    let text = format!("{} link. Find cards downloads the list.", link.describe());
+                    let text = if is_profile {
+                        "Cube Cobra profile link. Find cubes lists its cubes to choose from.".to_owned()
+                    } else {
+                        format!("{} link. Find cards downloads the list.", link.describe())
+                    };
                     ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
                 });
             } else if crate::import::looks_like_link(&dlg.text) {
@@ -324,7 +400,8 @@ impl App {
                     } else {
                         let ready = ready_to_find(&dlg.text);
                         ui.add_enabled_ui(ready, |ui| {
-                            if craft_ui::button(ui, "Find cards", Variant::Primary).clicked() {
+                            let label = if is_profile { "Find cubes" } else { "Find cards" };
+                            if craft_ui::button(ui, label, Variant::Primary).clicked() {
                                 action = Some("find");
                             }
                         });
@@ -337,16 +414,16 @@ impl App {
             if !busy && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter)) {
                 action = Some("find");
             }
+            // A cube picked from a profile's list imports like its own link.
+            if let Some(link) = cube {
+                dlg.text = link;
+                action = Some("find");
+            }
             action
         });
         let action = r.inner.or_else(|| (r.should_close() && !busy).then_some("cancel"));
         match action {
-            Some("find") => {
-                let (doc, text) = (dlg.doc, dlg.text.clone());
-                if ready_to_find(&text) {
-                    self.find_cards(ctx, doc, text);
-                }
-            }
+            Some("find") => self.find_from_dialog(ctx),
             Some("stop") => {
                 if let Some(r) = self.jobs.running.iter().find(|r| r.label == "Finding cards") {
                     self.jobs.cancel(r.id);

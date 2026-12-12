@@ -81,6 +81,8 @@ pub const COMMANDS: &[Command] = &[
     ),
     with_key(kw(cmd("cards.search", "Search Scryfall", "Cards", Some("search")), "find card lookup printing"), Modifiers::COMMAND, Key::F),
     with_key(kw(cmd("cards.remove", "Remove selected card", "Cards", Some("trash-2")), "delete"), Modifiers::NONE, Key::Delete),
+    kw(cmd("cards.choose_printing", "Choose printing of selected card", "Cards", Some("layers")), "set edition version art"),
+    kw(cmd("cards.choose_printings", "Choose printings Scryfall picked", "Cards", Some("layers")), "set edition version art default unspecified"),
     cmd("cards.replace_image", "Replace image of selected card", "Cards", Some("replace")),
     kw(cmd("cards.clear", "Remove all cards", "Cards", Some("trash-2")), "clear empty"),
     with_key(cmd("sheet.next", "Next sheet", "View", Some("chevron-right")), Modifiers::NONE, Key::PageDown),

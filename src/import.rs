@@ -11,11 +11,13 @@ use serde_json::Value;
 
 use crate::deck::{self, DeckLine, MAX_COPIES};
 use crate::project::CardEntry;
-use crate::scryfall::{Client, Face, Http, Raw, ScryfallError, SearchCard};
+use crate::scryfall::{self, Client, Face, Http, Raw, ScryfallError, SearchCard};
 
 const SCRYFALL_DECKS: &str = "https://api.scryfall.com/decks/";
 const MOXFIELD_DECKS: &str = "https://api.moxfield.com/v2/decks/all/";
 const CUBECOBRA_CUBES: &str = "https://cubecobra.com/cube/api/cubeJSON/";
+const CUBECOBRA_CUBE_PAGES: &str = "https://cubecobra.com/cube/overview/";
+const CUBECOBRA_USERS: &str = "https://cubecobra.com/user/view/";
 const ARCHIDEKT_DECKS: &str = "https://archidekt.com/api/decks/";
 const MTGGOLDFISH_DECKS: &str = "https://www.mtggoldfish.com/deck/component";
 const DECKSTATS_DECKS: &str = "https://deckstats.net/decks/";
@@ -47,6 +49,8 @@ pub enum Link {
     },
     Moxfield(String),
     CubeCobra(String),
+    /// Someone's profile, which lists their cubes rather than holding cards.
+    CubeCobraUser(String),
     Archidekt(String),
     MtgGoldfish(String),
     Deckstats {
@@ -67,6 +71,7 @@ impl Link {
             Link::ScryfallCard { set, number } => format!("Scryfall card {} {number}", set.to_ascii_uppercase()),
             Link::Moxfield(_) => "Moxfield deck".into(),
             Link::CubeCobra(_) => "Cube Cobra cube".into(),
+            Link::CubeCobraUser(_) => "Cube Cobra profile".into(),
             Link::Archidekt(_) => "Archidekt deck".into(),
             Link::MtgGoldfish(_) => "MTGGoldfish deck".into(),
             Link::Deckstats { .. } => "Deckstats deck".into(),
@@ -79,12 +84,70 @@ impl Link {
         match self {
             Link::ScryfallDeck(_) | Link::ScryfallSearch(_) | Link::ScryfallCard { .. } => "Scryfall",
             Link::Moxfield(_) => "Moxfield",
-            Link::CubeCobra(_) => "Cube Cobra",
+            Link::CubeCobra(_) | Link::CubeCobraUser(_) => "Cube Cobra",
             Link::Archidekt(_) => "Archidekt",
             Link::MtgGoldfish(_) => "MTGGoldfish",
             Link::Deckstats { .. } => "Deckstats",
             Link::TappedOut(_) => "TappedOut",
             Link::AetherHub(_) => "AetherHub",
+        }
+    }
+
+    /// What kind of thing the link points at.
+    fn noun(&self) -> &'static str {
+        match self {
+            Link::ScryfallSearch(_) => "search",
+            Link::ScryfallCard { .. } => "card",
+            Link::CubeCobra(_) => "cube",
+            Link::CubeCobraUser(_) => "profile",
+            _ => "deck",
+        }
+    }
+}
+
+/// A cube listed on a Cube Cobra profile.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CubeSummary {
+    pub id: String,
+    pub name: String,
+    pub cards: u32,
+    /// Cube Cobra's category for it, like Vintage or Pauper; may be empty.
+    pub category: String,
+    /// The Scryfall id of the card whose art the cube shows.
+    pub art: Option<String>,
+}
+
+impl CubeSummary {
+    /// The cube's page, which the importer reads like any cube link.
+    pub fn link(&self) -> String {
+        format!("{CUBECOBRA_CUBE_PAGES}{}", self.id)
+    }
+
+    /// The cube's art from Scryfall, cropped to the illustration.
+    pub fn art_url(&self) -> Option<String> {
+        let id = self.art.as_deref()?;
+        let mut c = id.chars();
+        let (a, b) = (c.next()?, c.next()?);
+        Some(format!("https://cards.scryfall.io/art_crop/front/{a}/{b}/{id}.jpg"))
+    }
+}
+
+/// The cubes on a Cube Cobra profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CubeProfile {
+    /// The profile's username.
+    pub name: Option<String>,
+    pub cubes: Vec<CubeSummary>,
+    /// The page lists only some of the profile's cubes.
+    pub more: bool,
+}
+
+impl CubeProfile {
+    /// Who the cubes belong to, for headings: "cubefan's cubes".
+    pub fn heading(&self) -> String {
+        match &self.name {
+            Some(n) => format!("{n}\u{2019}s cubes"),
+            None => "Cubes on this profile".into(),
         }
     }
 }
@@ -183,6 +246,7 @@ pub fn detect(text: &str) -> Option<Link> {
         // Cube pages are /cube/<page>/<id>; /c/<id> is the short form. /cube/deck/… is a drafted deck.
         ("cubecobra.com", ["cube", page, id, ..]) if *page != "deck" && is_slug(id) => Some(Link::CubeCobra((*id).to_owned())),
         ("cubecobra.com", ["c", id, ..]) if is_slug(id) => Some(Link::CubeCobra((*id).to_owned())),
+        ("cubecobra.com", ["user", "view", id, ..]) if is_slug(id) => Some(Link::CubeCobraUser((*id).to_owned())),
         ("archidekt.com", ["decks", id, ..]) if is_number(id) => Some(Link::Archidekt((*id).to_owned())),
         ("mtggoldfish.com", ["deck", id, ..] | ["deck", "download" | "arena_download", id, ..]) if is_number(id) => {
             Some(Link::MtgGoldfish((*id).to_owned()))
@@ -280,6 +344,11 @@ pub fn fetch<H: Http>(link: &Link, client: &mut Client<H>, progress: &mut dyn Fn
             let v: Value = serde_json::from_slice(&body).map_err(|_| ImportError("Cube Cobra sent a cube that couldn't be read.".into()))?;
             cubecobra_cube(&v)
         }
+        Link::CubeCobraUser(user) => {
+            // A profile holds cubes, not cards: say which cubes there are to import.
+            progress("Reading the Cube Cobra profile".into());
+            return err(profile_message(&cubecobra_profile(client, user)?));
+        }
         Link::Archidekt(id) => {
             progress("Downloading the Archidekt deck".into());
             let body = site_get(client, link, &Raw::get(&format!("{ARCHIDEKT_DECKS}{id}/")))?;
@@ -350,8 +419,15 @@ pub struct Gathered {
 }
 
 /// A project entry for one downloaded face.
-pub fn entry_for(face: &Face, image: std::path::PathBuf, copies: u32) -> CardEntry {
-    CardEntry { name: face.name.clone(), image, copies, set: Some(face.set.clone()), number: Some(face.number.clone()) }
+/// `default_printing`: the list didn't name this printing; Scryfall picked it.
+pub fn entry_for(face: &Face, image: std::path::PathBuf, copies: u32, default_printing: bool) -> CardEntry {
+    CardEntry { name: face.name.clone(), image, copies, set: Some(face.set.clone()), number: Some(face.number.clone()), default_printing }
+}
+
+/// Whether a deck line said which printing it meant: by Scryfall id, or by a set that Scryfall
+/// kept to (it drops a set it doesn't know and finds the card by name).
+fn names_printing(line: &DeckLine, face: &Face) -> bool {
+    line.id.is_some() || line.set.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&face.set))
 }
 
 /// From pasted text (a supported link or a deck list) to card images on disk.
@@ -391,11 +467,101 @@ pub fn gather<H: Http>(
                 return err("Stopped finding cards.");
             }
             progress(format!("Downloading {}", face.name), Some(0.2 + 0.8 * entries.len() as f32 / total.max(1) as f32));
-            entries.push(entry_for(face, client.image(face)?, line.count));
+            entries.push(entry_for(face, client.image(face)?, line.count, !names_printing(line, face)));
         }
     }
     let missing = missing.iter().filter_map(|i| lines.get(*i)).map(|l| l.name.clone()).collect();
     Ok(Gathered { title, entries, missing, skipped })
+}
+
+/// The cubes listed on a Cube Cobra profile.
+pub fn cubecobra_profile<H: Http>(client: &mut Client<H>, user: &str) -> Result<CubeProfile, ImportError> {
+    let link = Link::CubeCobraUser(user.to_owned());
+    let body = site_get(client, &link, &Raw::get(&format!("{CUBECOBRA_USERS}{user}")).page())?;
+    let page = String::from_utf8_lossy(&body);
+    // A missing profile sends the app on to Cube Cobra's "not found" page.
+    if page.contains(r#""pageName":"ErrorPage""#) {
+        return err("That Cube Cobra profile wasn't found. Check the link.");
+    }
+    cubecobra_profile_page(&page).ok_or_else(|| unreadable(&link))
+}
+
+/// For the command line, and anything else that can't offer a choice: which cubes to import instead.
+pub fn profile_message(p: &CubeProfile) -> String {
+    let whose = p.name.as_ref().map_or("a Cube Cobra profile".to_owned(), |n| format!("{n}\u{2019}s Cube Cobra profile"));
+    if p.cubes.is_empty() {
+        return format!("That\u{2019}s {whose}, and it has no public cubes. Paste a link to a cube instead.");
+    }
+    let mut out = format!("That\u{2019}s {whose}, not a cube. Import one of its cubes by its link:");
+    for c in &p.cubes {
+        out.push_str(&format!("\n  {} ({} cards)  {}", c.name, c.cards, c.link()));
+    }
+    if p.more {
+        out.push_str("\n  The profile has more cubes than these; find them on Cube Cobra.");
+    }
+    out
+}
+
+/// A Cube Cobra profile page: the page's data sits in `window.reactProps`, a script object.
+fn cubecobra_profile_page(html: &str) -> Option<CubeProfile> {
+    let at = html.find("window.reactProps")?;
+    let after = html.get(at..)?;
+    let v = js_object(after.get(after.find('{')?..)?)?;
+    let cubes = v
+        .get("cubes")?
+        .as_array()?
+        .iter()
+        .filter_map(|c| {
+            let id = c.get("id").and_then(Value::as_str).filter(|s| is_slug(s))?;
+            let name = c.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Untitled cube");
+            Some(CubeSummary {
+                id: id.to_owned(),
+                name: name.to_owned(),
+                cards: c.get("cardCount").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0),
+                category: c.get("categoryOverride").and_then(Value::as_str).unwrap_or_default().trim().to_owned(),
+                art: c.pointer("/image/id").and_then(Value::as_str).filter(|s| is_uuid(s)).map(str::to_owned),
+            })
+        })
+        .collect();
+    let name = v.pointer("/owner/username").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    let more = v.get("lastKey").is_some_and(|k| !k.is_null());
+    Some(CubeProfile { name, cubes, more })
+}
+
+/// The object literal at the start of `s`, read as JSON once its bare `undefined`s are `null`s.
+fn js_object(s: &str) -> Option<Value> {
+    let mut out = String::new();
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    let mut chars = s.char_indices();
+    while let Some((i, c)) = chars.next() {
+        if in_string {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.saturating_sub(1),
+            'u' if s.get(i..).is_some_and(|r| r.starts_with("undefined")) => {
+                out.push_str("null");
+                chars.nth("undefined".len() - 2);
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+        if depth == 0 {
+            break;
+        }
+    }
+    serde_json::from_str(&out).ok()
 }
 
 /// A deck site's answer, with the usual explanations for the usual failures.
@@ -404,11 +570,15 @@ fn site_get<H: Http>(client: &mut Client<H>, link: &Link, req: &Raw) -> Result<V
     let (status, body) = client.send(req)?;
     match status {
         200..=299 => Ok(body),
-        404 => err(format!("That {} wasn't found. Check the link, and that the deck is public.", link.describe())),
+        404 => err(format!("That {} wasn't found. Check the link, and that the {} is public.", link.describe(), link.noun())),
         // Cloudflare's checks for browsers answer 403 or 503.
+        401 | 403 | 503 if matches!(link, Link::CubeCobraUser(_)) => {
+            err("Cube Cobra didn't let the app read this profile. Open the cube you want on Cube Cobra and paste its link instead.")
+        }
         401 | 403 | 503 => err(format!(
-            "{site} didn't let the app download this deck. On the deck's page, use {site}'s export to copy the list as text, \
-             then paste it here instead."
+            "{site} didn't let the app download this {noun}. On the {noun}'s page, use {site}'s export to copy the list as text, \
+             then paste it here instead.",
+            noun = link.noun()
         )),
         429 => err(format!("{site} asked us to slow down. Wait a minute and try again.")),
         s => err(answered(site, s)),
@@ -417,8 +587,15 @@ fn site_get<H: Http>(client: &mut Client<H>, link: &Link, req: &Raw) -> Result<V
 
 fn unreadable(link: &Link) -> ImportError {
     let site = link.site();
+    if matches!(link, Link::CubeCobraUser(_)) {
+        return ImportError(
+            "Cube Cobra sent a profile page the app couldn't read; the site may have changed. Open the cube you want and paste its link instead."
+                .into(),
+        );
+    }
     ImportError(format!(
-        "{site} sent a page the app couldn't read; the site may have changed. Use {site}'s export to copy the deck as text, then paste it here."
+        "{site} sent a page the app couldn't read; the site may have changed. Use {site}'s export to copy the {} as text, then paste it here.",
+        link.noun()
     ))
 }
 
@@ -505,8 +682,11 @@ fn column_key(header: &str) -> String {
     header.trim().to_lowercase().replace(['_', '-'], " ").split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Scryfall's set codes are 3 to 6 letters and digits. Sites with their own codes (MTGGoldfish's
+/// "UZ" for Urza's Saga) fail this, or name a set Scryfall then doesn't find for the card, which
+/// falls back to the card's default printing.
 fn looks_like_set_code(s: &str) -> bool {
-    (2..=6).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric())
+    scryfall::is_set_code(s)
 }
 
 /// The delimiter of a CSV file's header line: commas, semicolons (spreadsheets in many
@@ -1014,7 +1194,11 @@ mod tests {
                 return Ok((self.status, b"<html>Just a moment...</html>".to_vec()));
             }
             let page = |s: &str| Ok((200, s.as_bytes().to_vec()));
-            if url.starts_with(MTGGOLDFISH_DECKS) {
+            if url == format!("{CUBECOBRA_USERS}me") {
+                return page(CUBECOBRA_PROFILE);
+            } else if url.starts_with(CUBECOBRA_USERS) {
+                return page(r#"<script>window.reactProps = {"title":"404: Page not found","pageName":"ErrorPage"};</script>"#);
+            } else if url.starts_with(MTGGOLDFISH_DECKS) {
                 return page(GOLDFISH);
             } else if url.starts_with(DECKSTATS_DECKS) {
                 return page(DECKSTATS);
@@ -1043,6 +1227,61 @@ mod tests {
 
     fn client(status: u16) -> Client<Sites> {
         Client::with_http(Sites { asked: RefCell::new(Vec::new()), status }, "https://api.scryfall.com", None)
+    }
+
+    #[test]
+    fn lines_without_a_printing_get_scryfalls() {
+        let face = Face { name: "Opt".into(), set: "xln".into(), number: "65".into(), face: 0, image_url: String::new() };
+        let line = |set: Option<&str>, id: Option<&str>| DeckLine {
+            count: 1,
+            name: "Opt".into(),
+            set: set.map(str::to_owned),
+            number: None,
+            id: id.map(str::to_owned),
+        };
+        assert!(!names_printing(&line(None, None), &face), "a bare name leaves the printing to Scryfall");
+        assert!(names_printing(&line(Some("XLN"), None), &face));
+        assert!(names_printing(&line(None, Some("1b2c")), &face));
+        assert!(!names_printing(&line(Some("uz"), None), &face), "a set Scryfall dropped didn't pick the printing");
+        let e = entry_for(&face, "/cache/opt.png".into(), 2, true);
+        assert_eq!((e.printing().as_deref(), e.copies, e.default_printing), (Some("XLN 65"), 2, true));
+    }
+
+    #[test]
+    fn reads_cube_cobra_profiles() {
+        assert_eq!(
+            detect("https://cubecobra.com/user/view/0f1e2d3c-4b5a-4968-8776-655443322110"),
+            Some(Link::CubeCobraUser("0f1e2d3c-4b5a-4968-8776-655443322110".into()))
+        );
+        let p = cubecobra_profile_page(CUBECOBRA_PROFILE).unwrap();
+        assert_eq!(p.name.as_deref(), Some("cubefan"));
+        assert!(!p.more, "an undefined lastKey means no more pages");
+        assert_eq!(p.cubes.len(), 2, "a cube with an unusable id is left out");
+        let bus = &p.cubes[0];
+        assert_eq!((bus.name.as_str(), bus.cards, bus.category.as_str()), ("Peasant Cube", 450, "Pauper"));
+        assert_eq!(bus.link(), "https://cubecobra.com/cube/overview/2b7c9e41-5d3a-4f86-9c12-7e5a0b3d8f64");
+        assert_eq!(bus.art_url().as_deref(), Some("https://cards.scryfall.io/art_crop/front/9/a/9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d.jpg"));
+        assert_eq!((p.cubes[1].name.as_str(), p.cubes[1].art.as_deref()), ("Untitled cube", None));
+        assert_eq!(detect(&bus.link()), Some(Link::CubeCobra(bus.id.clone())), "a listed cube imports like any cube link");
+
+        // Fetching a profile says which cubes to import instead.
+        let mut c = client(200);
+        let e = fetch(&Link::CubeCobraUser("me".into()), &mut c, &mut |_| {}).unwrap_err();
+        assert!(e.0.starts_with("That\u{2019}s cubefan\u{2019}s Cube Cobra profile, not a cube."), "{e}");
+        assert!(e.0.contains("Peasant Cube (450 cards)  https://cubecobra.com/cube/overview/2b7c9e41"), "{e}");
+        let e = fetch(&Link::CubeCobraUser("nobody".into()), &mut c, &mut |_| {}).unwrap_err();
+        assert_eq!(e.0, "That Cube Cobra profile wasn't found. Check the link.");
+        let e = cubecobra_profile(&mut client(403), "me").unwrap_err();
+        assert!(e.0.starts_with("Cube Cobra didn't let the app read this profile."), "{e}");
+        let none = CubeProfile { name: None, cubes: Vec::new(), more: false };
+        assert_eq!(profile_message(&none), "That\u{2019}s a Cube Cobra profile, and it has no public cubes. Paste a link to a cube instead.");
+    }
+
+    #[test]
+    fn script_objects_read_as_json() {
+        let v = js_object(r#"{"a":undefined,"b":[undefined,"undefined {"],"c":"\"}"} trailing"#).unwrap();
+        assert_eq!(v, json!({ "a": null, "b": [null, "undefined {"], "c": "\"}" }));
+        assert_eq!(js_object("{\"a\":"), None, "a cut-off object isn't read");
     }
 
     #[test]
@@ -1087,6 +1326,13 @@ mod tests {
   var elem = document.getElementById('x');
   elem.innerHTML = '<div class=\'deck-table-container\'>\n<table class=\'deck-view-deck-table\'>\n<tr class=\'deck-category-header deck-maindeck-summary-header\'>\n<th colspan=\'4\'>\nMaindeck (61)\n<\/th>\n<\/tr>\n<tr class=\'deck-category-header\'>\n<th colspan=\'4\'>\nCommander\n<\/th>\n<\/tr>\n<tr data-card-name=\'Kraum, Ludevic&#39;s Opus\' data-card-quantity=\'1\' data-card-uuid=\'x\'>\n<td class=\'text-end\'>\n1\n<\/td>\n<td class=\'\'>\n<span class=\'card_id card_name\'><a data-card-id=\"Kraum, Ludevic&#39;s Opus &lt;Barnabas Tharmr&gt; [FCA]\" href=\"/price/x\">Kraum, Ludevic&#39;s Opus<\/a><\/span>\n<\/td>\n<\/tr>\n<tr class=\'deck-category-header\'>\n<th colspan=\'4\'>\nLands\n(60)\n<\/th>\n<\/tr>\n<tr data-card-name=\'Island\' data-card-quantity=\'60\'>\n<td>60<\/td>\n<td><span><a data-card-id=\"Island &lt;285&gt; [PRM-ARENA]\">Island<\/a><\/span><\/td>\n<\/tr>\n<tr class=\'deck-category-header\'>\n<th colspan=\'4\'>\nMaybeboard\n<\/th>\n<\/tr>\n<tr data-card-name=\'Opt\' data-card-quantity=\'1\'>\n<td>1<\/td>\n<\/tr>\n<tr class=\'deck-category-header\'>\n<th colspan=\'4\'>\n62 Cards Total\n<\/th>\n<\/tr>\n<\/table>\n<\/div>';
 })();"#;
+
+    /// Shaped like a Cube Cobra profile page: a script object, with `undefined`s that JSON lacks.
+    const CUBECOBRA_PROFILE: &str = r#"<html><script>window.dataLayer = [];</script><script nonce="x">window.reactProps = {"owner":{"about":"Cube {nights} \"undefined\" here","cubes":[],"username":"cubefan"},"cubes":[
+ {"id":"2b7c9e41-5d3a-4f86-9c12-7e5a0b3d8f64","shortId":"","name":"Peasant Cube","cardCount":450,"categoryOverride":"Pauper","image":{"id":"9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d","uri":"x"},"extra":undefined},
+ {"id":"6c5d4e3f-2a1b-4c0d-9e8f-7a6b5c4d3e2f","shortId":undefined,"name":"  ","cardCount":360,"categoryOverride":"","image":{"id":"not a card"}},
+ {"id":"bad id!","name":"Skipped","cardCount":1}
+],"lastKey":undefined,"followersCount":0};</script></body></html>"#;
 
     /// Shaped like a Deckstats deck page: the deck's data in a JSON script tag.
     const DECKSTATS: &str = r#"<!DOCTYPE html><html><head><script>window.__APP_BASE__ = "";</script></head><body>

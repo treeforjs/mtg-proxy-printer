@@ -8,6 +8,7 @@ mod dialogs;
 mod doc;
 mod inspector;
 mod jobs;
+mod printings;
 mod search;
 mod thumbs;
 
@@ -42,6 +43,8 @@ const IMAGE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "bmp", "gif",
 pub(crate) struct AddDialog {
     pub doc: u64,
     pub text: String,
+    /// The cubes of the Cube Cobra profile the text was a link to, once looked up.
+    pub profile: Option<(String, import::CubeProfile)>,
 }
 
 /// Headless screenshots for docs and design review: set MTGPP_SCREENSHOT to a PNG path.
@@ -71,6 +74,9 @@ pub struct App {
     dry_run: bool,
     add_dialog: Option<AddDialog>,
     search: search::Search,
+    /// Choosing a card's printing, in the Cards panel.
+    picker: Option<printings::Picker>,
+    printings_generation: u64,
     settings_open: bool,
     help_open: bool,
     confirm_quit: bool,
@@ -147,6 +153,8 @@ impl App {
             dry_run: false,
             add_dialog: None,
             search: search::Search::default(),
+            picker: None,
+            printings_generation: 0,
             settings_open: false,
             help_open: false,
             confirm_quit: false,
@@ -287,6 +295,10 @@ impl App {
                     "cut.sheet" => has_cards && !self.cutting(),
                     "cut.stop" => self.cutting(),
                     "cards.remove" | "cards.replace_image" => self.doc().is_some_and(|d| d.selected.is_some()),
+                    "cards.choose_printing" => {
+                        self.doc().is_some_and(|d| d.selected.and_then(|i| d.project.cards.get(i)).is_some_and(printings::has_printings))
+                    }
+                    "cards.choose_printings" => self.doc().is_some_and(|d| d.project.cards.iter().any(|c| c.default_printing)),
                     "edit.undo" => self.doc().is_some_and(Doc::can_undo),
                     "edit.redo" => self.doc().is_some_and(Doc::can_redo),
                     "sheet.next" => self.doc().is_some_and(|d| d.sheet + 1 < d.sheets()),
@@ -382,7 +394,7 @@ impl App {
                     self.new_project();
                 }
                 if let Some(d) = self.doc() {
-                    self.add_dialog = Some(AddDialog { doc: d.id, text: String::new() });
+                    self.add_dialog = Some(AddDialog { doc: d.id, text: String::new(), profile: None });
                 }
             }
             "cards.search" => {
@@ -423,6 +435,12 @@ impl App {
                     self.remove_card(e);
                 }
             }
+            "cards.choose_printing" => {
+                if let Some(e) = self.doc().and_then(|d| d.selected) {
+                    self.open_picker(ctx, e, false);
+                }
+            }
+            "cards.choose_printings" => self.choose_default_printings(ctx),
             "cards.replace_image" => {
                 if let Some((doc, entry)) = self.doc().and_then(|d| Some((d.id, d.selected?))) {
                     self.jobs.dialog(ctx, DialogPurpose::ReplaceImage { doc, entry }, || {
@@ -589,6 +607,22 @@ impl App {
         added
     }
 
+    /// The Add cards dialog's Find button: the cards of a list or link, or the cubes of a Cube Cobra profile.
+    fn find_from_dialog(&mut self, ctx: &egui::Context) {
+        let Some(dlg) = &self.add_dialog else { return };
+        let (doc, text) = (dlg.doc, dlg.text.trim().to_owned());
+        if let Some(import::Link::CubeCobraUser(user)) = import::detect(&text) {
+            self.jobs.spawn(ctx, "Finding cards", true, move |r| {
+                r.progress("Reading the Cube Cobra profile", None);
+                let profile = import::cubecobra_profile(&mut scryfall::Client::new(), &user).map_err(|e| e.to_string())?;
+                r.send(Msg::CubesFound { doc, text, profile });
+                Ok(())
+            });
+        } else if dialogs::ready_to_find(&text) {
+            self.find_cards(ctx, doc, text);
+        }
+    }
+
     fn find_cards(&mut self, ctx: &egui::Context, doc: u64, text: String) {
         self.find_cards_in(ctx, doc, Source::Text(text));
     }
@@ -702,12 +736,31 @@ impl App {
                 }
                 Msg::SearchResults { generation, page, more } => self.search.receive(generation, page, more),
                 Msg::SearchFailed { generation, message } => self.search.fail(generation, message),
+                Msg::PrintingsFound { generation, page, more } => {
+                    if let Some(p) = &mut self.picker {
+                        p.receive(generation, page, more);
+                    }
+                }
+                Msg::PrintingsFailed { generation, message } => {
+                    if let Some(p) = &mut self.picker {
+                        p.fail(generation, message);
+                    }
+                }
+                Msg::PrintingChosen { doc, entry, name, card, faces } => self.printing_chosen(ctx, doc, entry, &name, &card, faces),
                 Msg::SearchAdded { doc, entries } => {
                     self.add_entries(doc, entries, now);
+                }
+                Msg::CubesFound { doc, text, profile } => {
+                    if let Some(d) = &mut self.add_dialog
+                        && d.doc == doc
+                    {
+                        d.profile = Some((text, profile));
+                    }
                 }
                 Msg::CardsFound { doc, entries, missing, skipped, title } => {
                     self.add_dialog = None;
                     let was_empty = self.doc_by_id(doc).is_some_and(|d| d.project.cards.is_empty());
+                    let defaults = printings::step_targets(&entries, true).len();
                     let added = self.add_entries(doc, entries, now);
                     if let (Some(name), Some(d)) = (&title, self.doc_by_id(doc))
                         && was_empty
@@ -726,6 +779,11 @@ impl App {
                         self.toasts.push(Toast::error(format!("Not found on Scryfall: {list}{more}. Check the spelling.")));
                     } else if skipped > 0 {
                         self.toasts.push(Toast::info(format!("Skipped {skipped} lines that weren't cards")));
+                    }
+                    if defaults > 0 {
+                        let what = if defaults == 1 { "1 card uses".to_owned() } else { format!("{defaults} cards use") };
+                        let text = format!("{what} Scryfall\u{2019}s default printing; the list didn\u{2019}t say which");
+                        self.toasts.push(Toast::info(text).with_action("Choose printings", "cards.choose_printings"));
                     }
                 }
                 Msg::Saved { message } => self.toasts.push(Toast::success(message)),
@@ -1158,6 +1216,12 @@ impl App {
                 }
             }
             canvas::Action::Remove(e) => self.remove_card(e),
+            canvas::Action::Printing(e) => {
+                if let Some(d) = self.doc_mut() {
+                    d.selected = Some(e);
+                }
+                self.pending.push("cards.choose_printing".into());
+            }
             canvas::Action::Replace(e) => {
                 if let Some(d) = self.doc_mut() {
                     d.selected = Some(e);
@@ -1205,6 +1269,10 @@ impl App {
             if let (Some(d), Ok(sel)) = (self.docs.get_mut(self.active), std::env::var("MTGPP_SELECT")) {
                 d.selected = sel.parse().ok();
             }
+            // The printings of card N, from Scryfall.
+            if let Some(e) = std::env::var("MTGPP_PRINTING").ok().and_then(|v| v.parse().ok()) {
+                self.open_picker(ctx, e, std::env::var_os("MTGPP_ONLY_DEFAULT").is_some());
+            }
             // Saved search results (Scryfall's JSON), for screenshots without the network.
             if let Some(page) =
                 std::env::var_os("MTGPP_SEARCH_FIXTURE").and_then(|p| std::fs::read(p).ok()).and_then(|b| scryfall::search_page(&b).ok())
@@ -1220,6 +1288,9 @@ impl App {
             && let (Some(d), Ok(text)) = (&mut self.add_dialog, std::env::var("MTGPP_DECK"))
         {
             d.text = text.replace("\\n", "\n");
+            if std::env::var_os("MTGPP_FIND").is_some() {
+                self.find_from_dialog(ctx);
+            }
         }
         let Some(s) = &mut self.screenshot else { return };
         if s.frame >= wait && !s.requested {
@@ -1301,6 +1372,7 @@ mod tests {
                     set: "lea".into(),
                     set_name: "Limited Edition Alpha".into(),
                     number: "161".into(),
+                    released: "1993-08-05".into(),
                     preview_url: None,
                     faces: Vec::new(),
                 };
@@ -1330,7 +1402,35 @@ mod tests {
                     }
                     frames(&ctx, &mut app, size, 1);
                 }
+                // A Cube Cobra profile's cubes to pick from, then one with none.
+                let cube = import::CubeSummary { id: "c1".into(), name: "Peasant Cube".into(), cards: 450, category: "Pauper".into(), art: None };
+                for cubes in [vec![cube], Vec::new()] {
+                    let link = "https://cubecobra.com/user/view/me".to_owned();
+                    if let Some(d) = &mut app.add_dialog {
+                        d.text.clone_from(&link);
+                        d.profile = Some((link, import::CubeProfile { name: Some("me".into()), cubes, more: true }));
+                    }
+                    frames(&ctx, &mut app, size, 1);
+                }
                 app.add_dialog = None;
+                // Cards with Scryfall's default printing, then the printings of one of them.
+                if let Some(d) = app.docs.get_mut(app.active) {
+                    for c in &mut d.project.cards {
+                        (c.set, c.number, c.default_printing) = (Some("lea".into()), Some("161".into()), true);
+                    }
+                }
+                frames(&ctx, &mut app, size, 1);
+                let (doc, name) = app.docs.get(app.active).map(|d| (d.id, d.project.cards[0].name.clone())).unwrap();
+                let results = vec![card("a"), scryfall::SearchCard { set: "m10".into(), number: "146".into(), ..card("b") }];
+                app.picker = Some(printings::Picker { doc, entry: 0, name, results, total: 40, next: Some("n".into()), ..Default::default() });
+                frames(&ctx, &mut app, size, 2);
+                if let Some(p) = &mut app.picker {
+                    p.filter = "m10 2009".into();
+                    p.error = Some("Scryfall doesn\u{2019}t know a card called x.".into());
+                    p.only_default = true;
+                }
+                frames(&ctx, &mut app, size, 1);
+                app.picker = None;
                 for cmd in ["cards.search", "cards.add_deck", "app.settings", "help.workflow", "app.home", "file.new", "file.close", "file.reopen"] {
                     app.pending.push(cmd.into());
                     frames(&ctx, &mut app, size, 2);
@@ -1398,6 +1498,52 @@ mod tests {
         app.run(&ctx, "file.reopen");
         assert_eq!(app.docs.len(), 1);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn choosing_a_printing_changes_every_face_and_undoes() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, None);
+        app.settings_changed_at = None;
+        app.new_project();
+        let doc = app.docs.first().map(|d| d.id).unwrap();
+        let face = |name: &str, set: &str| CardEntry {
+            name: name.into(),
+            image: PathBuf::from(format!("/cache/{set}-{name}.png")),
+            copies: 2,
+            set: Some(set.into()),
+            number: Some("51".into()),
+            default_printing: true,
+        };
+        app.add_entries(doc, vec![face("Delver of Secrets", "inr"), face("Insectile Aberration", "inr")], 0.0);
+        let card = scryfall::SearchCard {
+            id: "isd-51".into(),
+            name: "Delver of Secrets // Insectile Aberration".into(),
+            set: "isd".into(),
+            set_name: "Innistrad".into(),
+            number: "51".into(),
+            released: "2011-09-30".into(),
+            preview_url: None,
+            faces: Vec::new(),
+        };
+        let faces = vec![
+            ("Delver of Secrets".to_owned(), PathBuf::from("/cache/isd-front.png")),
+            ("Insectile Aberration".to_owned(), PathBuf::from("/cache/isd-back.png")),
+        ];
+        app.picker =
+            Some(printings::Picker { doc, entry: 0, name: "Delver of Secrets".into(), applying: Some("isd-51".into()), ..Default::default() });
+        app.printing_chosen(&ctx, doc, 0, "Delver of Secrets", &card, Ok(faces.clone()));
+        let printings = |app: &App| app.docs[0].project.cards.iter().map(|c| (c.printing(), c.default_printing)).collect::<Vec<_>>();
+        assert_eq!(printings(&app), vec![(Some("ISD 51".into()), false); 2]);
+        assert_eq!(app.docs[0].project.cards[1].image, Path::new("/cache/isd-back.png"));
+        assert!(app.picker.as_ref().is_some_and(|p| p.applying.is_none()), "the picker stays open on the card");
+        app.run(&ctx, "edit.undo");
+        assert_eq!(printings(&app), vec![(Some("INR 51".into()), true); 2], "one undo puts both faces back");
+        // The list changed under the picker: nothing changes.
+        app.printing_chosen(&ctx, doc, 0, "Opt", &card, Ok(faces));
+        assert_eq!(printings(&app), vec![(Some("INR 51".into()), true); 2]);
+        app.printing_chosen(&ctx, doc, 0, "Delver of Secrets", &card, Err("offline".into()));
+        assert_eq!(printings(&app), vec![(Some("INR 51".into()), true); 2]);
     }
 
     #[test]

@@ -82,6 +82,9 @@ impl App {
     }
 
     fn cards_panel(&mut self, ui: &mut Ui, t: &Tokens) {
+        if self.picker.is_some() && self.picker_panel(ui, t) {
+            return;
+        }
         let now = ui.input(|i| i.time);
         let Some(doc) = self.docs.get(self.active) else { return };
         let (total, sheets) = (doc.project.total_cards(), doc.sheets());
@@ -112,12 +115,37 @@ impl App {
             craft_ui::empty_state(ui, &e);
             return;
         }
+        // Lists that only name cards get Scryfall's default printings; say so, and offer to choose.
+        let defaults = super::printings::step_targets(&doc.project.cards, true).len();
+        let mut choose_all = false;
+        if defaults > 0 {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                craft_ui::icons::paint(ui, r, "layers", t.text_muted);
+                let what = if defaults == 1 { "1 card uses".to_owned() } else { format!("{defaults} cards use") };
+                ui.label(RichText::new(format!("{what} Scryfall\u{2019}s default printing.")).size(type_size::SMALL).color(t.text_muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if craft_ui::button(ui, "Choose", Variant::Secondary)
+                        .on_hover_text("Go through them one by one and pick the printing you want")
+                        .clicked()
+                    {
+                        choose_all = true;
+                    }
+                });
+            });
+            ui.add_space(space::XS);
+        }
         let row_h = 48.0;
         let mut select = None;
         let mut copies: Option<(usize, u32)> = None;
         let mut remove = None;
+        let mut printing = None;
         for (i, card) in doc.project.cards.iter().enumerate() {
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+            // Rows out of view don't load their thumbnails: a big cube would queue hundreds.
+            if !ui.is_rect_visible(rect) {
+                continue;
+            }
             let selected = doc.selected == Some(i);
             if selected {
                 ui.painter().rect_filled(rect, 4.0, t.accent_soft);
@@ -141,11 +169,15 @@ impl App {
                 }
             }
             let text_left = thumb_rect.right() + space::SM;
-            let controls_w = 104.0;
+            let controls_w = 136.0;
             let text_rect = Rect::from_min_max(pos2(text_left, rect.top()), pos2(rect.right() - controls_w, rect.bottom()));
             let name =
                 ui.painter().layout(card.name.clone(), craft_ui::fonts::medium(ui.ctx(), type_size::BODY), t.text, text_rect.width().max(10.0));
-            let detail = card.printing().unwrap_or_else(|| card.image.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default());
+            let detail = match card.printing() {
+                Some(p) if card.default_printing => format!("{p}  \u{b7}  default printing"),
+                Some(p) => p,
+                None => card.image.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+            };
             let y = rect.center().y - 9.0;
             ui.painter().with_clip_rect(text_rect).galley(pos2(text_left, y - name.size().y / 2.0 + 2.0), name, t.text);
             ui.painter().with_clip_rect(text_rect).text(
@@ -159,6 +191,9 @@ impl App {
             ui.scope_builder(UiBuilder::new().max_rect(controls).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
                 if craft_ui::icon_button(ui, "trash-2", &Tip::new("Remove").shortcut("Del"), false).clicked() {
                     remove = Some(i);
+                }
+                if super::printings::has_printings(card) && craft_ui::icon_button(ui, "layers", &Tip::new("Choose printing"), false).clicked() {
+                    printing = Some(i);
                 }
                 let mut n = card.copies;
                 let r = ui.add(egui::DragValue::new(&mut n).range(1..=crate::deck::MAX_COPIES).speed(0.1).suffix("×"));
@@ -183,6 +218,12 @@ impl App {
         }
         if let Some(i) = remove {
             self.remove_card(i);
+        }
+        let ctx = ui.ctx().clone();
+        if let Some(i) = printing {
+            self.open_picker(&ctx, i, false);
+        } else if choose_all {
+            self.choose_default_printings(&ctx);
         }
         ui.add_space(space::MD);
         ui.horizontal(|ui| {

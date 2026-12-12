@@ -37,6 +37,30 @@ pub enum Msg {
         job: u64,
         message: String,
     },
+    /// A page of a card's printings, for the printing picker.
+    PrintingsFound {
+        generation: u64,
+        page: SearchPage,
+        more: bool,
+    },
+    PrintingsFailed {
+        generation: u64,
+        message: String,
+    },
+    /// A printing chosen in the picker, its images downloaded (or why they couldn't be).
+    PrintingChosen {
+        doc: u64,
+        entry: usize,
+        name: String,
+        card: crate::scryfall::SearchCard,
+        faces: Result<Vec<(String, std::path::PathBuf)>, String>,
+    },
+    /// The cubes of a Cube Cobra profile pasted in the Add cards dialog.
+    CubesFound {
+        doc: u64,
+        text: String,
+        profile: crate::import::CubeProfile,
+    },
     CardsFound {
         doc: u64,
         entries: Vec<CardEntry>,

@@ -24,12 +24,15 @@ pub struct CardEntry {
     pub set: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub number: Option<String>,
+    /// The list didn't say which printing, so this is the one Scryfall picked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default_printing: bool,
 }
 
 impl CardEntry {
     pub fn from_image(path: &Path) -> Self {
         let name = path.file_stem().map(|s| s.to_string_lossy().replace(['_', '-'], " ")).unwrap_or_else(|| "Card".into());
-        Self { name, image: path.to_path_buf(), copies: 1, set: None, number: None }
+        Self { name, image: path.to_path_buf(), copies: 1, set: None, number: None, default_printing: false }
     }
 
     /// "Sol Ring · C21 263"
@@ -192,6 +195,15 @@ mod tests {
         p.cards.push(CardEntry { copies: 1, ..CardEntry::from_image(Path::new("/a/opt.png")) });
         assert_eq!(p.flat_cards(), vec![0, 0, 1]);
         assert_eq!(p.cards[0].name, "Sol Ring");
+    }
+
+    #[test]
+    fn default_printings_are_saved_only_when_set() {
+        let mut c = CardEntry::from_image(Path::new("/a/opt.png"));
+        assert!(!serde_json::to_string(&c).unwrap().contains("default_printing"), "older projects read the same");
+        c.default_printing = true;
+        let back: CardEntry = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert!(back.default_printing);
     }
 
     #[test]
