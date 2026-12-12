@@ -1,9 +1,9 @@
 [package]
 name = "magiccraft"
-description = "Print card proxies on an inkjet and cut them out on a Silhouette Cameo, on Linux"
+description = "Print card proxies on an inkjet and cut them out on a Silhouette Cameo"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/treeforjs/mtg-proxy-printer"
 default-run = "magiccraft"
@@ -28,6 +28,31 @@ rfd = "0.17"
 [target.'cfg(target_os = "linux")'.dependencies]
 # Use the standard Wayland title bar when the compositor does not provide one.
 winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
+
+# The .deb built for each release (packaging/bundle.sh, with cargo-deb).
+[package.metadata.deb]
+maintainer = "treeforjs <68580016+treeforjs@users.noreply.github.com>"
+copyright = "2026, treeforjs"
+section = "graphics"
+priority = "optional"
+extended-description = """\
+A Linux desktop app. Lay out card proxies from a deck list, a deck site link or a Scryfall search, print \
+them on an inkjet at 100%, and cut them out on a Silhouette Cameo or Portrait with \
+registration marks. Measures the paper's colour with a scanner."""
+depends = "$auto, libgl1, libegl1, libxkbcommon0"
+recommends = "cups-client, xdg-desktop-portal"
+suggests = "sane-utils"
+maintainer-scripts = "packaging/debian/"
+assets = [
+    ["target/release/magiccraft", "usr/bin/", "755"],
+    ["packaging/magiccraft.desktop", "usr/share/applications/", "644"],
+    ["packaging/icons/magiccraft.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["packaging/icons/magiccraft-256.png", "usr/share/icons/hicolor/256x256/apps/magiccraft.png", "644"],
+    ["packaging/magiccraft.xml", "usr/share/mime/packages/", "644"],
+    ["packaging/70-silhouette-cameo.rules", "usr/lib/udev/rules.d/", "644"],
+    ["README.md", "usr/share/doc/magiccraft/", "644"],
+    ["CHANGELOG.md", "usr/share/doc/magiccraft/", "644"],
+]
 
 [lints.rust]
 unsafe_code = "forbid"

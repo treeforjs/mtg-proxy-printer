@@ -1,5 +1,7 @@
 # MagicCraft
 
+[![CI](https://github.com/treeforjs/mtg-proxy-printer/actions/workflows/ci.yml/badge.svg)](https://github.com/treeforjs/mtg-proxy-printer/actions/workflows/ci.yml)
+
 A Linux desktop app for making card proxies with **print and cut**: lay the cards
 out on a sheet, print it on your inkjet (written with Epson printers in mind),
 then let a **Silhouette Cameo 5** read the registration marks and cut every card
@@ -75,13 +77,7 @@ glossy or laminated paper, which can confuse the cutter's optical sensor.
 
 ## Install
 
-### 1. Build requirements
-
-- Rust 1.90 or newer ([rustup.rs](https://rustup.rs))
-- A C compiler (for the TLS library):
-  `sudo apt install build-essential` on Debian and Ubuntu, `sudo dnf install gcc` on Fedora
-
-### 2. Runtime requirements
+### 1. Runtime requirements
 
 - CUPS command-line tools: `cups-client` on Debian and Ubuntu, `cups-client` or
   `cups` on Fedora and Arch
@@ -94,7 +90,41 @@ glossy or laminated paper, which can confuse the cutter's optical sensor.
   Many other network scanners work with `sane-airscan`. `scanimage -L` should list
   the scanner. Without SANE you can still open scans made another way.
 
-### 3. Build and install
+### 2. Download a release
+
+Each release on the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases)
+has two downloads for 64-bit PCs:
+
+- **Debian, Ubuntu, Linux Mint, Pop!_OS** and other distributions that use `.deb`
+  packages: `magiccraft_<version>-1_amd64.deb`.
+
+  ```sh
+  sudo apt install ./magiccraft_*_amd64.deb
+  ```
+
+  It brings in what the app needs and installs the udev rule that lets you use the
+  cutter without root. Unplug the cutter and plug it back in afterwards. To remove
+  it: `sudo apt remove magiccraft`.
+
+- **Any other distribution**: `magiccraft-<version>-x86_64-linux.tar.gz`.
+
+  ```sh
+  tar -xzf magiccraft-*-x86_64-linux.tar.gz
+  magiccraft-*-x86_64-linux/install.sh
+  ```
+
+  `install.sh` installs into `~/.local` (set `PREFIX` to change that), with a desktop
+  entry, an icon and the `.mtgproxy` file type, and installs the udev rule (it asks
+  for `sudo`; pass `--no-udev` to skip it). `install.sh --uninstall` removes it all
+  again. Your settings and projects are kept.
+
+`SHA256SUMS` lists each download's checksum: `sha256sum -c SHA256SUMS --ignore-missing`.
+
+### 3. Or build it from source
+
+You need Rust 1.95 or newer ([rustup.rs](https://rustup.rs)) and a C compiler for the
+TLS library: `sudo apt install build-essential` on Debian and Ubuntu,
+`sudo dnf install gcc` on Fedora.
 
 ```sh
 git clone https://github.com/treeforjs/mtg-proxy-printer magiccraft
@@ -102,12 +132,10 @@ cd magiccraft
 packaging/install.sh
 ```
 
-`install.sh` builds a release binary and installs it into `~/.local` (set `PREFIX`
-to change that), together with a desktop entry, an icon and the `.mtgproxy` file
-type. It also installs a udev rule (it asks for `sudo`) so you can use the cutter
-without root. Pass `--no-udev` to skip the rule.
+`install.sh` builds a release binary and installs it as above, with the same
+`--no-udev` and `--uninstall` options.
 
-To install the rule by hand:
+To install the udev rule by hand:
 
 ```sh
 sudo cp packaging/70-silhouette-cameo.rules /etc/udev/rules.d/
@@ -489,6 +517,17 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
+
+GitHub Actions runs these on every push to main and every pull request, and checks that the app
+still builds with the oldest Rust it supports (`rust-version` in `Cargo.toml`).
+
+To make a release: set the version in `Cargo.toml`, put the date in that version's
+heading in `CHANGELOG.md`, commit, and push a tag such as `v0.1.0`. The Release
+workflow tests the app, builds the `.deb` and the tarball (`packaging/bundle.sh`,
+which you can run yourself with [cargo-deb](https://github.com/kornelski/cargo-deb)
+installed), installs both to try them, and publishes them with the changelog's
+section as the release notes. Run the workflow by hand to build the downloads without
+publishing.
 
 The app is written to never crash: `unwrap`, `expect`, `panic!` and unchecked
 indexing are denied outside tests. Every failure becomes a message to the person
