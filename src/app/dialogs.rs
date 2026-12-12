@@ -8,7 +8,7 @@ use craft_ui::{Tokens, Variant};
 use super::{App, IMAGE_EXTENSIONS};
 
 const STEPS: [(&str, &str, &str); 4] = [
-    ("layout-grid", "Add cards", "Paste a deck list (card images come from Scryfall) or add your own images."),
+    ("layout-grid", "Add cards", "Paste a deck list or a deck link, open a CSV, or search Scryfall. Or add your own images."),
     ("printer", "Print", "Print the sheets at 100% on card stock. Registration marks go in the corners."),
     ("scissors", "Cut", "Stick a sheet on the mat, load it into the Cameo and cut. The cutter finds the marks by itself."),
     ("ruler", "Calibrate once", "If cuts land a little off, print and cut the calibration sheet and enter what you read."),
