@@ -1056,7 +1056,8 @@ impl App {
                 Msg::Cutters(r) => self.cutters = Some(r),
                 Msg::Printers(r) => self.printers = Some(r),
                 Msg::Scanners(r) => self.scanners_found(r),
-                Msg::Scanned { of, path } => self.scanned(of, path),
+                Msg::Scanned { of, path } => self.scanned(ctx, of, path),
+                Msg::LampCalibrated { paper, map, report } => self.lamp_calibrated(&paper, *map, report, now),
                 Msg::Measured(m) => self.measured(*m),
                 Msg::ChartMade { record, paper, message } => {
                     self.chart_made(record, &paper, now);
@@ -1129,7 +1130,7 @@ impl App {
                 }
             }
             DialogPurpose::SaveChartPdf => self.save_chart_to(ctx, first),
-            DialogPurpose::OpenScan(of) => self.scanned(of, first),
+            DialogPurpose::OpenScan(of) => self.scanned(ctx, of, first),
             DialogPurpose::BackImage => {
                 self.settings.print.backs.image = Some(first);
                 self.settings.print.backs.enabled = true;

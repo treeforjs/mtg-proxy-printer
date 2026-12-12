@@ -42,14 +42,19 @@ Usage:
                                       Make a colour chart for the paper in the printer,
                                       with proxies of the cards you own a real copy of
                                       (numbered as in the project)
+  magiccraft calibrate-lamp [BLANK_SCAN] [--device NAME] [--dry-run]
+                                      Calibrate the scanner's lamp for the paper in the
+                                      printer, from a scan of a blank sheet of it over the
+                                      whole glass (scanned now when no scan is given)
   magiccraft scan OUT.png [--device NAME]
                                       Scan the glass at 300 dpi, the same way every time
   magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run] [--even-any]
                                       Measure the paper's colour from a scan of the chart,
                                       and of real cards beside the chart's reference card
                                       (cut out), and save it for the paper. The lamp's light
-                                      is evened out when it varies up to 8% over the glass,
-                                      or by any amount with --even-any
+                                      is evened out by its calibration, or without one when it
+                                      varies up to 8% over the glass, or by any amount with
+                                      --even-any
   magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                       Cut one printed sheet (sheets count from 1)
   magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
@@ -78,6 +83,7 @@ pub fn is_command(args: &[String]) -> bool {
                 | "print"
                 | "color-test"
                 | "papers"
+                | "calibrate-lamp"
                 | "color-chart"
                 | "scan"
                 | "measure-color"
@@ -242,6 +248,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 return Err(format!("Give a PDF to write, or --print.\n\n{USAGE}"));
             }
             color_chart(&p, &entries, out.as_deref())
+        }
+        "calibrate-lamp" => {
+            let a = Args::parse(&rest, &["--device"]);
+            a.unknown_flags(&["--dry-run"])?;
+            calibrate_lamp(a.positional.first().map(Path::new), a.value("--device"), a.flag("--dry-run"))
         }
         "scan" => {
             let a = Args::parse(&rest, &["--device"]);
@@ -532,6 +543,10 @@ fn paper_line(p: &crate::printing::Paper) -> String {
         (Some(m), false) => format!("; last measured {}, not in use", crate::colorcal::date_label(m.at)),
         (None, _) => String::new(),
     };
+    let when = match &p.lamp {
+        Some(l) => format!("{when}; lamp calibrated {}", crate::colorcal::date_label(l.at)),
+        None => when,
+    };
     format!("{} ({}; colour: {}{when})", p.name, p.media_label(), p.color.describe())
 }
 
@@ -600,6 +615,35 @@ fn scan(out: &Path, device: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+fn calibrate_lamp(blank: Option<&Path>, device: Option<&str>, dry_run: bool) -> Result<(), String> {
+    let mut settings = Settings::load();
+    let name = settings.print.paper.name.clone();
+    let path = match blank {
+        Some(p) => p.to_path_buf(),
+        None => {
+            let dir = crate::paths::data_dir().map(|d| d.join("scans")).ok_or("Couldn't find a folder for scans: HOME isn't set.")?;
+            std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make a folder for scans: {e}"))?;
+            let safe: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
+            let out = dir.join(format!("blank-{safe}-{}.png", crate::colorcal::now()));
+            println!("Lay a blank sheet of {name} over the whole glass and close the lid.");
+            scan(&out, device)?;
+            out
+        }
+    };
+    let (map, report) = crate::lamp::calibrate(&crate::colorcal::load_scan(&path)?, crate::colorcal::now())?;
+    for line in &report {
+        println!("{line}");
+    }
+    if dry_run {
+        println!("Nothing saved (--dry-run).");
+        return Ok(());
+    }
+    settings.print.paper.lamp = Some(map);
+    settings.save().map_err(|e| format!("Couldn't save the settings: {e}"))?;
+    println!("Saved the lamp calibration for {name}.");
+    Ok(())
+}
+
 fn measure_color(chart: &Path, cards: Option<&Path>, dry_run: bool, even_any: bool) -> Result<(), String> {
     let mut settings = Settings::load();
     let even_any = even_any || settings.scan.even_any;
@@ -608,9 +652,10 @@ fn measure_color(chart: &Path, cards: Option<&Path>, dry_run: bool, even_any: bo
         .chart
         .clone()
         .ok_or_else(|| format!("No colour chart has been printed on {}. Make one first: magiccraft color-chart PROJECT --print", paper.name))?;
-    let reading = crate::colorcal::read_chart(&crate::colorcal::load_scan(chart)?, &record, even_any)?;
+    let evening = crate::colorcal::Evening { calibration: paper.lamp.as_ref(), any_amount: even_any };
+    let reading = crate::colorcal::read_chart(&crate::colorcal::load_scan(chart)?, &record, &evening)?;
     let cards = match cards {
-        Some(path) => Some(crate::colorcal::read_cards(&crate::colorcal::load_scan(path)?, &record, &reading, even_any)?),
+        Some(path) => Some(crate::colorcal::read_cards(&crate::colorcal::load_scan(path)?, &record, &reading, &evening)?),
         None => None,
     };
     let m = crate::colorcal::fit(&record, &reading, cards.as_ref(), paper.measured.as_ref(), crate::colorcal::now())?;

@@ -11,6 +11,7 @@ pub mod deck;
 pub mod export;
 pub mod images;
 pub mod import;
+pub mod lamp;
 pub mod layout;
 pub mod paths;
 pub mod pdf;

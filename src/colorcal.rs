@@ -23,6 +23,8 @@ use crate::cutpaths;
 use crate::cutter::CutJob;
 use crate::cutter::gpgl::CutSettings;
 use crate::images::{self, ColorAdjust, Measured, PreparedImage};
+use crate::lamp::{Across, Lamp};
+pub use crate::lamp::{LampMap, MAX_UNEVENNESS};
 use crate::layout::{LayoutSettings, PageLayout, REG_SQUARE_MM, Rect, RegMarks, compute_layout};
 use crate::pdf::{self, PdfOptions, SlotFill};
 use crate::project::Project;
@@ -59,9 +61,6 @@ const SEARCH_SIDE: u32 = 1600;
 const CELL_MM: f64 = 1.5;
 /// Card images are measured at this resolution: plenty for squares of `CELL_MM`.
 const SOURCE_PX_PER_MM: f64 = 6.0;
-/// Light that varies more than this over the glass is more than a lamp's own: usually an open
-/// lid or a sheet that isn't flat. It's left alone unless asked to even out any amount.
-pub const MAX_UNEVENNESS: f64 = 0.08;
 
 /// The grey level of step `i`: 255 (white, the bare paper) down to 0.
 pub fn grey_level(i: usize) -> u8 {
@@ -522,7 +521,7 @@ fn sample(img: &RgbImage, map: &Affine, r: &Rect, keep: f64) -> Option<[f64; 3]>
     Some(out)
 }
 
-fn trimmed_mean(v: &mut [f64]) -> Option<f64> {
+pub(crate) fn trimmed_mean(v: &mut [f64]) -> Option<f64> {
     if v.is_empty() {
         return None;
     }
@@ -530,218 +529,6 @@ fn trimmed_mean(v: &mut [f64]) -> Option<f64> {
     let cut = v.len() * 15 / 100;
     let kept = v.get(cut..v.len() - cut).filter(|k| !k.is_empty()).unwrap_or(v);
     Some(kept.iter().sum::<f64>() / kept.len() as f64)
-}
-
-/// Least squares: the `K` terms that best give `values` as sums of terms times `rows`. None
-/// when the rows don't pin the terms down (too few, or all in a line).
-fn least_squares<const K: usize>(rows: &[[f64; K]], values: &[f64]) -> Option<[f64; K]> {
-    // The normal equations, solved by elimination with the largest pivot first.
-    let mut eqs = [([0.0f64; K], 0.0f64); K];
-    for (row, v) in rows.iter().zip(values) {
-        for ((lhs, rhs), a) in eqs.iter_mut().zip(row) {
-            for (l, b) in lhs.iter_mut().zip(row) {
-                *l += a * b;
-            }
-            *rhs += a * v;
-        }
-    }
-    let size = eqs.iter().enumerate().map(|(k, (lhs, _))| lhs.get(k).copied().unwrap_or(0.0).abs()).fold(0.0, f64::max);
-    if size <= 0.0 {
-        return None;
-    }
-    for k in 0..K {
-        let pivot_row = (k..K).max_by(|a, b| {
-            let at = |i: usize| eqs.get(i).and_then(|(lhs, _)| lhs.get(k)).copied().unwrap_or(0.0).abs();
-            at(*a).total_cmp(&at(*b))
-        })?;
-        eqs.swap(k, pivot_row);
-        let (done, rest) = eqs.split_at_mut(k + 1);
-        let (prow, prhs) = done.last()?;
-        let pivot = prow.get(k).copied()?;
-        if pivot.abs() < 1e-10 * size {
-            return None;
-        }
-        for (lhs, rhs) in rest.iter_mut() {
-            let f = lhs.get(k).copied().unwrap_or(0.0) / pivot;
-            for (l, p) in lhs.iter_mut().zip(prow) {
-                *l -= f * p;
-            }
-            *rhs -= f * prhs;
-        }
-    }
-    let mut out = [0.0; K];
-    for k in (0..K).rev() {
-        let (lhs, rhs) = eqs.get(k)?;
-        let known: f64 = lhs.iter().zip(&out).skip(k + 1).map(|(a, x)| a * x).sum();
-        *out.get_mut(k)? = (rhs - known) / lhs.get(k)?;
-    }
-    Some(out)
-}
-
-/// Scan positions for a [`Surface`], measured from the middle of the samples in units of their
-/// spread, so the squared terms stay in proportion.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Frame {
-    origin: (f64, f64),
-    scale: f64,
-}
-
-impl Frame {
-    fn of(points: &[(f64, f64)]) -> Self {
-        let n = points.len().max(1) as f64;
-        let origin = (points.iter().map(|p| p.0).sum::<f64>() / n, points.iter().map(|p| p.1).sum::<f64>() / n);
-        let scale = points.iter().map(|p| (p.0 - origin.0).abs().max((p.1 - origin.1).abs())).fold(0.0, f64::max).max(1.0);
-        Self { origin, scale }
-    }
-
-    /// 1, u, v, u², u·v, v², u³, u²·v, u·v², v³.
-    fn terms(&self, p: (f64, f64)) -> Terms {
-        let (u, v) = ((p.0 - self.origin.0) / self.scale, (p.1 - self.origin.1) / self.scale);
-        [1.0, u, v, u * u, u * v, v * v, u * u * u, u * u * v, u * v * v, v * v * v]
-    }
-}
-
-type Terms = [f64; 10];
-
-/// Light across a scan as a smooth cubic surface: curved enough for a lamp that fades towards
-/// the ends of the glass, or further into one corner than the others. A cubic is also the most
-/// that samples all round the edge of an area settle everywhere inside it, so the bare paper
-/// round a chart's cards is enough to know the light on the cards.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Surface(Terms);
-
-impl Surface {
-    /// The surface that best fits `values` at `rows` (from [`Frame::terms`]); a gentler curve,
-    /// a tilted plane, or the average when the samples can't pin down more.
-    fn fit(rows: &[Terms], values: &[f64]) -> Self {
-        if let Some(t) = least_squares(rows, values) {
-            return Self(t);
-        }
-        let curve: Vec<[f64; 6]> = rows.iter().map(|&[a, b, c, d, e, f, ..]| [a, b, c, d, e, f]).collect();
-        if let Some([a, b, c, d, e, f]) = least_squares(&curve, values) {
-            return Self([a, b, c, d, e, f, 0.0, 0.0, 0.0, 0.0]);
-        }
-        let flat: Vec<[f64; 3]> = rows.iter().map(|&[a, b, c, ..]| [a, b, c]).collect();
-        if let Some([a, b, c]) = least_squares(&flat, values) {
-            return Self([a, b, c, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        }
-        let mut t = [0.0; 10];
-        t[0] = values.iter().sum::<f64>() / values.len().max(1) as f64;
-        Self(t)
-    }
-
-    fn at(&self, terms: &Terms) -> f64 {
-        self.0.iter().zip(terms).map(|(a, t)| a * t).sum()
-    }
-}
-
-/// The scanner's lamp as it falls on something evenly white (the bare paper round the chart's
-/// cards, or the lid round cards on the glass): per channel, light as a smooth surface across
-/// the scan.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Lamp {
-    frame: Frame,
-    /// Per channel, linear light across the scan.
-    surfaces: [Surface; 3],
-    /// Each channel's average light: what an even lamp would give everywhere.
-    mean: [f64; 3],
-    /// Each channel's least and most light over the samples. The light elsewhere is held to
-    /// half as much again either side, rather than trusted to carry on curving where there
-    /// were no samples at all.
-    range: [(f64, f64); 3],
-    /// The white as scanned (levels, 0 to 255): the middle of the samples.
-    white: [f64; 3],
-    /// How much the light varies over the samples, as a share of it.
-    unevenness: f64,
-    /// How far the samples typically stray from the surface, as a share of the light: patchy
-    /// light that evening out can't follow.
-    patchiness: f64,
-}
-
-impl Lamp {
-    /// From samples of the white: (scan pixel, levels). Specks, shadows and anything else that
-    /// isn't the white are found by how far they stray from the light round them, so a lamp
-    /// that fades a long way is still followed all the way.
-    fn fit(samples: &[((f64, f64), [f64; 3])]) -> Option<Self> {
-        const MIN_SAMPLES: usize = 12;
-        if samples.len() < MIN_SAMPLES {
-            return None;
-        }
-        let points: Vec<(f64, f64)> = samples.iter().map(|(p, _)| *p).collect();
-        let frame = Frame::of(&points);
-        let terms: Vec<Terms> = points.iter().map(|p| frame.terms(*p)).collect();
-        let light: Vec<[f64; 3]> = samples.iter().map(|(_, v)| v.map(lin)).collect();
-        let mut keep = vec![true; samples.len()];
-        let mut surfaces = [Surface::default(); 3];
-        let mut patchiness = 0.0;
-        for round in 0..4 {
-            let rows: Vec<Terms> = terms.iter().zip(&keep).filter(|(_, k)| **k).map(|(t, _)| *t).collect();
-            if rows.len() < MIN_SAMPLES {
-                return None;
-            }
-            for (c, s) in surfaces.iter_mut().enumerate() {
-                let values: Vec<f64> = light.iter().zip(&keep).filter(|(_, k)| **k).map(|(v, _)| v.get(c).copied().unwrap_or(0.0)).collect();
-                *s = Surface::fit(&rows, &values);
-            }
-            // Each sample's stray from the surfaces, as a share of the light there.
-            let strays: Vec<f64> = terms
-                .iter()
-                .zip(&light)
-                .map(|(t, v)| v.iter().sum::<f64>() / surfaces.iter().map(|s| s.at(t)).sum::<f64>().max(1e-6) - 1.0)
-                .collect();
-            let centre = median(strays.clone())?;
-            let typical = 1.4826 * median(strays.iter().map(|r| (r - centre).abs()).collect())?;
-            if round == 3 {
-                patchiness = typical;
-            } else {
-                let limit = (3.0 * typical).max(0.02);
-                keep = strays.iter().map(|r| (r - centre).abs() <= limit).collect();
-            }
-        }
-        let kept: Vec<&Terms> = terms.iter().zip(&keep).filter(|(_, k)| **k).map(|(t, _)| t).collect();
-        let mut mean = [0.0; 3];
-        let mut range = [(0.0, 0.0); 3];
-        let mut unevenness = 0.0f64;
-        for ((m, r), s) in mean.iter_mut().zip(range.iter_mut()).zip(&surfaces) {
-            let values: Vec<f64> = kept.iter().map(|t| s.at(t)).collect();
-            *m = values.iter().sum::<f64>() / values.len().max(1) as f64;
-            *r = values.iter().fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
-            unevenness = unevenness.max((r.1 - r.0) / m.max(1e-6));
-        }
-        let mut white = [0.0; 3];
-        for (c, w) in white.iter_mut().enumerate() {
-            let values = light.iter().zip(&keep).filter(|(_, k)| **k).map(|(v, _)| v.get(c).copied().unwrap_or(0.0)).collect();
-            *w = enc(median(values).unwrap_or(1.0));
-        }
-        Some(Self { frame, surfaces, mean, range, white, unevenness, patchiness })
-    }
-
-    /// Whether to even the light out by this: always when asked to even out any amount, and
-    /// otherwise when it varies no more than a lamp's light does.
-    fn usable(&self, any_amount: bool) -> bool {
-        let lit = self.mean.iter().all(|m| *m > 0.05) && self.range.iter().all(|(lo, _)| *lo > 0.01);
-        lit && (any_amount || self.unevenness <= MAX_UNEVENNESS)
-    }
-
-    /// Linear light at scan point `p`, per channel.
-    fn light(&self, p: (f64, f64)) -> [f64; 3] {
-        let t = self.frame.terms(p);
-        let mut out = [0.0; 3];
-        for ((o, s), (lo, hi)) in out.iter_mut().zip(&self.surfaces).zip(self.range) {
-            let span = (hi - lo) / 2.0;
-            *o = s.at(&t).clamp((lo - span).max(lo / 2.0), hi + span).max(1e-6);
-        }
-        out
-    }
-
-    /// A reading at scan point `p`, as it would be if the lamp gave the same light everywhere.
-    fn even(&self, p: (f64, f64), v: [f64; 3]) -> [f64; 3] {
-        let mut out = v;
-        for ((o, l), m) in out.iter_mut().zip(self.light(p)).zip(self.mean) {
-            *o = enc(lin(*o) * m / l);
-        }
-        out
-    }
 }
 
 /// A scan, and the lamp's light across it when it's to be evened out.
@@ -817,6 +604,10 @@ pub struct ChartReading {
     /// How far the light strayed from place to place beyond a smooth change across the glass,
     /// as a share of it: what evening out can't follow.
     pub patchiness: f64,
+    /// When the lamp calibration used was made, if one was.
+    pub calibrated: Option<u64>,
+    /// Whether the paper's lamp calibration couldn't be used, the scan being another shape.
+    pub calibration_unused: bool,
 }
 
 /// The coarse grid cards are recognised on: centres in mm from the card's corner.
@@ -895,9 +686,33 @@ impl Source {
     }
 }
 
-/// Read a scan of the chart printed as `record` says. The lamp's light is evened out when it
-/// varies no more than [`MAX_UNEVENNESS`], or by any amount with `even_any`.
-pub fn read_chart(img: &RgbImage, record: &ChartRecord, even_any: bool) -> Result<ChartReading, String> {
+/// How scans are evened out.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Evening<'a> {
+    /// The lamp's pattern across the glass, calibrated from a blank sheet of the paper. With
+    /// it, any amount of unevenness is evened out.
+    pub calibration: Option<&'a LampMap>,
+    /// Without a calibration, even out any amount, not only up to [`MAX_UNEVENNESS`].
+    pub any_amount: bool,
+}
+
+impl Evening<'_> {
+    /// The lamp across a scan `size` pixels (width, height), from samples of its white; and
+    /// whether there was a calibration that couldn't be used, the scan being another shape.
+    fn lamp(&self, samples: &[((f64, f64), [f64; 3])], size: (f64, f64)) -> (Option<Lamp>, bool) {
+        let fixed = self.calibration.and_then(|c| c.across_for(size.0, size.1));
+        let unused = self.calibration.is_some() && fixed.is_none();
+        (Lamp::fit(samples, size, fixed.unwrap_or(Across::from_edges(size.0.min(size.1)))), unused)
+    }
+}
+
+fn size_of(img: &RgbImage) -> (f64, f64) {
+    (f64::from(img.width()), f64::from(img.height()))
+}
+
+/// Read a scan of the chart printed as `record` says, evening out the lamp's light as
+/// `evening` says.
+pub fn read_chart(img: &RgbImage, record: &ChartRecord, evening: &Evening) -> Result<ChartReading, String> {
     let layout = record.page()?;
     let map = find_marks(&Small::of(img), &layout)?;
     // The lamp, from the bare paper.
@@ -905,10 +720,13 @@ pub fn read_chart(img: &RgbImage, record: &ChartRecord, even_any: bool) -> Resul
         .into_iter()
         .filter_map(|(x, y)| sample(img, &map, &Rect::new(x - 1.5, y - 1.5, 3.0, 3.0), 0.8).map(|v| (map.apply(x, y), v)))
         .collect();
-    let Some(lamp) = Lamp::fit(&paper_samples) else {
+    let (lamp, calibration_unused) = evening.lamp(&paper_samples, size_of(img));
+    let Some(lamp) = lamp else {
         return Err("Couldn't see enough bare paper round the chart's cards. Scan the whole sheet.".into());
     };
-    let evened = lamp.usable(even_any);
+    let evened = lamp.usable(evening.any_amount);
+    let calibrated = evening.calibration.filter(|_| !calibration_unused).map(|c| c.at);
+    let (paper, unevenness, patchiness) = (lamp.white, lamp.unevenness, lamp.patchiness);
     let scan = Scan { img, lamp: evened.then_some(lamp) };
     let (w, h) = (layout.card.width, layout.card.height);
     let trim = |slot: usize| layout.slots.get(slot).map(|s| s.trim).ok_or_else(|| "The chart's layout changed.".to_owned());
@@ -923,8 +741,8 @@ pub fn read_chart(img: &RgbImage, record: &ChartRecord, even_any: bool) -> Resul
     // or the marks found belong to something else.
     let t0 = trim(0)?;
     let frame = scan.read(&map, &Rect::new(t0.x + 0.8, t0.y + 20.0, 1.4, 40.0), 0.8).unwrap_or([255.0; 3]);
-    let paper = reference.first().copied().unwrap_or([0.0; 3]);
-    if frame.iter().sum::<f64>() * 2.0 > paper.iter().sum::<f64>() {
+    let first = reference.first().copied().unwrap_or([0.0; 3]);
+    if frame.iter().sum::<f64>() * 2.0 > first.iter().sum::<f64>() {
         return Err("Found registration marks, but not the colour chart's cards. Is this a scan of the colour chart?".into());
     }
     let check = squares(1)?;
@@ -944,7 +762,7 @@ pub fn read_chart(img: &RgbImage, record: &ChartRecord, even_any: bool) -> Resul
         proxies.push(cells);
         looks.push(src.look(w, h));
     }
-    Ok(ChartReading { reference, check, proxies, looks, paper: lamp.white, unevenness: lamp.unevenness, evened, patchiness: lamp.patchiness })
+    Ok(ChartReading { reference, check, proxies, looks, paper, unevenness, evened, patchiness, calibrated, calibration_unused })
 }
 
 /// A rectangle found in a scan: its centre, half-sizes and the unit vector along its length,
@@ -1045,7 +863,7 @@ fn min_rect(h: &[(f64, f64)]) -> Option<Found> {
 
 /// Card-shaped things on a scan of cards laid on the glass (anything that stands out from the
 /// lid's white, roughly card-shaped), and the lamp's light on the lid round them.
-fn find_cards(img: &RgbImage, w_mm: f64, h_mm: f64) -> (Vec<Found>, Option<Lamp>) {
+fn find_cards(img: &RgbImage, w_mm: f64, h_mm: f64, evening: &Evening) -> (Vec<Found>, Option<Lamp>, bool) {
     let small = Small::of(img);
     let (w, h) = (small.w, small.h);
     // The lid shows round the edge of the scan. Its light, carried across the glass, is what
@@ -1057,7 +875,7 @@ fn find_cards(img: &RgbImage, w_mm: f64, h_mm: f64) -> (Vec<Found>, Option<Lamp>
             edge.push(((x as f64, y as f64), p.map(f64::from)));
         }
     }
-    let lid_light = Lamp::fit(&edge);
+    let lid_light = evening.lamp(&edge, (w as f64, h as f64)).0;
     let lid_flat = {
         let mut e: Vec<f64> = edge.iter().map(|(_, v)| v.iter().sum::<f64>() / 3.0).collect();
         e.sort_by(f64::total_cmp);
@@ -1068,7 +886,7 @@ fn find_cards(img: &RgbImage, w_mm: f64, h_mm: f64) -> (Vec<Found>, Option<Lamp>
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let lid = lid_light.map_or([lid_flat; 3], |l| l.light(((i % w) as f64, (i / w) as f64)).map(enc));
+            let lid = lid_light.as_ref().map_or([lid_flat; 3], |l| l.light(((i % w) as f64, (i / w) as f64)).map(enc));
             p.iter().zip(lid).any(|(v, l)| (f64::from(*v) - l).abs() > 40.0)
         })
         .collect();
@@ -1120,7 +938,8 @@ fn find_cards(img: &RgbImage, w_mm: f64, h_mm: f64) -> (Vec<Found>, Option<Lamp>
             }
         }
     }
-    (out, Lamp::fit(&samples))
+    let (lamp, unused) = evening.lamp(&samples, size_of(img));
+    (out, lamp, unused)
 }
 
 /// Pearson correlation.
@@ -1245,18 +1064,20 @@ pub struct CardsReading {
     pub uneven_lid: bool,
     /// How much the lamp's light varied over the lid, as a share of it, when it was evened out.
     pub lid_unevenness: Option<f64>,
+    /// Whether the paper's lamp calibration couldn't be used, the scan being another shape.
+    pub calibration_unused: bool,
 }
 
 /// Read a scan of real cards with the reference card cut from the chart beside them, evening
-/// out the lamp's light as [`read_chart`] does.
-pub fn read_cards(img: &RgbImage, record: &ChartRecord, chart: &ChartReading, even_any: bool) -> Result<CardsReading, String> {
+/// out the lamp's light as `evening` says.
+pub fn read_cards(img: &RgbImage, record: &ChartRecord, chart: &ChartReading, evening: &Evening) -> Result<CardsReading, String> {
     let layout = record.page()?;
     let (w, h) = (layout.card.width, layout.card.height);
-    let (found, lamp) = find_cards(img, w, h);
+    let (found, lamp, calibration_unused) = find_cards(img, w, h, evening);
     let lamp = lamp.filter(|l| l.mean.iter().all(|m| *m > 0.05));
-    let uneven_lid = lamp.is_some_and(|l| !l.usable(even_any));
-    let lamp = lamp.filter(|l| l.usable(even_any));
-    let lid_unevenness = lamp.map(|l| l.unevenness);
+    let uneven_lid = lamp.as_ref().is_some_and(|l| !l.usable(evening.any_amount));
+    let lamp = lamp.filter(|l| l.usable(evening.any_amount));
+    let lid_unevenness = lamp.as_ref().map(|l| l.unevenness);
     let scan = Scan { img, lamp };
     // The reference card: its squares line up with the chart scan's.
     let flat = |v: &[[f64; 3]]| v.iter().flatten().copied().collect::<Vec<f64>>();
@@ -1333,17 +1154,24 @@ pub fn read_cards(img: &RgbImage, record: &ChartRecord, chart: &ChartReading, ev
             *slot = Some((r, seen));
         }
     }
-    Ok(CardsReading { cards: cards.into_iter().map(|c| c.map(|(_, v)| v)).collect(), unmatched, drift, uneven_lid, lid_unevenness })
+    Ok(CardsReading {
+        cards: cards.into_iter().map(|c| c.map(|(_, v)| v)).collect(),
+        unmatched,
+        drift,
+        uneven_lid,
+        lid_unevenness,
+        calibration_unused,
+    })
 }
 
 /// sRGB levels (0 to 255) to light (0 to 1), and back. Light past the paper's white (after
 /// the lamp is evened out) carries on along the same curve.
-fn lin(v: f64) -> f64 {
+pub(crate) fn lin(v: f64) -> f64 {
     let v = (v / 255.0).max(0.0);
     if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
 }
 
-fn enc(l: f64) -> f64 {
+pub(crate) fn enc(l: f64) -> f64 {
     let l = l.max(0.0);
     255.0 * if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 }
 }
@@ -1361,7 +1189,7 @@ fn chroma(v: [f64; 3]) -> f64 {
     ((r - grey).powi(2) + (g - grey).powi(2) + (b - grey).powi(2)).sqrt()
 }
 
-fn median(mut v: Vec<f64>) -> Option<f64> {
+pub(crate) fn median(mut v: Vec<f64>) -> Option<f64> {
     if v.is_empty() {
         return None;
     }
@@ -1540,7 +1368,15 @@ pub fn fit(
         report.push("The paper read at the very top of the scale, so the scanner may be brightening its scans. Turn off its automatic adjustments, or scan from MagicCraft, which turns them off.".into());
     }
     let pct = chart.unevenness * 100.0;
-    if !chart.evened {
+    if chart.calibration_unused {
+        report.push("The scan isn't the same shape as the blank sheet the lamp was calibrated with, so the light was worked out from the paper round the cards alone. Scan the whole glass, as MagicCraft does.".into());
+    }
+    if let Some(at) = chart.calibrated {
+        report.push(format!(
+            "The lamp's light was evened out by its calibration of {}: its pattern along the lamp from that, and the change down the glass from the paper round the cards. It varied by {pct:.0}% in all.",
+            date_label(at)
+        ));
+    } else if !chart.evened {
         report.push(format!(
             "The light across the paper varied by {pct:.0}%, more than a lamp usually does, so it was left alone. Check the lid was closed and the sheet lay flat, or choose to even out any amount."
         ));
@@ -1637,6 +1473,9 @@ pub fn fit(
         let pairs: Vec<(&Cell, &[f64; 3])> =
             chart.proxies.iter().zip(&cards.cards).filter_map(|(cells, real)| real.as_ref().map(|r| cells.iter().zip(r))).flatten().collect();
         matched = cards.cards.iter().filter(|c| c.is_some()).count();
+        if cards.calibration_unused && !chart.calibration_unused {
+            report.push("The cards' scan isn't the same shape as the lamp's calibration, so its light was worked out from the lid alone.".into());
+        }
         if cards.uneven_lid {
             report.push("The scanner's lid wasn't evenly white round the cards, so the lamp wasn't evened out on the second scan.".into());
         } else if let Some(u) = cards.lid_unevenness.filter(|u| *u > MAX_UNEVENNESS) {
@@ -1824,16 +1663,19 @@ mod tests {
         falloff: f64,
         /// Light lost towards the corners, as well.
         bowl: f64,
+        /// A dim LED partway along the lamp's bar: light lost in a narrow band down the glass.
+        leds: f64,
         curve: f64,
     }
 
     /// An evenly lit scanner, with a lamp a little blue.
-    const EVEN: Scanner = Scanner { lamp: [1.0, 0.97, 1.04], falloff: 0.0, bowl: 0.0, curve: 1.0 };
+    const EVEN: Scanner = Scanner { lamp: [1.0, 0.97, 1.04], falloff: 0.0, bowl: 0.0, leds: 0.0, curve: 1.0 };
 
     impl Scanner {
         fn read(&self, light: [f64; 3], (x_mm, y_mm): (f64, f64), noise: u32) -> Rgb<u8> {
             let (dx, dy) = ((x_mm - 108.0) / 108.0, (y_mm - 148.5) / 148.5);
-            let fall = 1.0 - self.falloff * x_mm / 216.0 - self.bowl * (dx * dx + dy * dy) / 2.0;
+            let fall = (1.0 - self.falloff * x_mm / 216.0 - self.bowl * (dx * dx + dy * dy) / 2.0)
+                * (1.0 - self.leds * (-((x_mm - 130.0) / 6.0).powi(2)).exp());
             let jitter = f64::from(noise % 3) - 1.0;
             let mut out = [0u8; 3];
             for ((o, l), lamp) in out.iter_mut().zip(light).zip(self.lamp) {
@@ -2028,14 +1870,14 @@ mod tests {
     fn measures_the_printer_from_scans_and_matches_real_cards() {
         let dir = std::env::temp_dir().join(format!("mtgpp-colorcal-{}", std::process::id()));
         let lamp1 = Scanner { falloff: 0.03, ..EVEN };
-        let lamp2 = Scanner { lamp: [1.02, 1.04, 1.1], falloff: 0.02, bowl: 0.0, curve: 0.93 };
+        let lamp2 = Scanner { lamp: [1.02, 1.04, 1.1], falloff: 0.02, curve: 0.93, ..EVEN };
         let f = fixture(&dir, &lamp1, Some(&lamp2));
         let cards_scan = f.cards.unwrap();
         if let Ok(out) = std::env::var("COLORCAL_DEBUG") {
             f.chart.save(format!("{out}/chart.png")).unwrap();
             cards_scan.save(format!("{out}/cards.png")).unwrap();
         }
-        let chart = read_chart(&f.chart, &f.record, false).unwrap();
+        let chart = read_chart(&f.chart, &f.record, &Evening::default()).unwrap();
         assert_eq!((chart.reference.len(), chart.check.len(), chart.proxies.len()), (32, 32, 2));
         assert!(chart.proxies.iter().all(|cells| cells.len() > 300), "the flat parts of the art are measured");
         assert!((0.015..0.05).contains(&chart.unevenness), "the lamp's fall-off is seen: {}", chart.unevenness);
@@ -2061,7 +1903,7 @@ mod tests {
 
         // With real cards: the reference card ties the second scan to the first, and the
         // proxies come out closer to the real cards.
-        let cards = read_cards(&cards_scan, &f.record, &chart, false).unwrap();
+        let cards = read_cards(&cards_scan, &f.record, &chart, &Evening::default()).unwrap();
         assert!(cards.cards.iter().all(Option::is_some), "both real cards are found");
         assert_eq!(cards.unmatched, 1, "the card that isn't on the chart");
         assert!(cards.drift >= 3.0 && !cards.uneven_lid);
@@ -2095,62 +1937,30 @@ mod tests {
     }
 
     #[test]
-    fn the_lamp_is_followed_however_far_it_fades() {
-        // Bare paper round a block of cards, under a lamp that loses a third of its light
-        // towards one corner, with specks of dust and a shadow on it.
-        let truth = |x: f64, y: f64| {
-            let (u, v) = (x / 1000.0, y / 1300.0);
-            0.85 * (1.0 - 0.18 * u - 0.12 * v - 0.25 * u * u * v)
-        };
-        let mut samples = Vec::new();
-        for y in (0..=1300).step_by(20) {
-            for x in (0..=1000).step_by(20) {
-                let inside = (100..900).contains(&x) && (120..1180).contains(&y);
-                if inside {
-                    continue;
-                }
-                let (xf, yf) = (f64::from(x), f64::from(y));
-                let k = hash(x as u32, y as u32);
-                let dirt = if k.is_multiple_of(13) {
-                    0.55
-                } else if x < 60 && (400..600).contains(&y) {
-                    0.8
-                } else {
-                    1.0
-                };
-                let l = truth(xf, yf) * dirt * (1.0 + (f64::from(k % 7) - 3.0) * 0.001);
-                samples.push(((xf, yf), [enc(l), enc(l * 0.98), enc(l * 0.95)]));
-            }
-        }
-        let lamp = Lamp::fit(&samples).unwrap();
-        assert!(lamp.unevenness > 0.3, "{}", lamp.unevenness);
-        assert!(!lamp.usable(false) && lamp.usable(true));
-        assert!(lamp.patchiness < 0.01, "{}", lamp.patchiness);
-        // In the middle, where there were no samples, as well as round the edge.
-        for (x, y) in [(500.0, 650.0), (200.0, 300.0), (800.0, 1100.0), (980.0, 1280.0), (20.0, 20.0)] {
-            let got = lamp.light((x, y));
-            let want = truth(x, y);
-            assert!((got[0] / want - 1.0).abs() < 0.015, "at {x}, {y}: {} for {want}", got[0]);
-            assert!((got[2] / got[0] - 0.95).abs() < 0.005);
-        }
-        // Evened out, a grey reads the same in the dim corner as in the bright one.
-        let grey = |x: f64, y: f64| lamp.even((x, y), [enc(truth(x, y) * 0.2); 3]);
-        assert!((grey(980.0, 1280.0)[0] - grey(20.0, 20.0)[0]).abs() < 1.5);
-    }
-
-    #[test]
-    fn evens_out_any_amount_when_asked() {
+    fn evens_out_any_amount_and_a_calibrated_lamp_exactly() {
         let dir = std::env::temp_dir().join(format!("mtgpp-colorcal-uneven-{}", std::process::id()));
         let even = fixture(&dir, &EVEN, None);
-        // A third of the light lost towards the far corner, partly across and partly round.
-        let dim = Scanner { falloff: 0.15, bowl: 0.3, ..EVEN };
-        let lid = Scanner { lamp: [1.02, 1.04, 1.1], falloff: 0.1, bowl: 0.35, curve: 0.93 };
+        // A third of the light lost towards the far corner, partly across and partly round,
+        // and a dim LED along the bar.
+        let dim = Scanner { falloff: 0.15, bowl: 0.3, leds: 0.06, ..EVEN };
+        let lid = Scanner { lamp: [1.02, 1.04, 1.1], curve: 0.93, ..dim };
         let uneven = fixture(&dir, &dim, Some(&lid));
+        let cards_scan = uneven.cards.as_ref().unwrap();
+        // A blank Letter sheet on the glass under the same lamp, a little dimmer that day: the
+        // lid shows past its end.
+        let sheet = |u: f64, v: f64| (u.abs() <= 108.0 && v.abs() <= 139.5).then_some(PRINTER.white);
+        let blank = scan(
+            &Scanner { lamp: dim.lamp.map(|l| l * 0.97), ..dim },
+            4.8,
+            &[Placed { centre: (108.0, 139.5), angle: 0.0, light: &sheet }],
+            [0.86; 3],
+        );
         if let Ok(out) = std::env::var("COLORCAL_DEBUG") {
             uneven.chart.save(format!("{out}/uneven-chart.png")).unwrap();
-            uneven.cards.as_ref().unwrap().save(format!("{out}/uneven-cards.png")).unwrap();
+            cards_scan.save(format!("{out}/uneven-cards.png")).unwrap();
+            blank.save(format!("{out}/blank.png")).unwrap();
         }
-        let base = read_chart(&even.chart, &even.record, false).unwrap();
+        let base = read_chart(&even.chart, &even.record, &Evening::default()).unwrap();
         // Each square relative to the reference card's bare paper square.
         let relative = |r: &ChartReading| -> Vec<f64> {
             let white = r.reference.first().unwrap().map(lin);
@@ -2158,23 +1968,42 @@ mod tests {
         };
         let off = |r: &ChartReading| relative(r).iter().zip(relative(&base)).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
 
-        let left = read_chart(&uneven.chart, &uneven.record, false).unwrap();
+        // Without a calibration: left alone, unless asked.
+        let left = read_chart(&uneven.chart, &uneven.record, &Evening::default()).unwrap();
         assert!(!left.evened && left.unevenness > MAX_UNEVENNESS, "{}", left.unevenness);
         let report = fit(&uneven.record, &left, None, None, 0).unwrap().reading.report.join("\n");
         assert!(report.contains("left alone"), "{report}");
-
-        let evened = read_chart(&uneven.chart, &uneven.record, true).unwrap();
+        let any = Evening { any_amount: true, ..Evening::default() };
+        let evened = read_chart(&uneven.chart, &uneven.record, &any).unwrap();
         assert!(evened.evened && evened.unevenness > 0.2, "{}", evened.unevenness);
-        assert!(off(&evened) < 0.012 && off(&left) > 2.0 * off(&evened), "evened {} vs left {}", off(&evened), off(&left));
+        let (calibration, _) = crate::lamp::calibrate(&blank, 1_796_000_000).unwrap();
+        let calibrated = Evening { calibration: Some(&calibration), any_amount: false };
+        let exact = read_chart(&uneven.chart, &uneven.record, &calibrated).unwrap();
+        if std::env::var("COLORCAL_DEBUG").is_ok() {
+            eprintln!("squares off by up to {:.4} left alone, {:.4} evened from the edges, {:.4} calibrated", off(&left), off(&evened), off(&exact));
+        }
+        // From the edges alone, the dim LED is too narrow to see well.
+        assert!(off(&evened) < 0.022 && off(&left) > 4.0 * off(&evened), "evened {} vs left {}", off(&evened), off(&left));
         let report = fit(&uneven.record, &evened, None, None, 0).unwrap().reading.report.join("\n");
         assert!(report.contains("more than a lamp usually does, and was evened out"), "{report}");
-
-        // The cards still stand out from a lid that fades as far, and are read evenly.
-        let cards = read_cards(uneven.cards.as_ref().unwrap(), &uneven.record, &evened, true).unwrap();
+        let cards = read_cards(cards_scan, &uneven.record, &evened, &any).unwrap();
         assert!(cards.cards.iter().all(Option::is_some) && cards.unmatched == 1, "{:?}", cards.cards.iter().map(Option::is_some).collect::<Vec<_>>());
         assert!(cards.lid_unevenness.is_some_and(|u| u > MAX_UNEVENNESS) && !cards.uneven_lid);
-        let not_evened = read_cards(uneven.cards.as_ref().unwrap(), &uneven.record, &evened, false).unwrap();
+        let not_evened = read_cards(cards_scan, &uneven.record, &evened, &Evening::default()).unwrap();
         assert!(not_evened.uneven_lid && not_evened.lid_unevenness.is_none());
+
+        // With the lamp calibrated from the blank sheet: evened out without asking, and closer.
+        assert!(exact.evened && exact.calibrated == Some(1_796_000_000) && !exact.calibration_unused);
+        assert!(off(&exact) < 0.009 && off(&exact) < 0.6 * off(&evened), "calibrated {} vs edges alone {}", off(&exact), off(&evened));
+        let report = fit(&uneven.record, &exact, None, None, 0).unwrap().reading.report.join("\n");
+        assert!(report.contains("calibration of 30 Nov 2026"), "{report}");
+        let cards = read_cards(cards_scan, &uneven.record, &exact, &calibrated).unwrap();
+        assert!(cards.cards.iter().all(Option::is_some) && !cards.uneven_lid && !cards.calibration_unused);
+        // A scan of another shape can't use it.
+        let cropped = image::imageops::crop_imm(&uneven.chart, 0, 0, uneven.chart.width(), uneven.chart.height() * 9 / 10).to_image();
+        if let Ok(r) = read_chart(&cropped, &uneven.record, &calibrated) {
+            assert!(r.calibration_unused && r.calibrated.is_none());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2186,11 +2015,11 @@ mod tests {
     fn blank_and_unrelated_scans_are_refused() {
         let record = ChartRecord::default();
         let blank = RgbImage::from_pixel(400, 550, Rgb([240, 240, 240]));
-        assert!(read_chart(&blank, &record, true).unwrap_err().contains("almost blank"));
+        assert!(read_chart(&blank, &record, &Evening::default()).unwrap_err().contains("almost blank"));
         let noise = RgbImage::from_fn(400, 550, |x, y| {
             let v = (hash(x / 7, y / 7) % 256) as u8;
             Rgb([v, v, v])
         });
-        assert!(read_chart(&noise, &record, true).unwrap_err().contains("registration marks"));
+        assert!(read_chart(&noise, &record, &Evening::default()).unwrap_err().contains("registration marks"));
     }
 }

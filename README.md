@@ -88,10 +88,11 @@ glossy or laminated paper, which can confuse the cutter's optical sensor.
 - `xdg-desktop-portal` (file dialogs), already present on GNOME and KDE desktops
 - OpenGL graphics (Mesa), on X11 or Wayland
 - Optional, to scan from the app: SANE's `scanimage` (`sane-utils` on Debian and
-  Ubuntu, `sane-backends` on Fedora and Arch) and a driver for your scanner. Many
-  network scanners work with `sane-airscan`; Epson also publishes a Linux driver
-  (Epson Scan 2). `scanimage -L` should list the scanner. Without SANE you can still
-  open scans made another way.
+  Ubuntu, `sane-backends` on Fedora and Arch) and a driver for your scanner.
+  SANE's own Epson driver doesn't list the ET-2980, so for it install Epson's Linux
+  driver, Epson Scan 2 (`epsonscan2`, with its network plugin to scan over Wi-Fi).
+  Many other network scanners work with `sane-airscan`. `scanimage -L` should list
+  the scanner. Without SANE you can still open scans made another way.
 
 ### 3. Build and install
 
@@ -259,25 +260,49 @@ is how cards print now. Enter the numbers of the one that looks best.
 choose **Measure…** under **Colour**. Measure once for each paper you print on:
 inks sit differently on different stock.
 
-1. **Print the colour chart.** Tick a few cards in the project that you own a real
+1. **Calibrate the scanner's lamp** (optional, once for each paper). Lay a blank
+   sheet of the paper over the whole glass, close the lid, and choose **Scan a
+   blank sheet**. See *How the lamp is evened out* below.
+2. **Print the colour chart.** Tick a few cards in the project that you own a real
    copy of: the same printing, not foil, with plenty of colour between them. The
    chart is one sheet with a reference card of colour squares, a check card printed
    with the paper's current settings, and a proxy of each ticked card.
-2. **Scan the chart** once the ink is dry: the whole sheet on the glass, printed side
+3. **Scan the chart** once the ink is dry: the whole sheet on the glass, printed side
    down, lid closed. Scanning from the app turns off the scanner's automatic
    brightness and contrast, so every scan is made the same way. If you scan another
    way, turn those off and choose **Open a scan…**.
-3. **Scan the cards.** Choose **Cut it out** to cut the reference card from the chart
+4. **Scan the cards.** Choose **Cut it out** to cut the reference card from the chart
    with the Cameo (or cut it with scissors along its frame). Lay it on the glass with
    your real cards, any way up, and scan again. The reference card ties the two scans
    together, so the scanner can drift between them.
-4. Choose **Measure**. The app reads the bare paper around the cards to measure the
-   scanner lamp's light across the glass, evens it out, and reads every square
-   relative to the paper's white. Light that varies more than 8% over the glass is
-   left alone, since that much usually means the lid was open or the sheet wasn't
-   flat; tick **Even out the lamp's light, however uneven** to correct any amount. It fits a curve to each of red, green and blue,
+5. Choose **Measure**. The app evens out the lamp's light and reads every square
+   relative to the paper's white. It fits a curve to each of red, green and blue,
    adjusts saturation, and then compares the proxies with the real cards. It reports
    what it found; choose **Use for (paper)** to keep it.
+
+**How the lamp is evened out.** A flatbed like the ET-2980's has a contact image
+sensor: a bar of LEDs and sensors that spans the glass's short side and travels down
+its long side, one row of the scan at a time. So the app models the light the way it
+arises:
+
+- *Across* the glass, along the bar: the bar's own pattern (its LEDs, its ends fading),
+  the same on every row.
+- *Down* the glass: the lamp warming as it travels, and how far the sheet sits from the
+  glass where the lid presses it. This kind of sensor loses light quickly where paper
+  lifts.
+- A small *twist* for what those two don't cover, such as one corner lifting more than
+  the others.
+
+Across and down are smoothing cubic splines. The bare paper round the chart's cards
+(or the lid round cards on the glass) is enough to fit all three: its top and bottom
+edges cross every point along the bar, and its sides run the length of the glass. The
+blank-sheet calibration measures the across pattern far more finely, averaged over
+every row, and each scan then measures only down and twist afresh. Without a
+calibration, light that varies more than 8% over the glass is left alone, since that
+much usually means the lid was open or the sheet wasn't flat; tick **Even out the
+lamp's light, however uneven** to correct any amount. With one, any amount is evened
+out. A calibration fits scans of the whole glass at any resolution, as the app makes
+them; turn off any cropping in other scanning software.
 
 Brightness, contrast and saturation still work on top of a measurement, for taste.
 **Forget** drops the measurement. The chart and the result are kept with the paper,
@@ -377,6 +402,9 @@ magiccraft papers [NAME]            List your papers, or put the one named in th
 magiccraft color-chart PROJECT OUT.pdf|--print [--cards 1,3,5]
                                     Make a colour chart for the paper in the
                                     printer, with proxies of cards you own
+magiccraft calibrate-lamp [BLANK_SCAN] [--device NAME] [--dry-run]
+                                    Calibrate the scanner's lamp for the paper in
+                                    the printer from a blank sheet of it
 magiccraft scan OUT.png [--device NAME]
                                     Scan the glass at 300 dpi with the scanner's
                                     automatic adjustments off

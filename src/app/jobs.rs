@@ -121,6 +121,12 @@ pub enum Msg {
         path: PathBuf,
     },
     Measured(Box<crate::colorcal::Measurement>),
+    /// The lamp calibrated from a blank sheet of the paper named, and what was found.
+    LampCalibrated {
+        paper: String,
+        map: Box<crate::lamp::LampMap>,
+        report: Vec<String>,
+    },
     /// A colour chart printed or saved, made as `record` says, on the paper named.
     ChartMade {
         record: crate::colorcal::ChartRecord,

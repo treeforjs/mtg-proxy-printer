@@ -81,6 +81,9 @@ pub struct Paper {
     /// The colour chart last printed on it, waiting for its scan.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chart: Option<ChartRecord>,
+    /// The scanner's lamp, calibrated from a blank sheet of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lamp: Option<crate::lamp::LampMap>,
 }
 
 impl Default for Paper {
@@ -91,7 +94,7 @@ impl Default for Paper {
 
 impl Paper {
     pub fn new(name: &str, media_type: &str) -> Self {
-        Self { name: name.into(), media_type: media_type.into(), color: ColorAdjust::default(), measured: None, chart: None }
+        Self { name: name.into(), media_type: media_type.into(), color: ColorAdjust::default(), measured: None, chart: None, lamp: None }
     }
 
     /// The name of a paper type, as the printer settings show it.

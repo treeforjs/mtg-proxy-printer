@@ -18,9 +18,11 @@ use crate::layout::{LayoutSettings, compute_layout};
 use crate::printing;
 use crate::scanner::{self, Scanner};
 
-/// Which of the two scans.
+/// Which scan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanOf {
+    /// A blank sheet of the paper over the whole glass, to calibrate the lamp.
+    Blank,
     /// The printed colour chart.
     Chart,
     /// Real cards beside the reference card cut from the chart.
@@ -30,8 +32,17 @@ pub enum ScanOf {
 impl ScanOf {
     fn key(self) -> &'static str {
         match self {
+            ScanOf::Blank => "blank",
             ScanOf::Chart => "chart",
             ScanOf::Cards => "cards",
+        }
+    }
+
+    fn doing(self) -> &'static str {
+        match self {
+            ScanOf::Blank => "Scanning the blank sheet",
+            ScanOf::Chart => "Scanning the colour chart",
+            ScanOf::Cards => "Scanning the cards",
         }
     }
 }
@@ -46,6 +57,8 @@ pub struct Measure {
     chart_scan: Option<PathBuf>,
     cards_scan: Option<PathBuf>,
     result: Option<Measurement>,
+    /// What calibrating the lamp found, this time the dialog was open.
+    lamp_report: Option<Vec<String>>,
     /// A chart waiting for the place to save its PDF.
     saving: Option<ChartRecord>,
 }
@@ -57,6 +70,7 @@ enum Action {
     Scan(ScanOf),
     OpenScan(ScanOf),
     CutReference,
+    ForgetLamp,
     Measure,
     EvenAny(bool),
     Apply,
@@ -141,14 +155,42 @@ impl App {
         }
     }
 
-    pub(super) fn scanned(&mut self, of: ScanOf, path: PathBuf) {
+    pub(super) fn scanned(&mut self, ctx: &egui::Context, of: ScanOf, path: PathBuf) {
         if let Some(m) = &mut self.measure {
             m.result = None;
             match of {
-                ScanOf::Chart => m.chart_scan = Some(path),
-                ScanOf::Cards => m.cards_scan = Some(path),
+                ScanOf::Blank => {}
+                ScanOf::Chart => m.chart_scan = Some(path.clone()),
+                ScanOf::Cards => m.cards_scan = Some(path.clone()),
             }
         }
+        if of == ScanOf::Blank {
+            self.calibrate_lamp(ctx, path);
+        }
+    }
+
+    fn calibrate_lamp(&mut self, ctx: &egui::Context, path: PathBuf) {
+        let paper = self.settings.print.paper.name.clone();
+        self.jobs.spawn(ctx, "Calibrating the lamp", false, move |r| {
+            r.progress("Measuring the lamp's light across the glass", None);
+            let (map, report) = crate::lamp::calibrate(&colorcal::load_scan(&path)?, colorcal::now())?;
+            r.send(Msg::LampCalibrated { paper, map: Box::new(map), report });
+            Ok(())
+        });
+    }
+
+    pub(super) fn lamp_calibrated(&mut self, paper: &str, map: crate::lamp::LampMap, report: Vec<String>, now: f64) {
+        if self.settings.print.paper.name != paper {
+            return;
+        }
+        self.settings.print.paper.lamp = Some(map);
+        self.settings_touched(now);
+        if let Some(m) = &mut self.measure {
+            // A measurement made before is out of date.
+            m.result = None;
+            m.lamp_report = Some(report);
+        }
+        self.toasts.push(Toast::success(format!("The scanner's lamp is calibrated for {paper}.")));
     }
 
     pub(super) fn measured(&mut self, m: Measurement) {
@@ -222,7 +264,7 @@ impl App {
         let safe: String = self.settings.print.paper.name.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
         let path = dir.join(format!("{}-{safe}-{}.png", of.key(), colorcal::now()));
         self.jobs.spawn(ctx, "Scanning", false, move |r| {
-            r.progress(if of == ScanOf::Chart { "Scanning the colour chart" } else { "Scanning the cards" }, None);
+            r.progress(of.doing(), None);
             std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make a folder for scans: {e}"))?;
             scanner::scan(&device, &path)?;
             r.send(Msg::Scanned { of, path });
@@ -237,13 +279,15 @@ impl App {
         let cards_scan = m.cards_scan.clone().filter(|_| !record.cards.is_empty());
         let previous = paper.measured.clone();
         let even_any = self.settings.scan.even_any;
+        let lamp = paper.lamp.clone();
         self.jobs.spawn(ctx, "Measuring", false, move |r| {
             r.progress("Reading the chart", None);
-            let chart = colorcal::read_chart(&colorcal::load_scan(&chart_scan)?, &record, even_any)?;
+            let evening = colorcal::Evening { calibration: lamp.as_ref(), any_amount: even_any };
+            let chart = colorcal::read_chart(&colorcal::load_scan(&chart_scan)?, &record, &evening)?;
             let cards = match cards_scan {
                 Some(p) => {
                     r.progress("Reading the real cards", None);
-                    Some(colorcal::read_cards(&colorcal::load_scan(&p)?, &record, &chart, even_any)?)
+                    Some(colorcal::read_cards(&colorcal::load_scan(&p)?, &record, &chart, &evening)?)
                 }
                 None => None,
             };
@@ -264,6 +308,12 @@ impl App {
         let page_problem = ChartRecord { layout, ..Default::default() }.page().err();
         let (printing, scanning, measuring, cutting) =
             (self.jobs.is_running("Printing"), self.jobs.is_running("Scanning"), self.jobs.is_running("Measuring"), self.cutting());
+        let calibrating = self.jobs.is_running("Calibrating the lamp");
+        let mut number = 0;
+        let mut next = || {
+            number += 1;
+            number.to_string()
+        };
         let has_scanner = m.scanners.as_ref().and_then(|s| s.as_ref().ok()).is_some_and(|l| !l.is_empty());
         let chart = paper.chart.clone();
         let mut action = None;
@@ -272,13 +322,56 @@ impl App {
             title(ui, &format!("Measure colour on {}", paper.name), t);
             muted(
                 ui,
-                "Print a chart of colour squares, with proxies of cards you own, and scan it. Every square is read against the bare paper under the scanner's lamp, so the lamp's light and the paper's tint drop out. Each paper is measured on its own.",
+                "Print a chart of colour squares, with proxies of cards you own, and scan it. Every square is read against the paper under the scanner's lamp, so the lamp's light and the paper's tint drop out. Each paper is measured on its own.",
                 t,
             );
             let report_room = if m.result.is_some() { 230.0 } else { 0.0 };
             let max_h = (ui.ctx().content_rect().height() - 260.0 - report_room).max(220.0);
             egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
-                step(ui, "1", "Print the colour chart", t);
+                step(ui, &next(), "Calibrate the scanner's lamp", t);
+                muted(
+                    ui,
+                    &format!(
+                        "Once for each paper: lay a blank sheet of {} over the whole glass, close the lid, and scan it. The lamp is a bar across the glass that lights every row of a scan the same way, so a blank sheet shows its pattern exactly. Optional, but it makes every measurement on this paper more exact.",
+                        paper.name
+                    ),
+                    t,
+                );
+                match &paper.lamp {
+                    Some(l) => {
+                        ui.horizontal(|ui| {
+                            done(
+                                ui,
+                                &format!("Calibrated on {}: the light varied by {:.1}% along the lamp.", colorcal::date_label(l.at), l.unevenness * 100.0),
+                                t,
+                            );
+                            if craft_ui::button(ui, "Forget", Variant::Ghost).clicked() {
+                                action = Some(Action::ForgetLamp);
+                            }
+                        });
+                    }
+                    None => muted(ui, "Not calibrated: the light is worked out from the paper round the chart's cards.", t),
+                }
+                if let Some(report) = &m.lamp_report {
+                    for line in report {
+                        ui.add(egui::Label::new(RichText::new(format!("\u{2022} {line}")).size(type_size::SMALL).color(t.text)).wrap());
+                    }
+                }
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(has_scanner && !scanning && !calibrating, |ui| {
+                        let label = if calibrating { "Calibrating\u{2026}" } else { "Scan a blank sheet" };
+                        if craft_ui::button_with_icon(ui, Some("scan"), label, Variant::Secondary).clicked() {
+                            action = Some(Action::Scan(ScanOf::Blank));
+                        }
+                    });
+                    ui.add_enabled_ui(!calibrating, |ui| {
+                        if craft_ui::button_with_icon(ui, Some("folder-open"), "Open a scan\u{2026}", Variant::Ghost).clicked() {
+                            action = Some(Action::OpenScan(ScanOf::Blank));
+                        }
+                    });
+                });
+
+                step(ui, &next(), "Print the colour chart", t);
                 if let Some(problem) = &page_problem {
                     warning(ui, problem, t);
                 }
@@ -333,7 +426,7 @@ impl App {
                     });
                 });
 
-                step(ui, "2", "Scan the chart", t);
+                step(ui, &next(), "Scan the chart", t);
                 muted(ui, "Once the ink is dry, lay the whole sheet on the glass, printed side down, and close the lid.", t);
                 ui.horizontal(|ui| match &m.scanners {
                     None => muted(ui, "Looking for scanners\u{2026}", t),
@@ -381,7 +474,7 @@ impl App {
                 }
 
                 if chart.as_ref().is_some_and(|c| !c.cards.is_empty()) {
-                    step(ui, "3", "Scan your real cards", t);
+                    step(ui, &next(), "Scan your real cards", t);
                     muted(
                         ui,
                         "Cut out the reference card (the card of squares, first on the chart) with the Cameo or scissors. Lay it on the glass with your real cards, a little apart, and close the lid.",
@@ -400,20 +493,24 @@ impl App {
                     }
                 }
 
-                step(ui, if chart.as_ref().is_some_and(|c| !c.cards.is_empty()) { "4" } else { "3" }, "Measure", t);
-                let mut even_any = self.settings.scan.even_any;
-                if ui.checkbox(&mut even_any, "Even out the lamp's light, however uneven").changed() {
-                    action = Some(Action::EvenAny(even_any));
+                step(ui, &next(), "Measure", t);
+                if paper.lamp.is_some() {
+                    muted(ui, "With the lamp calibrated, any amount of unevenness is evened out.", t);
+                } else {
+                    let mut even_any = self.settings.scan.even_any;
+                    if ui.checkbox(&mut even_any, "Even out the lamp's light, however uneven").changed() {
+                        action = Some(Action::EvenAny(even_any));
+                    }
+                    muted(
+                        ui,
+                        if even_any {
+                            "Light that varies a lot usually means the lid was open or the sheet wasn't flat; the report says how much there was."
+                        } else {
+                            "Light that varies more than 8% over the glass is left as it is: that much usually means the lid was open or the sheet wasn't flat."
+                        },
+                        t,
+                    );
                 }
-                muted(
-                    ui,
-                    if even_any {
-                        "Light that varies a lot usually means the lid was open or the sheet wasn't flat; the report says how much there was."
-                    } else {
-                        "Light that varies more than 8% over the glass is left as it is: that much usually means the lid was open or the sheet wasn't flat."
-                    },
-                    t,
-                );
                 ui.add_space(space::SM);
                 ui.add_enabled_ui(chart.is_some() && m.chart_scan.is_some() && !measuring, |ui| {
                     if craft_ui::button_with_icon(ui, Some("gauge"), if measuring { "Measuring\u{2026}" } else { "Measure" }, Variant::Secondary).clicked() {
@@ -488,6 +585,12 @@ impl App {
                 self.cut(ctx, CutKind::Reference);
                 return;
             }
+            Some(Action::ForgetLamp) => {
+                self.settings.print.paper.lamp = None;
+                m.lamp_report = None;
+                m.result = None;
+                self.settings_touched(now);
+            }
             Some(Action::Measure) => {
                 m.result = None;
                 self.measure = Some(m);
@@ -530,7 +633,7 @@ pub(super) fn reference_cut(app: &App) -> Result<crate::cutter::CutJob, String> 
 
 /// Shown in the Colour section: what's been measured on the paper.
 pub(super) fn status(paper: &printing::Paper) -> String {
-    match (&paper.measured, paper.color.measured.is_some()) {
+    let measured = match (&paper.measured, paper.color.measured.is_some()) {
         (Some(r), true) => {
             let against = match r.cards {
                 0 => String::new(),
@@ -540,5 +643,9 @@ pub(super) fn status(paper: &printing::Paper) -> String {
             format!("Measured with the scanner on {}{against}.", colorcal::date_label(r.at))
         }
         _ => format!("Not measured on {} yet.", paper.name),
+    };
+    match &paper.lamp {
+        Some(l) => format!("{measured} Scanner lamp calibrated on {}.", colorcal::date_label(l.at)),
+        None => measured,
     }
 }
