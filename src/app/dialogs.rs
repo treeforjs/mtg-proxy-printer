@@ -470,6 +470,22 @@ impl App {
                         }
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Printing").size(type_size::BODY).color(t.text_muted))
+                        .on_hover_text("Which printing to take of a card when the list doesn't say");
+                    let p = &mut self.settings.printing;
+                    ui.add_enabled_ui(!busy, |ui| {
+                        egui::ComboBox::from_id_salt("prefer").selected_text(p.prefer.label()).width(150.0).show_ui(ui, |ui| {
+                            for choice in crate::scryfall::Prefer::ALL {
+                                basics_changed |= ui.selectable_value(&mut p.prefer, choice, choice.label()).changed();
+                            }
+                        });
+                        basics_changed |= ui
+                            .checkbox(&mut p.regular_frame, "Regular frames only")
+                            .on_hover_text("Leave out showcase, borderless, extended-art, full-art and inverted frames")
+                            .changed();
+                    });
+                });
             }
             ui.add_space(space::MD);
             let mut action = None;

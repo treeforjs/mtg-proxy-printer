@@ -186,7 +186,11 @@ SB: 2 Pyroblast
 
 A set code and collector number pick that exact printing. Without them Scryfall picks
 one, usually the newest, and the card list marks it *default printing* (see
-**Choosing printings** below). Section headers (Deck, Sideboard, Commander…),
+**Choosing printings** below). **Printing** in the Add cards dialog changes that
+choice for every card the list leaves open: **Oldest** for each card's first set
+printing, **Newest** for its latest, and **Regular frames only** passes over
+showcase, borderless, extended art and full art printings. Both leave out promos and
+Secret Lair drops, and are remembered for next time. Section headers (Deck, Sideboard, Commander…),
 comments and blank lines are skipped. Double-faced cards get both faces.
 
 **Links.** Paste a deck's address instead of its list:
@@ -531,10 +535,13 @@ magiccraft [PROJECT.mtgproxy ...]   Open the app, with these projects
 magiccraft devices                  List cutters and printers, with each printer's
                                     paper types, ink levels and problems
 magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics] [--skip-owned]
+                  [--prefer oldest|newest] [--regular-frame]
                                     Look up a deck list or CSV card list file, or a
                                     deck link, and save a project. A Cube Cobra
                                     profile link lists its cubes' links.
-                                    --skip-owned leaves out cards you own
+                                    --skip-owned leaves out cards you own;
+                                    --prefer and --regular-frame choose the
+                                    printing of cards the list leaves open
 magiccraft collection [FILE] [--forget]
                                     Import your collection (a CSV export or a
                                     card list), show it, or forget it

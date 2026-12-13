@@ -17,6 +17,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - Import your collection from a CSV export (ManaBox, Moxfield, Deckbox and the
   like) or a card list, and **Skip cards I own** leaves out the copies you have when
   adding a deck. On the command line: `collection` and `import --skip-owned`.
+- Choose the printing a list's cards get when it doesn't name one: Scryfall's
+  choice, the oldest or the newest, and regular frames only (no showcase,
+  borderless, extended or full art). **Printing** in the Add cards dialog, or
+  `import --prefer oldest|newest --regular-frame`.
 - Cards whose images are under 200 dpi at card size, and so may print blurry, are
   marked in the Cards panel with their dpi, and `pdf` and `print` warn about them.
 - The Cards panel's **Tokens** button is now **Add tokens**.

@@ -21,11 +21,13 @@ Usage:
   magiccraft devices                  List cutters and printers, with each printer's paper
                                       types, ink levels and problems
   magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics] [--skip-owned]
+                    [--prefer oldest|newest] [--regular-frame]
                                       Look up a deck list or CSV card list file, or a deck
                                       link (Moxfield, Archidekt, MTGGoldfish, Deckstats,
                                       TappedOut, AetherHub, Scryfall, Cube Cobra), and
                                       save a project. --skip-owned leaves out the cards
-                                      in your collection
+                                      in your collection. --prefer and --regular-frame
+                                      pick the printing of cards the list doesn't say
   magiccraft collection [FILE] [--forget]
                                       Import your collection from a collection app's CSV
                                       export or a card list, show it, or forget it
@@ -189,14 +191,21 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         "devices" => devices(),
         "import" => {
-            let a = Args::parse(&rest, &[]);
-            a.unknown_flags(&["--skip-basics", "--skip-owned"])?;
+            let a = Args::parse(&rest, &["--prefer"]);
+            a.unknown_flags(&["--skip-basics", "--skip-owned", "--regular-frame"])?;
             let owned = if a.flag("--skip-owned") {
                 Some(Collection::load().ok_or("There's no collection to skip cards from. Import one with: magiccraft collection FILE")?)
             } else {
                 None
             };
-            let opts = crate::import::GatherOptions { skip_basics: a.flag("--skip-basics"), owned };
+            let prefer = match a.value("--prefer") {
+                None => scryfall::Prefer::Scryfall,
+                Some("oldest") => scryfall::Prefer::Oldest,
+                Some("newest") => scryfall::Prefer::Newest,
+                Some(other) => return Err(format!("--prefer takes oldest or newest, not {other}.")),
+            };
+            let printing = scryfall::PrintingChoice { prefer, regular_frame: a.flag("--regular-frame") };
+            let opts = crate::import::GatherOptions { skip_basics: a.flag("--skip-basics"), owned, printing };
             import(a.arg(0, "the deck list or link")?, Path::new(a.arg(1, "the project file to write")?), opts)
         }
         "add-tokens" => {

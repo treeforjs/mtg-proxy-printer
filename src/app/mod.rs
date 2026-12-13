@@ -1179,7 +1179,7 @@ impl App {
     /// Find the cards a pasted list, a link or a card list file names, then add them to `doc`.
     fn find_cards_in(&mut self, ctx: &egui::Context, doc: u64, source: Source) {
         let owned = self.collection.clone().filter(|_| self.settings.skip_owned);
-        let opts = import::GatherOptions { skip_basics: self.settings.skip_basics, owned };
+        let opts = import::GatherOptions { skip_basics: self.settings.skip_basics, owned, printing: self.settings.printing };
         self.jobs.spawn(ctx, "Finding cards", true, move |r| {
             let (text, file_title) = match source {
                 Source::Text(text) => (text, None),

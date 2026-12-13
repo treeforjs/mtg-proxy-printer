@@ -472,6 +472,8 @@ pub struct GatherOptions {
     pub skip_basics: bool,
     /// Leave out the copies of each card you own.
     pub owned: Option<crate::collection::Collection>,
+    /// The printing to take of a card the list doesn't name one of.
+    pub printing: crate::scryfall::PrintingChoice,
 }
 
 /// Whether a deck line said which printing it meant: by Scryfall id, or by a set that Scryfall
@@ -524,8 +526,22 @@ pub fn gather<H: Http>(
         return err("You own every card in that list, so there are no proxies to make.");
     }
     progress("Looking up cards on Scryfall".into(), None);
-    let (found, missing) =
+    let (mut found, missing) =
         client.resolve(&lines, |d, t| progress(format!("Looking up cards ({d} of {t})"), Some(d as f32 / t.max(1) as f32 * 0.2)))?;
+    if !opts.printing.is_default() {
+        // The cards the list didn't say which printing of.
+        let open = |f: &crate::scryfall::Found| lines.get(f.line).zip(f.faces.first()).is_some_and(|(l, face)| !names_printing(l, face));
+        let names: Vec<String> = found.iter().filter(|f| open(f)).filter_map(|f| f.faces.first().map(|face| face.name.clone())).collect();
+        if !names.is_empty() {
+            progress("Choosing printings".into(), Some(0.2));
+            let picked = client.preferred(&names, opts.printing)?;
+            for f in found.iter_mut().filter(|f| open(f)) {
+                if let Some(faces) = f.faces.first().and_then(|face| picked.get(&crate::scryfall::name_key(&face.name))) {
+                    f.faces = faces.clone();
+                }
+            }
+        }
+    }
     let total: usize = found.iter().map(|f| f.faces.len()).sum();
     let mut entries = Vec::new();
     for f in &found {
@@ -1355,6 +1371,8 @@ mod tests {
     /// Scryfall's collection endpoint for a few cards, their tokens and the basics.
     struct Collection {
         posts: RefCell<Vec<Value>>,
+        /// Searches asked for, by their q.
+        searches: RefCell<Vec<String>>,
     }
 
     impl Http for Collection {
@@ -1420,15 +1438,24 @@ mod tests {
         fn get_bytes(&self, url: &str) -> Result<Vec<u8>, ScryfallError> {
             Ok(url.as_bytes().to_vec())
         }
-        fn send(&self, _req: &Raw) -> Result<(u16, Vec<u8>), ScryfallError> {
-            Ok((404, Vec::new()))
+        fn send(&self, req: &Raw) -> Result<(u16, Vec<u8>), ScryfallError> {
+            if !req.url.ends_with("/cards/search") {
+                return Ok((404, Vec::new()));
+            }
+            let q = req.query.iter().find(|(k, _)| *k == "q").map_or("", |(_, v)| *v);
+            self.searches.borrow_mut().push(q.to_owned());
+            // Opt's first printing, in Invasion.
+            let opt = json!({ "id": "opt-inv", "name": "Opt", "set": "inv", "set_name": "Invasion", "collector_number": "64",
+                              "released_at": "2000-10-02", "image_uris": { "png": "https://img/inv/64.png" } });
+            Ok((200, serde_json::to_vec(&json!({ "data": [opt], "total_cards": 1, "has_more": false })).unwrap_or_default()))
         }
     }
 
     fn collection_client(name: &str) -> (Client<Collection>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("mtgpp-import-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        (Client::with_http(Collection { posts: RefCell::new(Vec::new()) }, "https://api", Some(dir.clone())), dir)
+        let http = Collection { posts: RefCell::new(Vec::new()), searches: RefCell::new(Vec::new()) };
+        (Client::with_http(http, "https://api", Some(dir.clone())), dir)
     }
 
     #[test]
@@ -1441,7 +1468,7 @@ mod tests {
         }
         let (mut c, dir) = collection_client("basics");
         let list = "4 Opt\n10 Island\n2 Snow-Covered Island\n1 Sol Ring";
-        let skip = GatherOptions { skip_basics: true, owned: None };
+        let skip = GatherOptions { skip_basics: true, ..Default::default() };
         let got = gather(list, skip.clone(), &mut c, &mut |_, _| {}, &|| false).unwrap();
         let names: Vec<&str> = got.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Opt", "Sol Ring"]);
@@ -1452,11 +1479,33 @@ mod tests {
         assert!(e.0.contains("only has basic lands"), "{e}");
         // Cards you own come out too, copy by copy.
         let owned = crate::collection::Collection::parse("3 Opt\n1 Sol Ring").ok();
-        let got = gather(list, GatherOptions { skip_basics: true, owned: owned.clone() }, &mut c, &mut |_, _| {}, &|| false).unwrap();
+        let opts = GatherOptions { skip_basics: true, owned: owned.clone(), ..Default::default() };
+        let got = gather(list, opts, &mut c, &mut |_, _| {}, &|| false).unwrap();
         let names: Vec<(&str, u32)> = got.entries.iter().map(|e| (e.name.as_str(), e.copies)).collect();
         assert_eq!((names, got.owned_skipped), (vec![("Opt", 1)], 4));
-        let e = gather("2 Opt", GatherOptions { skip_basics: false, owned }, &mut c, &mut |_, _| {}, &|| false).unwrap_err();
+        let e = gather("2 Opt", GatherOptions { owned, ..Default::default() }, &mut c, &mut |_, _| {}, &|| false).unwrap_err();
         assert!(e.0.contains("You own every card"), "{e}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn printings_follow_the_choice_where_the_list_leaves_it_open() {
+        use crate::scryfall::{Prefer, PrintingChoice};
+        let (mut c, dir) = collection_client("prefer");
+        let list = "4 Opt\n1 Sol Ring (C21) 263";
+        // Scryfall's choice: no searching.
+        gather(list, GatherOptions::default(), &mut c, &mut |_, _| {}, &|| false).unwrap();
+        assert!(c.http_ref().searches.borrow().is_empty());
+        let printing = PrintingChoice { prefer: Prefer::Oldest, regular_frame: true };
+        let got = gather(list, GatherOptions { printing, ..Default::default() }, &mut c, &mut |_, _| {}, &|| false).unwrap();
+        let printings: Vec<(&str, Option<&str>, u32)> = got.entries.iter().map(|e| (e.name.as_str(), e.set.as_deref(), e.copies)).collect();
+        // Opt in its oldest printing; Sol Ring in the one the list named.
+        assert_eq!(printings, [("Opt", Some("inv"), 4), ("Sol Ring", Some("c21"), 1)]);
+        assert!(got.entries.first().is_some_and(|e| e.default_printing), "still the list's to choose");
+        let searches = c.http_ref().searches.borrow().clone();
+        assert_eq!(searches.len(), 1, "one search for the lot");
+        let q = &searches[0];
+        assert!(q.starts_with("(!\"Opt\")") && q.contains("prefer:oldest") && q.contains("-border:borderless"), "{q}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

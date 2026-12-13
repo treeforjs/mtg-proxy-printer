@@ -24,6 +24,8 @@ pub struct Settings {
     pub skip_basics: bool,
     /// Leave out the cards in your collection when finding cards.
     pub skip_owned: bool,
+    /// The printing to take of a card a list doesn't name one of.
+    pub printing: crate::scryfall::PrintingChoice,
     /// The kind of card list last exported.
     pub list_format: crate::export::ListFormat,
     pub setup: Setup,

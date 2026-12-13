@@ -4,6 +4,7 @@
 //! doesn't know are retried one at a time with fuzzy matching. Requests are spaced out as
 //! Scryfall asks, and every image is downloaded only once.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,6 +48,68 @@ impl Face {
         format!("{}-{}-{}.png", clean(&self.set), clean(&self.number), self.face)
     }
 }
+
+/// Which printing to take of a card when a list doesn't say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PrintingChoice {
+    pub prefer: Prefer,
+    /// Only printings in a regular frame: no showcase, borderless, extended-art, full-art or
+    /// inverted frames.
+    pub regular_frame: bool,
+}
+
+/// Which of a card's printings comes first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Prefer {
+    /// The one Scryfall picks: usually the newest in a regular frame.
+    #[default]
+    Scryfall,
+    /// The first printing.
+    Oldest,
+    Newest,
+}
+
+impl Prefer {
+    pub const ALL: [Prefer; 3] = [Prefer::Scryfall, Prefer::Oldest, Prefer::Newest];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Prefer::Scryfall => "Scryfall's choice",
+            Prefer::Oldest => "Oldest",
+            Prefer::Newest => "Newest",
+        }
+    }
+}
+
+impl PrintingChoice {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The search terms that pick the printing.
+    fn terms(&self) -> String {
+        let mut t = vec!["game:paper"];
+        match self.prefer {
+            Prefer::Scryfall => {}
+            Prefer::Oldest => t.push("prefer:oldest"),
+            Prefer::Newest => t.push("prefer:newest"),
+        }
+        // Set releases rather than promos, The List's reprints, boxed drops like Secret Lair,
+        // gold-bordered memorabilia or joke sets, which Scryfall's own choice passes over too.
+        if self.prefer != Prefer::Scryfall {
+            t.extend(["-is:promo", "-set:plst", "-st:box", "-st:memorabilia", "-st:funny"]);
+        }
+        if self.regular_frame {
+            t.extend(["-is:showcase", "-border:borderless", "-frame:extendedart", "-is:fullart", "-frame:inverted"]);
+        }
+        t.join(" ")
+    }
+}
+
+/// Searches are kept to about this many characters, well inside what Scryfall takes.
+const SEARCH_LENGTH: usize = 700;
 
 /// What a deck line resolved to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,6 +305,11 @@ pub fn identifier(line: &DeckLine) -> Value {
 }
 
 /// "Brazen Borrower // Petty Theft" is found as "Brazen Borrower".
+/// A card's name to look it up by: its front face's, in lower case.
+pub fn name_key(name: &str) -> String {
+    front_name(name).to_lowercase()
+}
+
 fn front_name(name: &str) -> &str {
     name.split(" // ").next().unwrap_or(name).trim()
 }
@@ -531,6 +599,38 @@ impl<H: Http> Client<H> {
     pub fn send(&mut self, req: &Raw) -> Result<(u16, Vec<u8>), ScryfallError> {
         self.pace();
         self.http.send(req)
+    }
+
+    /// The printing `choice` prefers of each card `names` names (front faces' names), by front
+    /// name in lower case, a few searches for the lot. Cards no printing suits are left out.
+    pub fn preferred(&mut self, names: &[String], choice: PrintingChoice) -> Result<HashMap<String, Vec<Face>>, ScryfallError> {
+        let terms = choice.terms();
+        // Exact names; a name with a quote mark in it can't go in one, so it keeps its printing.
+        let mut exact: Vec<String> = names.iter().filter(|n| !n.contains('"')).map(|n| format!("!\"{}\"", front_name(n))).collect();
+        exact.dedup();
+        let mut batches: Vec<Vec<String>> = Vec::new();
+        for e in exact {
+            match batches.last_mut() {
+                Some(b) if b.iter().map(|x| x.len() + 4).sum::<usize>() + e.len() < SEARCH_LENGTH => b.push(e),
+                _ => batches.push(vec![e]),
+            }
+        }
+        let mut out = HashMap::new();
+        for b in batches {
+            let query = format!("({}) {terms}", b.join(" or "));
+            let (status, body) = self.get_raw(&format!("{}/cards/search", self.api), &[("q", &query), ("unique", "cards")])?;
+            let mut page = parse_search(status, &body)?;
+            loop {
+                for card in &page.cards {
+                    out.insert(name_key(&card.name), card.faces.clone());
+                }
+                match page.next.take() {
+                    Some(next) => page = self.search_more(&next)?,
+                    None => break,
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// The first page of a search in Scryfall's syntax. `all_prints` lists every printing
