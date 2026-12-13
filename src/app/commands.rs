@@ -65,6 +65,8 @@ pub const COMMANDS: &[Command] = &[
     with_key(kw(cmd("file.export", "Save sheets as PDF", "File", Some("file-down")), "export pdf"), CMD_SHIFT, Key::E),
     with_key(cmd("file.close", "Close project", "File", Some("x")), Modifiers::COMMAND, Key::W),
     cmd("app.home", "Home", "View", Some("house")),
+    kw(cmd("cards.import_collection", "Import your collection", "Cards", Some("folder-open")), "own owned have manabox moxfield deckbox csv skip"),
+    kw(cmd("cards.forget_collection", "Forget your collection", "Cards", Some("x")), "own owned have"),
     kw(cmd("file.combine", "Combine open projects into a new one", "File", Some("layers")), "merge join run together several"),
     kw(cmd("app.show_setup", "Show the setup checklist", "App", Some("circle-check")), "getting started first steps calibrate"),
     kw(cmd("app.hide_setup", "Hide the setup checklist", "App", Some("x")), "getting started first steps"),

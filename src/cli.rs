@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+use crate::collection::Collection;
 use crate::cutter::{self, CutJob, DryRunTransport, Progress, UsbTransport};
 use crate::export::{CardList, ListFormat};
 use crate::layout::{LayoutSettings, compute_layout, paper_size};
@@ -19,11 +20,15 @@ Usage:
   magiccraft [PROJECT.mtgproxy ...]   Open the app, with these projects
   magiccraft devices                  List cutters and printers, with each printer's paper
                                       types, ink levels and problems
-  magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics]
+  magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics] [--skip-owned]
                                       Look up a deck list or CSV card list file, or a deck
                                       link (Moxfield, Archidekt, MTGGoldfish, Deckstats,
                                       TappedOut, AetherHub, Scryfall, Cube Cobra), and
-                                      save a project
+                                      save a project. --skip-owned leaves out the cards
+                                      in your collection
+  magiccraft collection [FILE] [--forget]
+                                      Import your collection from a collection app's CSV
+                                      export or a card list, show it, or forget it
   magiccraft add-tokens PROJECT       Add the tokens and emblems the cards make
   magiccraft export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
                                       Write the cards as a list for a deck site:
@@ -105,6 +110,7 @@ pub fn is_command(args: &[String]) -> bool {
                 | "calibration-pdf"
                 | "cut-calibration"
                 | "calibrate"
+                | "collection"
                 | "back-test-pdf"
                 | "align-backs"
                 | "--help"
@@ -184,8 +190,13 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         "devices" => devices(),
         "import" => {
             let a = Args::parse(&rest, &[]);
-            a.unknown_flags(&["--skip-basics"])?;
-            let opts = crate::import::GatherOptions { skip_basics: a.flag("--skip-basics") };
+            a.unknown_flags(&["--skip-basics", "--skip-owned"])?;
+            let owned = if a.flag("--skip-owned") {
+                Some(Collection::load().ok_or("There's no collection to skip cards from. Import one with: magiccraft collection FILE")?)
+            } else {
+                None
+            };
+            let opts = crate::import::GatherOptions { skip_basics: a.flag("--skip-basics"), owned };
             import(a.arg(0, "the deck list or link")?, Path::new(a.arg(1, "the project file to write")?), opts)
         }
         "add-tokens" => {
@@ -335,6 +346,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let layout = compute_layout(&calibration_layout(a.value("--paper"))?).map_err(|e| e.to_string())?;
             calibrate(&layout, &a.positional, a.flag("--reset"))
         }
+        "collection" => {
+            let a = Args::parse(&rest, &[]);
+            a.unknown_flags(&["--forget"])?;
+            collection(a.positional.first().map(String::as_str), a.flag("--forget"))
+        }
         "back-test-pdf" => {
             let a = Args::parse(&rest, &["--paper"]);
             let layout = compute_layout(&calibration_layout(a.value("--paper"))?).map_err(|e| e.to_string())?;
@@ -360,6 +376,26 @@ fn calibration_layout(paper: Option<&str>) -> Result<LayoutSettings, String> {
         return Err(format!("Unknown paper {paper}. Use letter, a4 or legal."));
     }
     Ok(LayoutSettings { paper: paper.into(), ..Default::default() })
+}
+
+/// Import a collection from a file, forget it, or say what's in it.
+fn collection(file: Option<&str>, forget: bool) -> Result<(), String> {
+    if forget {
+        Collection::remove()?;
+        println!("Forgot your collection.");
+        return Ok(());
+    }
+    let c = match file {
+        Some(f) => {
+            let text = crate::import::read_list_file(Path::new(f)).map_err(|e| e.to_string())?;
+            let c = Collection::parse(&text)?;
+            c.save()?;
+            c
+        }
+        None => Collection::load().ok_or("There's no collection yet. Import one with: magiccraft collection FILE")?,
+    };
+    println!("Your collection: {}, {} different. import --skip-owned leaves them out.", plural(c.total() as usize, "card"), c.cards.len());
+    Ok(())
 }
 
 /// Readings as "X,Y" pairs.
@@ -545,6 +581,9 @@ fn import(source: &str, out: &Path, opts: crate::import::GatherOptions) -> Resul
     }
     if got.basics_skipped > 0 {
         eprintln!("Left out {} basic lands.", got.basics_skipped);
+    }
+    if got.owned_skipped > 0 {
+        eprintln!("Left out {} you own.", plural(got.owned_skipped as usize, "card"));
     }
     let project = Project { cards: got.entries, ..Project::default() };
     project.save(out).map_err(|e| e.to_string())?;

@@ -72,6 +72,8 @@ pub struct App {
     reprint_doc: Option<u64>,
     /// The export card list dialog is open.
     export_open: bool,
+    /// The cards you own, to leave out when finding cards (none in tests).
+    collection: Option<crate::collection::Collection>,
     /// The Combine projects dialog: each open project by id, and whether it's ticked.
     combine: Option<Vec<(u64, bool)>>,
     /// The colour measurement dialog, when it's open.
@@ -192,6 +194,7 @@ impl App {
             reprint_doc: None,
             export_open: false,
             combine: None,
+            collection: if cfg!(test) { None } else { crate::collection::Collection::load() },
             measure: None,
             removed_paper: None,
             home: true,
@@ -539,6 +542,7 @@ impl App {
                     "file.save" | "file.save_as" | "file.close" | "cards.add_deck" | "cards.add_images" | "cards.import_file" => has_doc,
                     "file.export" | "print.print" | "cards.clear" => has_cards,
                     "file.combine" => self.docs.len() >= 2,
+                    "cards.forget_collection" => self.collection.is_some(),
                     "cut.sheet" => has_cards && !self.cutting(),
                     "cut.test" | "cut.calibration_cut" => !self.cutting(),
                     "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
@@ -607,6 +611,21 @@ impl App {
         let now = ctx.input(|i| i.time);
         match id {
             "file.new" => self.new_project(),
+            "cards.import_collection" => self.jobs.dialog(ctx, DialogPurpose::ImportCollection, || {
+                rfd::FileDialog::new()
+                    .set_title("Import your collection")
+                    .add_filter("Card list", &import::LIST_EXTENSIONS)
+                    .pick_file()
+                    .into_iter()
+                    .collect()
+            }),
+            "cards.forget_collection" => match crate::collection::Collection::remove() {
+                Ok(()) => {
+                    self.collection = None;
+                    self.toasts.push(Toast::info("Forgot your collection."));
+                }
+                Err(e) => self.toasts.push(Toast::error(e)),
+            },
             "file.combine" => {
                 if self.docs.len() >= 2 {
                     self.combine = Some(self.docs.iter().map(|d| (d.id, !d.project.cards.is_empty())).collect());
@@ -1159,7 +1178,8 @@ impl App {
 
     /// Find the cards a pasted list, a link or a card list file names, then add them to `doc`.
     fn find_cards_in(&mut self, ctx: &egui::Context, doc: u64, source: Source) {
-        let opts = import::GatherOptions { skip_basics: self.settings.skip_basics };
+        let owned = self.collection.clone().filter(|_| self.settings.skip_owned);
+        let opts = import::GatherOptions { skip_basics: self.settings.skip_basics, owned };
         self.jobs.spawn(ctx, "Finding cards", true, move |r| {
             let (text, file_title) = match source {
                 Source::Text(text) => (text, None),
@@ -1173,8 +1193,9 @@ impl App {
             let got = import::gather(&text, opts, &mut client, &mut |line, fraction| r.progress(line, fraction), &|| r.cancelled())
                 .map_err(|e| e.to_string())?;
             let skipped = got.skipped.len();
-            let basics = got.basics_skipped;
-            r.send(Msg::CardsFound { doc, entries: got.entries, missing: got.missing, skipped, basics, title: got.title.or(file_title) });
+            let (basics, owned) = (got.basics_skipped, got.owned_skipped);
+            let title = got.title.or(file_title);
+            r.send(Msg::CardsFound { doc, entries: got.entries, missing: got.missing, skipped, basics, owned, title });
             Ok(())
         });
     }
@@ -1427,7 +1448,7 @@ impl App {
                         d.profile = Some((text, profile));
                     }
                 }
-                Msg::CardsFound { doc, entries, missing, skipped, basics, title } => {
+                Msg::CardsFound { doc, entries, missing, skipped, basics, owned, title } => {
                     self.add_dialog = None;
                     let was_empty = self.doc_by_id(doc).is_some_and(|d| d.project.cards.is_empty());
                     let defaults = printings::step_targets(&entries, true).len();
@@ -1453,6 +1474,10 @@ impl App {
                     if basics > 0 {
                         let what = if basics == 1 { "1 basic land".to_owned() } else { format!("{basics} basic lands") };
                         self.toasts.push(Toast::info(format!("Left out {what}. Turn off Skip basic lands in Add cards to include them.")));
+                    }
+                    if owned > 0 {
+                        let what = plural(owned as usize, "card");
+                        self.toasts.push(Toast::info(format!("Left out {what} you own. Turn off Skip cards I own in Add cards to include them.")));
                     }
                     if defaults > 0 {
                         let what = if defaults == 1 { "1 card uses".to_owned() } else { format!("{defaults} cards use") };
@@ -1632,6 +1657,22 @@ impl App {
                 self.settings.print.backs.image = Some(first);
                 self.settings.print.backs.enabled = true;
                 self.settings_touched(ctx.input(|i| i.time));
+            }
+            DialogPurpose::ImportCollection => {
+                let read = import::read_list_file(&first).map_err(|e| e.to_string());
+                match read.and_then(|text| crate::collection::Collection::parse(&text)).and_then(|c| c.save().map(|()| c)) {
+                    Ok(c) => {
+                        let (total, different) = (c.total() as usize, c.cards.len());
+                        self.collection = Some(c);
+                        self.settings.skip_owned = true;
+                        self.settings_touched(ctx.input(|i| i.time));
+                        self.toasts.push(Toast::success(format!(
+                            "Imported your collection: {}, {different} different. Adding cards now leaves out the ones you own.",
+                            plural(total, "card")
+                        )));
+                    }
+                    Err(e) => self.toasts.push(Toast::error(e)),
+                }
             }
             DialogPurpose::SaveBackTestPdf => {
                 let (layout, flip, nudge, margin) = match self.back_test() {

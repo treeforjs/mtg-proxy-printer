@@ -14,6 +14,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - When the last sheet has empty spots, the Cards panel offers to fill them: with the
   tokens the cards make, the cards waiting in Reprints (moved off it), or copies of
   the selected card. They go after every other card, so nothing already placed moves.
+- Import your collection from a CSV export (ManaBox, Moxfield, Deckbox and the
+  like) or a card list, and **Skip cards I own** leaves out the copies you have when
+  adding a deck. On the command line: `collection` and `import --skip-owned`.
 - Cards whose images are under 200 dpi at card size, and so may print blurry, are
   marked in the Cards panel with their dpi, and `pdf` and `print` warn about them.
 - The Cards panel's **Tokens** button is now **Add tokens**.

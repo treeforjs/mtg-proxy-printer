@@ -22,6 +22,8 @@ pub struct Settings {
     pub recent: Vec<PathBuf>,
     /// Leave basic lands out when finding cards.
     pub skip_basics: bool,
+    /// Leave out the cards in your collection when finding cards.
+    pub skip_owned: bool,
     /// The kind of card list last exported.
     pub list_format: crate::export::ListFormat,
     pub setup: Setup,

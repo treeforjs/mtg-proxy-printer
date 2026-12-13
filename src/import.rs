@@ -439,6 +439,8 @@ pub struct Gathered {
     pub skipped: Vec<(usize, String)>,
     /// Basic lands left out, counting copies.
     pub basics_skipped: u32,
+    /// Copies left out as you own them.
+    pub owned_skipped: u32,
 }
 
 /// A project entry for one downloaded face.
@@ -464,10 +466,12 @@ pub fn is_basic_land(name: &str) -> bool {
 }
 
 /// Choices for [`gather`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GatherOptions {
     /// Leave basic lands out.
     pub skip_basics: bool,
+    /// Leave out the copies of each card you own.
+    pub owned: Option<crate::collection::Collection>,
 }
 
 /// Whether a deck line said which printing it meant: by Scryfall id, or by a set that Scryfall
@@ -515,6 +519,10 @@ pub fn gather<H: Http>(
             return err("That list only has basic lands, and basic lands are set to be skipped.");
         }
     }
+    let owned_skipped = opts.owned.as_ref().map_or(0, |c| c.take_owned(&mut lines));
+    if lines.is_empty() {
+        return err("You own every card in that list, so there are no proxies to make.");
+    }
     progress("Looking up cards on Scryfall".into(), None);
     let (found, missing) =
         client.resolve(&lines, |d, t| progress(format!("Looking up cards ({d} of {t})"), Some(d as f32 / t.max(1) as f32 * 0.2)))?;
@@ -531,7 +539,7 @@ pub fn gather<H: Http>(
         }
     }
     let missing = missing.iter().filter_map(|i| lines.get(*i)).map(|l| l.name.clone()).collect();
-    Ok(Gathered { title, entries, missing, skipped, basics_skipped })
+    Ok(Gathered { title, entries, missing, skipped, basics_skipped, owned_skipped })
 }
 
 /// The tokens, emblems and the like that a project's cards make and it doesn't have yet, one
@@ -1433,8 +1441,8 @@ mod tests {
         }
         let (mut c, dir) = collection_client("basics");
         let list = "4 Opt\n10 Island\n2 Snow-Covered Island\n1 Sol Ring";
-        let skip = GatherOptions { skip_basics: true };
-        let got = gather(list, skip, &mut c, &mut |_, _| {}, &|| false).unwrap();
+        let skip = GatherOptions { skip_basics: true, owned: None };
+        let got = gather(list, skip.clone(), &mut c, &mut |_, _| {}, &|| false).unwrap();
         let names: Vec<&str> = got.entries.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Opt", "Sol Ring"]);
         assert_eq!(got.basics_skipped, 12, "copies count");
@@ -1442,6 +1450,13 @@ mod tests {
         assert_eq!((got.entries.len(), got.basics_skipped), (4, 0), "kept when not asked to skip");
         let e = gather("20 Island", skip, &mut c, &mut |_, _| {}, &|| false).unwrap_err();
         assert!(e.0.contains("only has basic lands"), "{e}");
+        // Cards you own come out too, copy by copy.
+        let owned = crate::collection::Collection::parse("3 Opt\n1 Sol Ring").ok();
+        let got = gather(list, GatherOptions { skip_basics: true, owned: owned.clone() }, &mut c, &mut |_, _| {}, &|| false).unwrap();
+        let names: Vec<(&str, u32)> = got.entries.iter().map(|e| (e.name.as_str(), e.copies)).collect();
+        assert_eq!((names, got.owned_skipped), (vec![("Opt", 1)], 4));
+        let e = gather("2 Opt", GatherOptions { skip_basics: false, owned }, &mut c, &mut |_, _| {}, &|| false).unwrap_err();
+        assert!(e.0.contains("You own every card"), "{e}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

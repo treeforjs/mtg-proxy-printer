@@ -22,6 +22,7 @@ pub enum DialogPurpose {
     SavePdf { doc: u64 },
     SaveCalibrationPdf { doc: u64 },
     SaveBackTestPdf,
+    ImportCollection,
     BackImage,
     SaveList { doc: u64, format: crate::export::ListFormat },
     SaveChartPdf,
@@ -73,6 +74,8 @@ pub enum Msg {
         skipped: usize,
         /// Basic lands left out, counting copies.
         basics: u32,
+        /// Copies left out as you own them.
+        owned: u32,
         title: Option<String>,
     },
     /// Tokens and the like that a project's cards make; `fill` puts only as many as fit in

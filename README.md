@@ -238,6 +238,13 @@ Plains, Islands, Swamps, Mountains, Forests and Wastes (snow-covered ones too) w
 you have plenty of the real thing. The setting is remembered, and it applies to
 **Add all** as well.
 
+**Cards you own.** Choose **Import your collection…** in the Add cards dialog (or
+from the command palette) and pick a CSV export from ManaBox, Moxfield, Deckbox,
+Archidekt or the like, or a plain card list. Then **Skip cards I own** leaves out
+the copies you have of each card: a deck with four Lightning Bolt, when you own two,
+gets two proxies. Import it again to bring it up to date; *Forget your collection*
+in the palette removes it.
+
 **Tokens.** Choose **Add tokens** above the card list to add the tokens, emblems,
 dungeons and the like your cards make, one of each, in the printing that goes with
 each card. Tokens the project already has aren't added again. Cards from your own
@@ -523,10 +530,14 @@ calibration settings.
 magiccraft [PROJECT.mtgproxy ...]   Open the app, with these projects
 magiccraft devices                  List cutters and printers, with each printer's
                                     paper types, ink levels and problems
-magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics]
+magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics] [--skip-owned]
                                     Look up a deck list or CSV card list file, or a
                                     deck link, and save a project. A Cube Cobra
-                                    profile link lists its cubes' links
+                                    profile link lists its cubes' links.
+                                    --skip-owned leaves out cards you own
+magiccraft collection [FILE] [--forget]
+                                    Import your collection (a CSV export or a
+                                    card list), show it, or forget it
 magiccraft add-tokens PROJECT       Add the tokens and emblems the cards make
 magiccraft export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
                                     Write the cards as a list for a deck site, or

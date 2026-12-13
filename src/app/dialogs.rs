@@ -444,10 +444,32 @@ impl App {
             }
             if !is_profile {
                 ui.add_space(space::XS);
-                basics_changed |= ui
-                    .add_enabled(!busy, egui::Checkbox::new(&mut self.settings.skip_basics, "Skip basic lands"))
-                    .on_hover_text("Leave out Plains, Islands, Swamps, Mountains, Forests and Wastes, snow-covered ones too.")
-                    .changed();
+                ui.horizontal(|ui| {
+                    basics_changed |= ui
+                        .add_enabled(!busy, egui::Checkbox::new(&mut self.settings.skip_basics, "Skip basic lands"))
+                        .on_hover_text("Leave out Plains, Islands, Swamps, Mountains, Forests and Wastes, snow-covered ones too.")
+                        .changed();
+                    ui.add_space(space::MD);
+                    match &self.collection {
+                        Some(c) => {
+                            let tip = format!(
+                                "Leave out the copies you own of each card: {} in your collection, {} different. Import it again to bring it up to date.",
+                                c.total(),
+                                c.cards.len()
+                            );
+                            basics_changed |=
+                                ui.add_enabled(!busy, egui::Checkbox::new(&mut self.settings.skip_owned, "Skip cards I own")).on_hover_text(tip).changed();
+                        }
+                        None => {
+                            if craft_ui::button(ui, "Import your collection\u{2026}", Variant::Ghost)
+                                .on_hover_text("A CSV export from ManaBox, Moxfield, Deckbox or the like, to leave out the cards you own")
+                                .clicked()
+                            {
+                                self.pending.push("cards.import_collection".into());
+                            }
+                        }
+                    }
+                });
             }
             ui.add_space(space::MD);
             let mut action = None;
