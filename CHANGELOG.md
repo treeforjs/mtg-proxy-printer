@@ -38,6 +38,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   distribution.
 - A long printer or paper name no longer makes the Print panel wider than the window.
 
+### App
+
+- Unsaved changes survive a crash or a power cut: the app keeps a copy of each
+  project with unsaved changes, and opens them again at the next start.
+
 ### Install
 
 - A PKGBUILD for Arch Linux, in `packaging/arch`, builds a release into a pacman

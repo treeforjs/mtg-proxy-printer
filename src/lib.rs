@@ -18,6 +18,7 @@ pub mod paths;
 pub mod pdf;
 pub mod printing;
 pub mod project;
+pub mod recovery;
 pub mod scanner;
 pub mod scryfall;
 pub mod settings;

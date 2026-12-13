@@ -61,7 +61,7 @@ out with rounded corners. No Silhouette Studio, no Windows.
   printer's shift and any stretch from the paper feed, so cuts land on the card edges
   across the whole sheet.
 - Several projects open in tabs, undo for every edit, a command palette (Ctrl+K),
-  and light and dark appearances. A command line covers the same jobs for scripts.
+  light and dark appearances, and unsaved work kept safe from a crash. A command line covers the same jobs for scripts.
 
 The interface follows the [craft-ui](https://github.com/treeforjs/craftworks)
 design system.
@@ -537,6 +537,12 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | Settings | `~/.config/magiccraft/settings.json` |
 | Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |
 | Scans made in the app | `~/.local/share/magiccraft/scans/` |
+| Copies of projects with unsaved changes | `~/.local/share/magiccraft/recovery/` |
+
+While a project has unsaved changes, the app keeps a copy of it every few seconds. If
+the app or the computer stops without closing properly, the next start opens those
+projects again as they were, still unsaved. Saving a project, closing it, or quitting
+normally drops its copy.
 
 Files from before the app was renamed, under `mtg-proxy-printer`, are moved over the
 first time it runs, and projects that point at the old folders still find their

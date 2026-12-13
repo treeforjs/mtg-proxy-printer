@@ -96,6 +96,10 @@ pub struct App {
     help_open: bool,
     confirm_quit: bool,
     allow_quit: bool,
+    /// Where unsaved projects are copied in case of a crash (none in tests), and when they
+    /// were last looked at.
+    recovery_dir: Option<PathBuf>,
+    autosave_checked_at: f64,
     /// What the calibration sheet's rulers read, (X, Y) per target.
     readings: [(f64, f64); 5],
     previous_correction: Option<Correction>,
@@ -193,6 +197,8 @@ impl App {
             help_open: false,
             confirm_quit: false,
             allow_quit: false,
+            recovery_dir: if cfg!(test) { None } else { crate::recovery::dir() },
+            autosave_checked_at: 0.0,
             readings: [(0.0, 0.0); 5],
             previous_correction: None,
             last_fit: None,
@@ -201,6 +207,7 @@ impl App {
             title: String::new(),
         };
         craft_ui::apply(ctx, &app.settings.theme);
+        app.recover();
         if let Some(path) = open {
             app.open_project(&path);
         }
@@ -268,6 +275,56 @@ impl App {
                 self.settings_touched(0.0);
             }
             Err(e) => self.toasts.push(Toast::error(e.to_string())),
+        }
+    }
+
+    /// Open the unsaved projects a crashed app left behind, still unsaved.
+    fn recover(&mut self) {
+        let Some(dir) = &self.recovery_dir else { return };
+        let found = crate::recovery::take_orphans(dir);
+        if found.is_empty() {
+            return;
+        }
+        let mut titles = Vec::new();
+        for r in found {
+            let id = self.new_doc_id();
+            let mut doc = Doc::new(id, r.project, r.path);
+            doc.name = r.name;
+            doc.dirty = true;
+            doc.revision = 1;
+            titles.push(doc.title());
+            self.add_doc(doc);
+        }
+        let what = if titles.len() == 1 { "an unsaved project".to_owned() } else { format!("{} unsaved projects", titles.len()) };
+        self.toasts.push(Toast::info(format!("The app didn't close properly last time. Opened {what} as it was: {}.", titles.join(", "))));
+    }
+
+    /// Every few seconds, copy the projects with unsaved changes where a crash can't reach
+    /// them, and drop the copies of those since saved.
+    fn autosave(&mut self, ctx: &egui::Context, now: f64) {
+        const EVERY: f64 = 5.0;
+        let Some(dir) = self.recovery_dir.clone() else { return };
+        if now - self.autosave_checked_at < EVERY {
+            if self.docs.iter().any(|d| d.dirty && d.autosaved != Some(d.revision)) {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(EVERY));
+            }
+            return;
+        }
+        self.autosave_checked_at = now;
+        for d in &mut self.docs {
+            match (d.dirty, d.autosaved) {
+                (true, kept) if kept != Some(d.revision) => {
+                    let r = crate::recovery::Recovered { path: d.path.clone(), name: d.name.clone(), project: d.project.clone() };
+                    if crate::recovery::write(&dir, d.id, &r).is_ok() {
+                        d.autosaved = Some(d.revision);
+                    }
+                }
+                (false, Some(_)) => {
+                    crate::recovery::remove(&dir, d.id);
+                    d.autosaved = None;
+                }
+                _ => {}
+            }
         }
     }
 
@@ -715,7 +772,11 @@ impl App {
         if self.home || self.active >= self.docs.len() {
             return;
         }
-        let d = self.docs.remove(self.active);
+        let mut d = self.docs.remove(self.active);
+        // Closed on purpose: no copy to bring back after a crash (Undo writes one again).
+        if let (Some(dir), Some(_)) = (&self.recovery_dir, d.autosaved.take()) {
+            crate::recovery::remove(dir, d.id);
+        }
         let msg = if d.dirty { format!("Closed {} without saving", d.title()) } else { format!("Closed {}", d.title()) };
         self.toasts.push(Toast::info(msg).with_action("Undo", "file.reopen"));
         self.closed = Some(d);
@@ -1562,6 +1623,10 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let _ = self.settings.save();
+        // Closing normally, unsaved changes were saved or let go on purpose.
+        if let Some(dir) = &self.recovery_dir {
+            crate::recovery::remove_all_mine(dir);
+        }
     }
 
     /// Screenshots ignore the pointer so wherever it rests nothing shows as hovered.
@@ -1630,6 +1695,7 @@ impl App {
             self.run(&ctx, &cmd);
         }
         self.save_settings_if_due(now);
+        self.autosave(&ctx, now);
         if let Some(due) = self.printer_info_due {
             if now >= due {
                 self.refresh_printer_info(&ctx);

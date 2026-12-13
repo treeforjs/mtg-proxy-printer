@@ -27,6 +27,10 @@ pub struct Doc {
     pub layout: Result<PageLayout, LayoutError>,
     /// The sheets to print when only some are wanted (0-based); None for all of them.
     pub range: Option<Range<usize>>,
+    /// Counts changes, so an autosave can tell whether it has the latest.
+    pub revision: u64,
+    /// The revision of the copy kept in case of a crash, if one is kept.
+    pub autosaved: Option<u64>,
 }
 
 impl Doc {
@@ -45,6 +49,8 @@ impl Doc {
             selected: None,
             layout,
             range: None,
+            revision: 0,
+            autosaved: None,
         }
     }
 
@@ -103,7 +109,7 @@ impl Doc {
         }
         self.last_edit = (!key.is_empty()).then_some((key, now));
         self.redo.clear();
-        self.dirty = true;
+        self.changed();
         self.relayout();
     }
 
@@ -136,8 +142,14 @@ impl Doc {
     fn after_history(&mut self, before: &Project) {
         self.project.carry_progress(before);
         self.last_edit = None;
-        self.dirty = true;
+        self.changed();
         self.relayout();
+    }
+
+    /// Unsaved changes, newer than any autosave.
+    fn changed(&mut self) {
+        self.dirty = true;
+        self.revision += 1;
     }
 
     pub fn save_to(&mut self, path: &Path) -> Result<(), ProjectError> {
@@ -151,7 +163,7 @@ impl Doc {
     pub fn mark(&mut self, sheets: Range<usize>, f: impl Fn(&mut SheetMarks)) {
         let sheets = sheets.start..sheets.end.min(self.sheets());
         if self.project.mark(sheets, f) {
-            self.dirty = true;
+            self.changed();
         }
     }
 
