@@ -434,10 +434,16 @@ pub struct PrinterInfo {
     pub inks: Vec<Ink>,
     /// Problems the printer reports: no paper, a jam, the queue stopped…
     pub alerts: Vec<String>,
+    /// How close to the paper's edge it prints, in hundredths of a mm, not counting
+    /// borderless printing.
+    pub margin: Option<i32>,
+    /// The paper sizes it says are loaded (PWG names, "na_letter_8.5x11in"), when that comes
+    /// from the printer itself: CUPS makes up an answer for a queue with a driver.
+    pub loaded: Vec<String>,
 }
 
 /// The attributes asked of CUPS for [`PrinterInfo`].
-pub const INFO_ATTRIBUTES: [&str; 13] = [
+pub const INFO_ATTRIBUTES: [&str; 18] = [
     "printer-make-and-model",
     "print-color-mode-supported",
     "printer-state",
@@ -451,6 +457,11 @@ pub const INFO_ATTRIBUTES: [&str; 13] = [
     "marker-low-levels",
     "marker-colors",
     "marker-types",
+    "media-top-margin-supported",
+    "media-bottom-margin-supported",
+    "media-left-margin-supported",
+    "media-right-margin-supported",
+    "media-ready",
 ];
 
 impl PrinterInfo {
@@ -487,6 +498,59 @@ impl PrinterInfo {
     pub fn low_inks(&self) -> Vec<&Ink> {
         self.inks.iter().filter(|i| i.is_low()).collect()
     }
+
+    /// How close to the paper's edge it prints (mm).
+    pub fn margin_mm(&self) -> Option<f64> {
+        self.margin.map(|m| f64::from(m) / 100.0)
+    }
+
+    /// When the layout leaves less room at the paper's edge than the printer needs, so marks
+    /// or cards would be cut off: what to say.
+    pub fn margin_problem(&self, layout_margin_mm: f64) -> Option<String> {
+        let need = self.margin_mm()?;
+        (layout_margin_mm + 0.05 < need).then(|| {
+            format!(
+                "{} can't print within {need:.1} mm of the paper's edge, but the sheets allow {layout_margin_mm:.1} mm, so registration marks near the edge may not print.",
+                self.queue
+            )
+        })
+    }
+
+    /// When the printer says a different paper size is loaded than the sheets are laid out
+    /// for (`cups_media`, such as "Letter"): what to say.
+    pub fn loaded_problem(&self, cups_media: &str) -> Option<String> {
+        if self.loaded.is_empty() || self.loaded.iter().any(|k| pwg_size_label(k).eq_ignore_ascii_case(cups_media)) {
+            return None;
+        }
+        let loaded: Vec<String> = self.loaded.iter().map(|k| pwg_size_label(k)).collect();
+        Some(format!(
+            "The printer says it has {} paper loaded, and the sheets are {cups_media}. Load {cups_media}, or change the paper under Sheet.",
+            loaded.join(" and ")
+        ))
+    }
+}
+
+/// A short name for a PWG paper size: "na_letter_8.5x11in" is Letter, "iso_a4_210x297mm" A4.
+pub fn pwg_size_label(keyword: &str) -> String {
+    let mut parts = keyword.split('_');
+    let (_, name, size) = (parts.next(), parts.next().unwrap_or(keyword), parts.next());
+    match name {
+        "letter" | "legal" | "executive" | "ledger" => {
+            let mut c = name.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+        }
+        n if n.len() <= 3 && n.starts_with(['a', 'b', 'c']) && n.get(1..).is_some_and(|d| d.chars().all(|c| c.is_ascii_digit())) => n.to_uppercase(),
+        _ => size.map_or_else(|| keyword.to_owned(), |s| s.replace('x', " × ").replace("in", " in").replace("mm", " mm")),
+    }
+}
+
+/// How close to the edge a printer prints: of its margins (hundredths of a mm), the widest
+/// side's narrowest one that isn't borderless.
+fn margin(a: &crate::ipp::Attributes) -> Option<i32> {
+    ["top", "bottom", "left", "right"]
+        .iter()
+        .filter_map(|side| a.ints(&format!("media-{side}-margin-supported")).into_iter().filter(|m| *m > 0).min())
+        .max()
 }
 
 /// The text of a PPD translation string: hex in angle brackets is bytes ("<2F>" is "/").
@@ -622,6 +686,8 @@ pub fn printer_info_from(queue: &str, a: &crate::ipp::Attributes, ppd: Option<&s
         qualities,
         inks: inks(a),
         alerts: alerts(a),
+        margin: margin(a),
+        loaded: if driver_paper_types { Vec::new() } else { a.texts("media-ready") },
     }
 }
 
@@ -791,6 +857,32 @@ mod tests {
         assert_eq!(info.paper_option(&plain).unwrap().as_deref(), Some("media-type=plain-high"), "a name CUPS maps still works");
         assert_eq!(info.paper_option(&Paper::new("Any", "")).unwrap(), None, "the printer's default needs nothing");
         assert!(info.offers("") && info.offers("PMMATT_NORMAL") && !info.offers("stationery-heavyweight"));
+    }
+
+    #[test]
+    fn margins_and_loaded_paper_come_from_the_printer() {
+        let margins = |v: &[i32]| ["top", "bottom", "left", "right"].map(|s| (format!("media-{s}-margin-supported"), ints(v)));
+        let mut pairs: Vec<(String, Vec<crate::ipp::Value>)> = margins(&[296, 0]).into();
+        pairs.push(("media-ready".into(), texts(&["iso_a4_210x297mm", "iso_a6_105x148mm"])));
+        let a = crate::ipp::Attributes(pairs.into_iter().collect());
+        let driver = printer_info_from("ET2800", &a, Some(EPSON_PPD));
+        assert_eq!(driver.margin_mm(), Some(2.96), "borderless (0) doesn't count");
+        assert!(driver.loaded.is_empty(), "CUPS makes up what a driver queue has loaded");
+        assert!(driver.margin_problem(3.0).is_none());
+        assert!(driver.margin_problem(2.0).unwrap().contains("within 3.0 mm"));
+
+        let driverless = printer_info_from("ET2980", &a, None);
+        assert!(
+            driverless.loaded_problem("Letter").unwrap().starts_with("The printer says it has A4 and A6 paper loaded, and the sheets are Letter.")
+        );
+        assert_eq!(driverless.loaded_problem("A4"), None);
+        assert_eq!(printer_info_from("X", &attrs(&[]), None).loaded_problem("A4"), None, "nothing said, nothing to check");
+        assert_eq!(printer_info_from("X", &attrs(&[]), None).margin_mm(), None);
+        for (k, label) in
+            [("na_letter_8.5x11in", "Letter"), ("na_legal_8.5x14in", "Legal"), ("iso_b5_176x250mm", "B5"), ("na_index-4x6_4x6in", "4 × 6 in")]
+        {
+            assert_eq!(pwg_size_label(k), label);
+        }
     }
 
     #[test]

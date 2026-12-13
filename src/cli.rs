@@ -419,6 +419,12 @@ fn printer_lines(info: &printing::PrinterInfo, paper: &printing::Paper) -> Vec<S
     } else {
         "Quality: the printer's own".to_owned()
     });
+    if let Some(m) = info.margin_mm() {
+        out.push(format!("Prints to within {m:.1} mm of the paper's edge"));
+    }
+    if !info.loaded.is_empty() {
+        out.push(format!("Paper loaded: {}", info.loaded.iter().map(|k| printing::pwg_size_label(k)).collect::<Vec<_>>().join(", ")));
+    }
     out.extend(paper_type_lines(info, paper));
     out
 }

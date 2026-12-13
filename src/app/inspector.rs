@@ -437,6 +437,8 @@ impl App {
     fn print_panel(&mut self, ui: &mut Ui, t: &Tokens) {
         let now = ui.input(|i| i.time);
         craft_ui::panel_header(ui, "Print");
+        let queue = self.printer_queue();
+        let printer_margin = self.printer_info.as_ref().filter(|(q, _)| Some(q) == queue.as_ref()).and_then(|(_, i)| i.as_ref().ok()?.margin_mm());
         let Some(doc) = self.docs.get_mut(self.active) else { return };
         let mut l: LayoutSettings = doc.project.layout.clone();
         let mut cut_lines = doc.project.cut_lines;
@@ -487,8 +489,10 @@ impl App {
                 }
             });
             row(ui, "Clear space", t, |ui| ui.add(mm(&mut l.reg_clearance_mm, 0.0..=5.0, 0.05))).on_hover_text("White space kept around each mark.");
-            row(ui, "Printer margin", t, |ui| ui.add(mm(&mut l.printer_margin_mm, 0.0..=10.0, 0.05)))
-                .on_hover_text("The edge your printer can't print on.");
+            row(ui, "Printer margin", t, |ui| ui.add(mm(&mut l.printer_margin_mm, 0.0..=10.0, 0.05))).on_hover_text(match printer_margin {
+                Some(m) => format!("The edge your printer can't print on. The printer says {m:.1} mm."),
+                None => "The edge your printer can't print on.".to_owned(),
+            });
         });
         if l != doc.project.layout || cut_lines != doc.project.cut_lines || two_sided != doc.project.two_sided_faces {
             doc.edit_keyed("layout", now, |p| {
@@ -519,6 +523,12 @@ impl App {
         let mut changed = false;
         let (has_cards, sheet, two_sided) =
             self.docs.get(self.active).map_or((false, 0, false), |d| (!d.project.cards.is_empty(), d.sheet, d.project.has_two_sided()));
+        let (layout_margin, cups_media) = self
+            .docs
+            .get(self.active)
+            .map(|d| (d.project.layout.printer_margin_mm, d.layout.as_ref().map_or("", |l| l.paper.cups_media)))
+            .unwrap_or((0.0, ""));
+        let mut use_margin: Option<f64> = None;
         let print = &mut self.settings.print;
         let printer_before = print.printer.clone();
         let queue = if print.printer.is_empty() {
@@ -556,6 +566,21 @@ impl App {
             if let Some(Ok(info)) = info {
                 for a in &info.alerts {
                     warning(ui, a, t);
+                }
+                if let Some(problem) = info.loaded_problem(cups_media) {
+                    warning(ui, &problem, t);
+                }
+                if let (Some(problem), Some(need)) = (info.margin_problem(layout_margin), info.margin_mm()) {
+                    warning(ui, &problem, t);
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0 + ui.spacing().item_spacing.x);
+                        if craft_ui::button(ui, &format!("Use {need:.1} mm"), Variant::Secondary)
+                            .on_hover_text("Set the printer margin under Registration marks to what the printer needs")
+                            .clicked()
+                        {
+                            use_margin = Some((need * 10.0).ceil() / 10.0);
+                        }
+                    });
                 }
                 ink_levels(ui, info, t);
             }
@@ -734,6 +759,9 @@ impl App {
         });
         if changed {
             self.settings_touched(now);
+        }
+        if let (Some(m), Some(d)) = (use_margin, self.docs.get_mut(self.active)) {
+            d.edit(|p| p.layout.printer_margin_mm = m);
         }
         if refresh {
             self.pending.push("print.refresh".into());

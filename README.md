@@ -293,7 +293,10 @@ sheet to change its copies or printing, replace its image or remove it.
   type. If a paper is set to a type the printer doesn't offer, printing stops with a
   message rather than printing on the printer's default settings.
 - The Printer section shows each ink's level when the printer reports it, and warns
-  when one is low, or when the printer is out of paper, jammed or stopped. A
+  when one is low, or when the printer is out of paper, jammed or stopped. It also
+  warns when the sheets leave less room at the paper's edge than the printer needs
+  (**Use** sets the printer margin to match), and, with a driverless queue, when the
+  printer says it has another paper size loaded. A
   driverless (IPP Everywhere) queue reports levels once something has printed;
   Epson's own driver doesn't report them. Sheets always print in colour, whatever
   the queue's default.
