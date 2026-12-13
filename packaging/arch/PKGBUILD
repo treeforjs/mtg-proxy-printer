@@ -1,0 +1,55 @@
+# Maintainer: treeforjs <68580016+treeforjs@users.noreply.github.com>
+#
+# Builds a release from its source. For a new release: set pkgver (and pkgrel=1), then
+#   updpkgsums && makepkg --printsrcinfo > .SRCINFO
+
+pkgname=magiccraft
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Print card proxies on an inkjet and cut them out on a Silhouette Cameo'
+arch=('x86_64' 'aarch64')
+url='https://github.com/treeforjs/mtg-proxy-printer'
+license=('MIT OR Apache-2.0')
+# The window, graphics and keyboard libraries are loaded when the app starts.
+depends=('gcc-libs' 'glibc' 'hicolor-icon-theme' 'libglvnd' 'libxkbcommon' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'wayland')
+makedepends=('cargo')
+optdepends=('cups: printing'
+            'xdg-desktop-portal: file dialogs'
+            'sane: scanning, to measure the colour of the paper'
+            'sane-airscan: network scanners')
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('0bf2d67ecf896aff3a62aa2c92737fd054cbec8f6822a844b9ef13a5dc21c1e1')
+
+prepare() {
+  cd "mtg-proxy-printer-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "mtg-proxy-printer-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "mtg-proxy-printer-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --release
+}
+
+package() {
+  cd "mtg-proxy-printer-$pkgver"
+  install -Dm755 target/release/magiccraft -t "$pkgdir/usr/bin/"
+  install -Dm644 packaging/magiccraft.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 packaging/icons/magiccraft.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+  install -Dm644 packaging/icons/magiccraft-256.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/magiccraft.png"
+  install -Dm644 packaging/magiccraft.xml -t "$pkgdir/usr/share/mime/packages/"
+  # Lets the person at the seat use a Silhouette cutter without root.
+  install -Dm644 packaging/70-silhouette-cameo.rules -t "$pkgdir/usr/lib/udev/rules.d/"
+  install -Dm644 README.md CHANGELOG.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

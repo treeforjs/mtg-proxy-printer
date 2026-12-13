@@ -1,0 +1,5 @@
+# What makepkg leaves behind.
+/src/
+/pkg/
+*.tar.gz
+*.pkg.tar.*

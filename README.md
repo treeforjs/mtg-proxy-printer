@@ -150,6 +150,19 @@ sudo udevadm control --reload && sudo udevadm trigger
 
 Then unplug the cutter and plug it back in.
 
+**Arch Linux.** `packaging/arch/PKGBUILD` builds the latest release into a package, so
+pacman installs, updates and removes it like any other, udev rule included (unplug
+the cutter and plug it back in afterwards):
+
+```sh
+sudo pacman -S --needed base-devel rust
+git clone https://github.com/treeforjs/mtg-proxy-printer magiccraft
+cd magiccraft/packaging/arch
+makepkg -si
+```
+
+Install `cups` to print and `sane` to scan, if you haven't already.
+
 ## How to use it
 
 ### 1. Cards

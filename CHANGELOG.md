@@ -38,6 +38,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   distribution.
 - A long printer or paper name no longer makes the Print panel wider than the window.
 
+### Install
+
+- A PKGBUILD for Arch Linux, in `packaging/arch`, builds a release into a pacman
+  package.
+
 ## 0.1.0 (2026-12-12)
 
 The first release.
