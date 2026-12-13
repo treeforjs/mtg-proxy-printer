@@ -11,6 +11,7 @@ mod jobs;
 mod measure;
 mod printings;
 mod search;
+mod setup;
 mod thumbs;
 
 use std::ops::Range;
@@ -399,6 +400,42 @@ impl App {
         });
     }
 
+    /// The setup checklist for Home, unless it's hidden or every step is done.
+    fn setup_steps(&self) -> Option<Vec<setup::Step>> {
+        use setup::Found;
+        if self.settings.setup.hidden {
+            return None;
+        }
+        let printer = match &self.printers {
+            None => Found::Looking,
+            Some(Err(e)) => Found::Failed(format!("Couldn't look for printers: {e}")),
+            Some(Ok(p)) => match (self.settings.print.printer.as_str(), &p.default) {
+                ("", Some(d)) => Found::Yes(d.clone()),
+                ("", None) if !p.names.is_empty() => {
+                    Found::Failed("There's no system default printer. Choose which to use in a project's Print panel.".into())
+                }
+                (chosen, _) if p.names.iter().any(|n| n == chosen) => Found::Yes(chosen.to_owned()),
+                _ => Found::No,
+            },
+        };
+        let cutter = match &self.cutters {
+            None => Found::Looking,
+            Some(Err(e)) => Found::Failed(e.clone()),
+            Some(Ok(found)) => found.first().map_or(Found::No, |c| Found::Yes(c.model.name.to_owned())),
+        };
+        let steps = setup::steps(&self.settings, &printer, &cutter, self.cutting());
+        (!steps.iter().all(|s| s.done)).then_some(steps)
+    }
+
+    /// Tick off a step of the setup checklist.
+    fn setup_done(&mut self, now: f64, step: impl FnOnce(&mut crate::settings::Setup) -> &mut bool) {
+        let done = step(&mut self.settings.setup);
+        if !*done {
+            *done = true;
+            self.settings_touched(now);
+        }
+    }
+
     /// The layout the calibration sheet uses: the open project's, or Letter.
     fn calibration_layout(&self) -> Result<PageLayout, String> {
         let s = self.docs.get(self.active).map(|d| d.project.layout.clone()).unwrap_or_default();
@@ -437,6 +474,8 @@ impl App {
                     "print.remove_paper" => !self.settings.print.papers.is_empty(),
                     "print.restore_paper" => self.removed_paper.is_some(),
                     "cut.stop" => self.cutting(),
+                    "app.show_setup" => self.settings.setup.hidden,
+                    "app.hide_setup" => !self.settings.setup.hidden,
                     "cards.remove" | "cards.replace_image" | "cards.reprint" => self.doc().is_some_and(|d| d.selected.is_some()),
                     "cards.open_reprints" => self.reprint_doc.is_some_and(|id| self.docs.iter().any(|d| d.id == id)),
                     "cards.choose_printing" => {
@@ -728,6 +767,7 @@ impl App {
                         // Another round of readings would be measured from a new test.
                         self.back_test_nudge = None;
                         self.back_fit = Some(fit);
+                        self.settings.setup.backs_aligned = true;
                         self.settings_touched(now);
                         let toast = Toast::info(format!("Backs now move {}.", backalign::describe(fit.nudge)));
                         self.toasts.push(toast.with_action("Undo", "print.undo_back_readings"));
@@ -750,6 +790,7 @@ impl App {
                     Ok(fit) => {
                         self.previous_correction = Some(current);
                         self.settings.cut.set_correction(&fit.correction);
+                        self.settings.setup.calibrated = true;
                         self.readings = [(0.0, 0.0); 5];
                         self.last_fit = Some(fit);
                         self.settings_touched(now);
@@ -778,6 +819,19 @@ impl App {
                 }
             }
             "app.settings" => self.settings_open = true,
+            "app.hide_setup" => {
+                self.settings.setup.hidden = true;
+                self.settings_touched(now);
+                self.toasts.push(
+                    Toast::info("Setup checklist hidden. Bring it back with Show the setup checklist in the command palette.")
+                        .with_action("Undo", "app.show_setup"),
+                );
+            }
+            "app.show_setup" => {
+                self.settings.setup.hidden = false;
+                self.settings_touched(now);
+                self.pending.push("app.home".into());
+            }
             "help.workflow" => self.help_open = true,
             other => {
                 if let Some(i) = other.strip_prefix("recent.").and_then(|i| i.parse::<usize>().ok())
@@ -1117,10 +1171,12 @@ impl App {
             let path = temp_pdf("colour-test", &bytes)?;
             r.progress("Sending to the printer", None);
             let job = printing::print_pdf(&path, &print, media, "Colour test", 1).map_err(|e| e.to_string())?;
-            r.send(Msg::Saved {
+            r.send(Msg::Sent {
                 message: format!(
                     "Sent the colour test to the printer (job {job}). Card 2 is how cards print now; enter the numbers of the one you like best."
                 ),
+                next: None,
+                color_test: true,
             });
             Ok(())
         });
@@ -1160,13 +1216,26 @@ impl App {
         }
         let print = self.settings.print.clone();
         self.jobs.spawn(ctx, "Printing", false, move |r| {
-            let (name, message) = match sides {
-                Sides::Backs => ("back test back", "Sent the back of the alignment test to the printer"),
-                _ => ("back test front", "Sent the front of the alignment test to the printer"),
-            };
-            let path = temp_pdf(name, &pdf::back_test_pdf(&layout, flip, nudge, margin, sides))?;
+            let path = temp_pdf("back test", &pdf::back_test_pdf(&layout, flip, nudge, margin, sides))?;
             let job = printing::print_pdf(&path, &print, layout.paper.cups_media, "Back alignment test", 1).map_err(|e| e.to_string())?;
-            r.send(Msg::Saved { message: format!("{message} (job {job}).") });
+            r.send(match sides {
+                Sides::Backs => Msg::Sent {
+                    message: format!(
+                        "Sent the back of the alignment test to the printer (job {job}). Read where each cross lands on its grid, \
+                         and enter the readings under Back alignment."
+                    ),
+                    next: None,
+                    color_test: false,
+                },
+                _ => Msg::Sent {
+                    message: format!(
+                        "Sent the front of the alignment test to the printer (job {job}). Turn the sheet over as for card backs, \
+                         put it back in the tray, and print the back."
+                    ),
+                    next: Some(("Print back", "print.back_test_back")),
+                    color_test: false,
+                },
+            });
             Ok(())
         });
     }
@@ -1320,6 +1389,16 @@ impl App {
                     }
                 }
                 Msg::Saved { message } => self.toasts.push(Toast::success(message)),
+                Msg::Sent { message, next, color_test } => {
+                    if color_test {
+                        self.setup_done(now, |s| &mut s.color_checked);
+                    }
+                    let toast = Toast::success(message);
+                    self.toasts.push(match next {
+                        Some((label, command)) => toast.with_action(label, command),
+                        None => toast,
+                    });
+                }
                 Msg::Printed { doc, message, next, sides, sheets } => {
                     if let Some(d) = self.doc_by_id(doc) {
                         d.mark(sheets.clone(), |m| match sides {
@@ -1347,9 +1426,12 @@ impl App {
                 Msg::LoadMedia { blank: true } => self.toasts.push(Toast::info(
                     "Load the mat with blank paper or card stock in the top-left corner, against the guide. Nothing needs to be printed on it.",
                 )),
-                Msg::TestCut => self.toasts.push(Toast::success(
-                    "Test cut done. Check it cut cleanly through, then lay the card on a real one to compare the size and corners.",
-                )),
+                Msg::TestCut => {
+                    self.setup_done(now, |s| &mut s.test_cut);
+                    self.toasts.push(Toast::success(
+                        "Test cut done. Check it cut cleanly through, then lay the card on a real one to compare the size and corners.",
+                    ));
+                }
                 Msg::SheetCut { doc, sheet } => {
                     let mut next = None;
                     if let (Some(s), Some(d)) = (sheet, self.doc_by_id(doc)) {
@@ -1366,7 +1448,12 @@ impl App {
                     };
                     self.toasts.push(Toast::success(msg));
                 }
-                Msg::Cutters(r) => self.cutters = Some(r),
+                Msg::Cutters(r) => {
+                    if r.as_ref().is_ok_and(|found| !found.is_empty()) {
+                        self.setup_done(now, |s| &mut s.cutter_found);
+                    }
+                    self.cutters = Some(r);
+                }
                 Msg::Printers(r) => {
                     self.printers = Some(r);
                     self.refresh_printer_info(ctx);
@@ -1747,8 +1834,10 @@ impl App {
         if !self.palette.open && self.add_dialog.is_none() {
             self.handle_shortcuts(&ctx);
         }
-        // Keep an eye out for the cutter being plugged in while on the Cut step.
-        if !self.home && self.mode == Mode::Cut && now - self.cutters_checked_at > 4.0 {
+        // Keep an eye out for the cutter being plugged in while on the Cut step, or while the
+        // setup checklist on Home waits for it.
+        let checklist_waits = self.home && !self.settings.setup.hidden && !self.settings.setup.test_cut;
+        if (checklist_waits || (!self.home && self.mode == Mode::Cut)) && now - self.cutters_checked_at > 4.0 {
             self.refresh_cutters(&ctx, now);
             ctx.request_repaint_after(std::time::Duration::from_secs(4));
         }

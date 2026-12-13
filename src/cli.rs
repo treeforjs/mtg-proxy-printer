@@ -305,7 +305,15 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 layout.card.height,
                 cutpaths::TEST_CUT_INSET_MM
             );
-            cut(&job, a.flag("--dry-run"))
+            cut(&job, a.flag("--dry-run"))?;
+            if !a.flag("--dry-run") {
+                // Ticks off the step in the app's setup checklist.
+                let mut settings = Settings::load();
+                settings.setup.test_cut = true;
+                settings.setup.cutter_found = true;
+                settings.save().map_err(|e| format!("Couldn't save settings: {e}"))?;
+            }
+            Ok(())
         }
         "calibration-pdf" => {
             let a = Args::parse(&rest, &["--paper"]);
@@ -375,6 +383,7 @@ fn align_backs(readings: &[String]) -> Result<(), String> {
     let b = &mut settings.print.backs;
     let fit = crate::backalign::fit((b.nudge_x_mm, b.nudge_y_mm), &readings)?;
     (b.nudge_x_mm, b.nudge_y_mm) = fit.nudge;
+    settings.setup.backs_aligned = true;
     settings.save().map_err(|e| format!("Couldn't save settings: {e}"))?;
     println!("Backs now move {}.", crate::backalign::describe(fit.nudge));
     if fit.spread_mm > crate::backalign::AGREE_MM {
@@ -398,6 +407,7 @@ fn calibrate(layout: &crate::layout::PageLayout, readings: &[String], reset: boo
         let readings = reading_pairs(readings)?;
         let fit = crate::calibration::fit_readings(layout, &settings.cut.correction(), &readings)?;
         println!("The targets agree to within {:.2} mm after correcting.", fit.leftover_mm);
+        settings.setup.calibrated = true;
         fit.correction
     };
     settings.cut.set_correction(&correction);

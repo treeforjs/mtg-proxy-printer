@@ -47,6 +47,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 
 ### App
 
+- A setup checklist on Home walks through the one-time steps: finding the printer
+  and the cutter, a test cut, calibrating the cutter, lining up the backs and
+  checking the colour. Each step ticks itself off when it's done, and the list can
+  be hidden.
 - Unsaved changes survive a crash or a power cut: the app keeps a copy of each
   project with unsaved changes, and opens them again at the next start.
 

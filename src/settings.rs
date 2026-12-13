@@ -24,6 +24,24 @@ pub struct Settings {
     pub skip_basics: bool,
     /// The kind of card list last exported.
     pub list_format: crate::export::ListFormat,
+    pub setup: Setup,
+}
+
+/// What's been done of the one-time setup, for the checklist on Home. Steps the settings
+/// show by themselves, such as a calibration, count as done without these.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Setup {
+    /// The checklist is hidden from Home.
+    pub hidden: bool,
+    pub cutter_found: bool,
+    pub test_cut: bool,
+    /// Calibration readings applied, even ones that changed nothing.
+    pub calibrated: bool,
+    /// Back alignment readings applied, likewise.
+    pub backs_aligned: bool,
+    /// A colour test printed.
+    pub color_checked: bool,
 }
 
 impl Settings {

@@ -165,6 +165,13 @@ Install `cups` to print and `sane` to scan, if you haven't already.
 
 ## How to use it
 
+**Getting set up.** Until the one-time setup is done, Home shows a checklist: the
+printer found, the cutter connected, a test cut, the cutter calibrated, the backs
+lined up and the colour checked. Each step ticks itself off once it's done (a
+calibration or nudge set before counts too), and most have a button for the next
+thing to do. **Hide** puts it away; *Show the setup checklist* in the command palette
+brings it back.
+
 ### 1. Cards
 
 Choose **Add cards** and paste a deck list. Most export formats work:

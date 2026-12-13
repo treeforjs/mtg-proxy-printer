@@ -145,6 +145,10 @@ impl App {
                     }
                 });
                 ui.add_space(space::XL);
+                if let Some(steps) = self.setup_steps() {
+                    self.checklist(ui, &steps, t);
+                    ui.add_space(space::XL);
+                }
                 ui.columns(2, |cols| {
                     if let [left, right] = cols {
                         left.label(RichText::new("Recent").font(craft_ui::fonts::semibold(left.ctx(), type_size::TITLE)).color(t.text));
@@ -187,6 +191,60 @@ impl App {
                 });
             });
         });
+    }
+
+    /// The setup checklist: each step with a tick once it's done, and a button for the next
+    /// thing to do.
+    fn checklist(&mut self, ui: &mut Ui, steps: &[super::setup::Step], t: &Tokens) {
+        let done = steps.iter().filter(|s| s.done).count();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Getting set up").font(craft_ui::fonts::semibold(ui.ctx(), type_size::TITLE)).color(t.text));
+            ui.label(RichText::new(format!("{done} of {} done", steps.len())).size(type_size::SMALL).color(t.text_muted));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if craft_ui::button(ui, "Hide", Variant::Ghost).on_hover_text("Hide the setup checklist").clicked() {
+                    self.pending.push("app.hide_setup".into());
+                }
+            });
+        });
+        ui.add_space(space::SM);
+        egui::Frame::new()
+            .fill(t.surface)
+            .stroke(egui::Stroke::new(1.0, t.border))
+            .corner_radius(egui::CornerRadius::same(craft_ui::tokens::radius::LG))
+            .inner_margin(egui::Margin::same(space::MD as i8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                for (i, step) in steps.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(space::SM);
+                    }
+                    ui.horizontal_top(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                        if step.done {
+                            craft_ui::icons::paint(ui, r, "circle-check", t.success);
+                        } else {
+                            ui.painter().circle_stroke(r.center(), 8.0, egui::Stroke::new(1.5, t.text_muted));
+                        }
+                        ui.add_space(space::XS);
+                        let button_w = if step.done || step.action.is_none() { 0.0 } else { 120.0 };
+                        ui.vertical(|ui| {
+                            ui.set_width((ui.available_width() - button_w).max(120.0));
+                            let colour = if step.done { t.text_muted } else { t.text };
+                            ui.label(RichText::new(step.title).font(craft_ui::fonts::medium(ui.ctx(), type_size::BODY)).color(colour));
+                            ui.add(egui::Label::new(RichText::new(&step.detail).size(type_size::SMALL).color(t.text_muted)).wrap());
+                        });
+                        if let (false, Some((label, command, enabled))) = (step.done, step.action) {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                ui.add_enabled_ui(enabled, |ui| {
+                                    if craft_ui::button(ui, label, Variant::Secondary).clicked() {
+                                        self.pending.push(command.into());
+                                    }
+                                });
+                            });
+                        }
+                    });
+                }
+            });
     }
 
     pub(super) fn dialogs(&mut self, ctx: &egui::Context, t: &Tokens) {

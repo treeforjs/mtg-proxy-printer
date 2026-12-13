@@ -65,6 +65,8 @@ pub const COMMANDS: &[Command] = &[
     with_key(kw(cmd("file.export", "Save sheets as PDF", "File", Some("file-down")), "export pdf"), CMD_SHIFT, Key::E),
     with_key(cmd("file.close", "Close project", "File", Some("x")), Modifiers::COMMAND, Key::W),
     cmd("app.home", "Home", "View", Some("house")),
+    kw(cmd("app.show_setup", "Show the setup checklist", "App", Some("circle-check")), "getting started first steps calibrate"),
+    kw(cmd("app.hide_setup", "Hide the setup checklist", "App", Some("x")), "getting started first steps"),
     with_key(cmd("edit.undo", "Undo", "Edit", Some("undo-2")), Modifiers::COMMAND, Key::Z),
     with_key(cmd("edit.redo", "Redo", "Edit", Some("redo-2")), CMD_SHIFT, Key::Z),
     cmd("mode.cards", "Cards", "Step 1", Some("layout-grid")),

@@ -100,6 +100,13 @@ pub enum Msg {
     Saved {
         message: String,
     },
+    /// Something sent to the printer, with what to do next as (button label, command).
+    Sent {
+        message: String,
+        next: Option<(&'static str, &'static str)>,
+        /// It was a colour test, which ticks off that step of the setup checklist.
+        color_test: bool,
+    },
     Printed {
         doc: u64,
         message: String,
