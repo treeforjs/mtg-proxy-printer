@@ -294,6 +294,34 @@ impl Project {
         if per == 0 || total == 0 { 0 } else { (per - total % per) % per }
     }
 
+    /// One project with the cards of every one of `projects`, in order, to print them in one
+    /// run. It takes the first one's layout and settings; a card in more than one is there
+    /// once, with its copies added up. Nothing is ticked off.
+    pub fn combine(projects: &[&Project]) -> Project {
+        let mut out = projects.first().map(|p| Project { cards: Vec::new(), progress: Vec::new(), ..(*p).clone() }).unwrap_or_default();
+        for p in projects {
+            for g in p.groups() {
+                out.add_card(p.cards.get(g).unwrap_or_default());
+            }
+        }
+        out
+    }
+
+    /// Add the card with `faces` (its entries) after the others, or add its copies to the same
+    /// card already here.
+    fn add_card(&mut self, faces: &[CardEntry]) {
+        let same = |cards: &[CardEntry]| cards.len() == faces.len() && cards.iter().zip(faces).all(|(a, b)| a.image == b.image);
+        match self.groups().into_iter().find(|g| self.cards.get(g.clone()).is_some_and(same)) {
+            Some(g) => {
+                let extra = faces.first().map_or(0, |f| f.copies);
+                for c in self.cards.iter_mut().take(g.end).skip(g.start) {
+                    c.copies = c.copies.saturating_add(extra).min(crate::deck::MAX_COPIES);
+                }
+            }
+            None => self.cards.extend_from_slice(faces),
+        }
+    }
+
     /// Fill the empty spots on the last sheet with copies of the cards `offered` (each card up
     /// to its copies, in order), after every other card so none already placed moves. Returns
     /// how many copies of each card in `offered` went in, by [`Project::groups`].
@@ -799,6 +827,22 @@ mod tests {
         assert_eq!(back.marks(1), SheetMarks { back: true, ..Default::default() });
         p.mark(0..2, |m| *m = SheetMarks::default());
         assert!(p.progress.is_empty(), "nothing done is nothing saved");
+    }
+
+    #[test]
+    fn combined_projects_keep_every_card_once() {
+        let card = |name: &str, copies| CardEntry { copies, ..CardEntry::from_image(Path::new(&format!("/x/{name}.png"))) };
+        let face = |name: &str, n: &str, copies| CardEntry { set: Some("s".into()), number: Some(n.into()), ..card(name, copies) };
+        let mut a = Project { cards: vec![card("sol", 1), face("delver", "1", 2), face("aberration", "1", 2)], ..Project::default() };
+        a.layout.bleed_mm = 2.0;
+        a.mark(0..1, |m| m.front = true);
+        let b = Project { cards: vec![card("bolt", 4), face("delver", "1", 1), face("aberration", "1", 1), card("sol", 3)], ..Project::default() };
+        let c = Project::combine(&[&a, &b]);
+        let names: Vec<(&str, u32)> = c.cards.iter().map(|e| (e.name.as_str(), e.copies)).collect();
+        assert_eq!(names, [("sol", 4), ("delver", 3), ("aberration", 3), ("bolt", 4)]);
+        assert_eq!(c.back_face_of(1), Some(2), "the double-faced card stays together");
+        assert_eq!((c.layout.bleed_mm, c.progress.len()), (2.0, 0), "the first one's layout, nothing ticked");
+        assert_eq!(c.total_cards(), a.total_cards() + b.total_cards());
     }
 
     #[test]

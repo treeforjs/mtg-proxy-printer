@@ -250,6 +250,7 @@ impl App {
     pub(super) fn dialogs(&mut self, ctx: &egui::Context, t: &Tokens) {
         self.add_cards_dialog(ctx, t);
         self.export_dialog(ctx, t);
+        self.combine_dialog(ctx, t);
         self.measure_dialog(ctx, t);
         if self.settings_open {
             let r = egui::Modal::new(egui::Id::new("settings")).frame(modal_frame(t)).show(ctx, |ui| {
@@ -517,6 +518,59 @@ impl App {
     }
 
     /// The open project's cards as a list for a deck site: copy it or save it.
+    /// Choose open projects to put into one new project.
+    fn combine_dialog(&mut self, ctx: &egui::Context, t: &Tokens) {
+        let Some(mut chosen) = self.combine.take() else { return };
+        // Projects closed while it was open drop out.
+        chosen.retain(|(id, _)| self.docs.iter().any(|d| d.id == *id));
+        let mut action = None;
+        let r = egui::Modal::new(egui::Id::new("combine")).frame(modal_frame(t)).show(ctx, |ui| {
+            ui.set_width(420.0);
+            title(ui, "Combine projects", t);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "Puts the cards of the projects ticked into a new project, to print and cut them in one run. \
+                         A card in more than one is there once, with its copies added up. The new project takes the first one's layout.",
+                    )
+                    .size(type_size::BODY)
+                    .color(t.text_muted),
+                )
+                .wrap(),
+            );
+            ui.add_space(space::SM);
+            for (id, on) in &mut chosen {
+                let Some(d) = self.docs.iter().find(|d| d.id == *id) else { continue };
+                let cards = d.project.total_cards();
+                let label = format!("{}  \u{b7}  {} {}", d.title(), cards, if cards == 1 { "card" } else { "cards" });
+                ui.checkbox(on, label);
+            }
+            ui.add_space(space::MD);
+            let ticked = chosen.iter().filter(|(_, on)| *on).count();
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_enabled_ui(ticked >= 2, |ui| {
+                        if craft_ui::button(ui, "Combine", Variant::Primary).clicked() {
+                            action = Some(true);
+                        }
+                    });
+                    if craft_ui::button(ui, "Cancel", Variant::Secondary).clicked() {
+                        action = Some(false);
+                    }
+                });
+            });
+        });
+        match action {
+            Some(true) => {
+                let ids: Vec<u64> = chosen.iter().filter(|(_, on)| *on).map(|(id, _)| *id).collect();
+                self.combine_projects(&ids);
+            }
+            Some(false) => {}
+            None if r.should_close() => {}
+            None => self.combine = Some(chosen),
+        }
+    }
+
     fn export_dialog(&mut self, ctx: &egui::Context, t: &Tokens) {
         if !self.export_open {
             return;

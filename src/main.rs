@@ -5,7 +5,7 @@ fn main() {
     let code = if magiccraft::cli::is_command(&args) {
         magiccraft::cli::run(&args)
     } else {
-        magiccraft::app::run(args.first().map(std::path::PathBuf::from))
+        magiccraft::app::run(args.iter().map(std::path::PathBuf::from).collect())
     };
     std::process::exit(code);
 }

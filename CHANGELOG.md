@@ -54,6 +54,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 
 ### App
 
+- Combine open projects into a new one, to print several decks in one run: a card
+  in more than one is there once with its copies added up. The app opens every
+  project given on its command line.
 - A setup checklist on Home walks through the one-time steps: finding the printer
   and the cutter, a test cut, calibrating the cutter, lining up the backs and
   checking the colour. Each step ticks itself off when it's done, and the list can

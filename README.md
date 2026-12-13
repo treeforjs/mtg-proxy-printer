@@ -287,6 +287,13 @@ use the layers button on its row, or **Printing** on the bar under a selected ca
 Or choose **Add images**, or drop image files onto the window. Select a card on the
 sheet to change its copies or printing, replace its image or remove it.
 
+**Several projects in one run.** With more than one project open, *Combine open
+projects into a new one* in the command palette puts the cards of the ones you tick
+into a new project, so a few decks share sheets instead of each leaving its last one
+part empty. A card in more than one is there once, with its copies added up, and the
+new project takes the first one's layout. `magiccraft a.mtgproxy b.mtgproxy` opens
+several projects at once.
+
 **Blurry images.** An image under 200 dpi at card size prints soft. The Cards panel
 says how many cards have one, and marks each with a warning and its dpi, so you can
 choose another printing or a bigger image. Scryfall's images have about 270 dpi; a
@@ -513,7 +520,7 @@ The app's jobs can also run from a terminal. They share the app's blade, printer
 calibration settings.
 
 ```text
-magiccraft [PROJECT.mtgproxy]       Open the app
+magiccraft [PROJECT.mtgproxy ...]   Open the app, with these projects
 magiccraft devices                  List cutters and printers, with each printer's
                                     paper types, ink levels and problems
 magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics]

@@ -72,6 +72,8 @@ pub struct App {
     reprint_doc: Option<u64>,
     /// The export card list dialog is open.
     export_open: bool,
+    /// The Combine projects dialog: each open project by id, and whether it's ticked.
+    combine: Option<Vec<(u64, bool)>>,
     /// The colour measurement dialog, when it's open.
     measure: Option<measure::Measure>,
     /// The paper last removed, to bring back.
@@ -143,7 +145,8 @@ enum CutKind {
 }
 
 /// Open the window. Returns the process exit code.
-pub fn run(open: Option<PathBuf>) -> i32 {
+/// Open the app, with the projects `open` in tabs.
+pub fn run(open: Vec<PathBuf>) -> i32 {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
         .with_app_id(APP_ID)
@@ -171,7 +174,7 @@ pub fn run(open: Option<PathBuf>) -> i32 {
 }
 
 impl App {
-    fn new(ctx: &egui::Context, open: Option<PathBuf>) -> Self {
+    fn new(ctx: &egui::Context, open: Vec<PathBuf>) -> Self {
         egui_extras::install_image_loaders(ctx);
         craft_ui::fonts::install(ctx, assets::fonts());
         craft_ui::icons::set_painter(ctx, assets::paint_icon);
@@ -188,6 +191,7 @@ impl App {
             next_doc_id: 1,
             reprint_doc: None,
             export_open: false,
+            combine: None,
             measure: None,
             removed_paper: None,
             home: true,
@@ -228,7 +232,7 @@ impl App {
         };
         craft_ui::apply(ctx, &app.settings.theme);
         app.recover();
-        if let Some(path) = open {
+        for path in open {
             app.open_project(&path);
         }
         if let Ok(m) = std::env::var("MTGPP_MODE") {
@@ -279,6 +283,32 @@ impl App {
         let id = self.new_doc_id();
         self.add_doc(Doc::new(id, project, None));
         self.mode = Mode::Cards;
+    }
+
+    /// A new project with the cards of the open projects `ids`, in tab order.
+    fn combine_projects(&mut self, ids: &[u64]) {
+        let chosen: Vec<&Doc> = self.docs.iter().filter(|d| ids.contains(&d.id)).collect();
+        let projects: Vec<&Project> = chosen.iter().map(|d| &d.project).collect();
+        let titles: Vec<String> = chosen.iter().map(|d| d.title()).collect();
+        let card = projects.first().map(|p| p.layout.card.clone()).unwrap_or_default();
+        let mixed = projects.iter().any(|p| p.layout.card != card);
+        let project = Project::combine(&projects);
+        let id = self.new_doc_id();
+        let mut doc = Doc::new(id, project, None);
+        doc.name = Some(match titles.as_slice() {
+            [a, b] => format!("{a} + {b}"),
+            _ => format!("{} projects combined", titles.len()),
+        });
+        doc.dirty = true;
+        let (cards, sheets) = (doc.project.total_cards(), doc.sheets());
+        self.add_doc(doc);
+        self.mode = Mode::Cards;
+        let mut text = format!("Combined {}: {}, {}.", and_list(&titles), plural(cards, "card"), plural(sheets, "sheet"));
+        if mixed {
+            let label = crate::layout::card_size(&card).map_or(card.clone(), |c| c.label.to_owned());
+            text.push_str(&format!(" They don't all use the same card size, so every card prints at {label}."));
+        }
+        self.toasts.push(Toast::success(text));
     }
 
     fn open_project(&mut self, path: &Path) {
@@ -508,6 +538,7 @@ impl App {
                 let enabled = match c.id {
                     "file.save" | "file.save_as" | "file.close" | "cards.add_deck" | "cards.add_images" | "cards.import_file" => has_doc,
                     "file.export" | "print.print" | "cards.clear" => has_cards,
+                    "file.combine" => self.docs.len() >= 2,
                     "cut.sheet" => has_cards && !self.cutting(),
                     "cut.test" | "cut.calibration_cut" => !self.cutting(),
                     "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
@@ -576,6 +607,11 @@ impl App {
         let now = ctx.input(|i| i.time);
         match id {
             "file.new" => self.new_project(),
+            "file.combine" => {
+                if self.docs.len() >= 2 {
+                    self.combine = Some(self.docs.iter().map(|d| (d.id, !d.project.cards.is_empty())).collect());
+                }
+            }
             "file.open" => self.jobs.dialog(ctx, DialogPurpose::OpenProject, || {
                 rfd::FileDialog::new().set_title("Open project").add_filter("Proxy project", &[project::EXTENSION]).pick_file().into_iter().collect()
             }),
@@ -1848,6 +1884,20 @@ fn spots(n: usize) -> String {
     if n == 1 { "1 empty spot".to_owned() } else { format!("{n} empty spots") }
 }
 
+/// "1 card", "3 cards".
+fn plural(n: usize, what: &str) -> String {
+    if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
+}
+
+/// "A", "A and B", "A, B and C".
+fn and_list(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 fn temp_pdf(title: &str, bytes: &[u8]) -> Result<PathBuf, String> {
     let dir = std::env::temp_dir().join(format!("{APP_ID}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -2138,7 +2188,7 @@ mod tests {
         for appearance in [Appearance::Light, Appearance::Dark, Appearance::HighContrast] {
             for size in [vec2(1280.0, 800.0), vec2(0.0, 0.0), vec2(300.0, 200.0)] {
                 let ctx = egui::Context::default();
-                let mut app = App::new(&ctx, Some(project.clone()));
+                let mut app = App::new(&ctx, vec![project.clone()]);
                 app.settings.theme.appearance = appearance;
                 app.settings_changed_at = None;
                 frames(&ctx, &mut app, size, 3);
@@ -2263,7 +2313,7 @@ mod tests {
     #[test]
     fn readings_apply_and_undo() {
         let ctx = egui::Context::default();
-        let mut app = App::new(&ctx, None);
+        let mut app = App::new(&ctx, Vec::new());
         let before = app.settings.cut.correction();
         // Every cut landed 0.5 mm right and 0.25 mm high.
         app.readings = [(0.5, -0.25); 5];
@@ -2292,7 +2342,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mtgpp-ui-undo-{}", std::process::id()));
         let project = demo_project(&dir);
         let ctx = egui::Context::default();
-        let mut app = App::new(&ctx, Some(project));
+        let mut app = App::new(&ctx, vec![project]);
         app.settings_changed_at = None;
         let before = app.docs.first().map(|d| d.project.cards.len());
         app.canvas_action(canvas::Action::Remove(0));
@@ -2309,7 +2359,7 @@ mod tests {
     #[test]
     fn reprints_collect_on_a_project_of_their_own() {
         let ctx = egui::Context::default();
-        let mut app = App::new(&ctx, None);
+        let mut app = App::new(&ctx, Vec::new());
         app.settings_changed_at = None;
         app.new_project();
         let source = app.docs.first().map(|d| d.id).unwrap();
@@ -2341,9 +2391,35 @@ mod tests {
     }
 
     #[test]
+    fn open_projects_combine_into_a_new_one() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.settings_changed_at = None;
+        let card = |name: &str, copies| CardEntry { copies, ..CardEntry::from_image(Path::new(&format!("/cache/{name}.png"))) };
+        for (cards, card_size) in [(vec![card("bolt", 3), card("opt", 2)], "mtg"), (vec![card("elf", 4), card("bolt", 1)], "japanese")] {
+            app.new_project();
+            if let Some(d) = app.doc_mut() {
+                d.project.cards = cards;
+                d.project.layout.card = card_size.into();
+                d.relayout();
+            }
+        }
+        app.run(&ctx, "file.combine");
+        let ids: Vec<u64> = app.combine.take().unwrap().into_iter().filter(|(_, on)| *on).map(|(id, _)| id).collect();
+        assert_eq!(ids.len(), 2, "both ticked");
+        app.combine_projects(&ids);
+        assert_eq!(app.docs.len(), 3);
+        let d = app.doc().unwrap();
+        let names: Vec<(&str, u32)> = d.project.cards.iter().map(|c| (c.name.as_str(), c.copies)).collect();
+        assert_eq!(names, [("bolt", 4), ("opt", 2), ("elf", 4)]);
+        assert!(d.dirty && d.path.is_none() && d.title() == "Untitled + Untitled");
+        assert_eq!(d.project.layout.card, "mtg");
+    }
+
+    #[test]
     fn the_last_sheet_fills_from_reprints_or_with_copies() {
         let ctx = egui::Context::default();
-        let mut app = App::new(&ctx, None);
+        let mut app = App::new(&ctx, Vec::new());
         app.settings_changed_at = None;
         app.new_project();
         let card = |name: &str, copies| CardEntry { copies, ..CardEntry::from_image(Path::new(&format!("/cache/{name}.png"))) };
@@ -2385,7 +2461,7 @@ mod tests {
     #[test]
     fn choosing_a_printing_changes_every_face_and_undoes() {
         let ctx = egui::Context::default();
-        let mut app = App::new(&ctx, None);
+        let mut app = App::new(&ctx, Vec::new());
         app.settings_changed_at = None;
         app.new_project();
         let doc = app.docs.first().map(|d| d.id).unwrap();

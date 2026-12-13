@@ -16,7 +16,7 @@ pub const USAGE: &str = "\
 MagicCraft: print card proxies and cut them out on a Silhouette Cameo.
 
 Usage:
-  magiccraft [PROJECT.mtgproxy]       Open the app
+  magiccraft [PROJECT.mtgproxy ...]   Open the app, with these projects
   magiccraft devices                  List cutters and printers, with each printer's paper
                                       types, ink levels and problems
   magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics]
