@@ -4,7 +4,6 @@
 //! cards, and every cut would land off the card. So every job asks for no scaling.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
@@ -340,7 +339,12 @@ pub struct Printers {
 }
 
 fn run(cmd: &str, args: &[String]) -> Result<String, PrintError> {
-    let out = Command::new(cmd).args(args).output().map_err(|e| {
+    run_with(cmd, args, None)
+}
+
+/// Run a CUPS program with `input` on its standard input.
+fn run_with(cmd: &str, args: &[String], input: Option<&[u8]>) -> Result<String, PrintError> {
+    let out = crate::host::run(cmd, args, input).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             PrintError(format!("Printing needs CUPS, and {cmd} isn't installed. Install cups-client (Debian, Ubuntu, Fedora) or cups (Arch)."))
         } else {
@@ -396,7 +400,15 @@ pub fn parse_job_id(lp_output: &str) -> Option<String> {
 /// Send a PDF to the printer. Returns the CUPS job id.
 pub fn print_pdf(pdf: &Path, settings: &PrintSettings, cups_media: &str, title: &str, copies: u32) -> Result<String, PrintError> {
     let paper = paper_option(settings)?;
-    let out = run("lp", &lp_args(pdf, settings, paper.as_deref(), cups_media, title, copies))?;
+    let mut args = lp_args(pdf, settings, paper.as_deref(), cups_media, title, copies);
+    let out = if crate::host::in_flatpak() {
+        // lp runs outside the sandbox, where the file isn't: it reads the PDF from its input.
+        args.truncate(args.len().saturating_sub(2));
+        let bytes = std::fs::read(pdf).map_err(|e| PrintError(format!("Couldn't read the print file: {e}")))?;
+        run_with("lp", &args, Some(&bytes))?
+    } else {
+        run("lp", &args)?
+    };
     Ok(parse_job_id(&out).unwrap_or_else(|| out.trim().to_owned()))
 }
 

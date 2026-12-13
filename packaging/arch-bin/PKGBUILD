@@ -1,0 +1,38 @@
+# Maintainer: treeforjs <68580016+treeforjs@users.noreply.github.com>
+#
+# Installs a release's prebuilt program, from the tarball on the releases page, so nothing
+# is compiled. For a new release: set pkgver (and pkgrel=1), then
+#   updpkgsums && makepkg --printsrcinfo > .SRCINFO
+
+pkgname=magiccraft-bin
+_pkgname=magiccraft
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Print card proxies on an inkjet and cut them out on a Silhouette Cameo (prebuilt)'
+arch=('x86_64')
+url='https://github.com/treeforjs/mtg-proxy-printer'
+license=('MIT OR Apache-2.0')
+# The window, graphics and keyboard libraries are loaded when the app starts.
+depends=('gcc-libs' 'glibc' 'hicolor-icon-theme' 'libglvnd' 'libxkbcommon' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'wayland')
+optdepends=('cups: printing'
+            'xdg-desktop-portal: file dialogs'
+            'sane: scanning, to measure the colour of the paper'
+            'sane-airscan: network scanners')
+provides=("$_pkgname=$pkgver")
+conflicts=("$_pkgname")
+options=('!strip' '!debug')
+source=("$url/releases/download/v$pkgver/$_pkgname-$pkgver-x86_64-linux.tar.gz")
+sha256sums=('cb6393ee08761e4462f4e0627c693216961ac095860617e949a3d3864c0844e9')
+
+package() {
+  cd "$_pkgname-$pkgver-x86_64-linux"
+  install -Dm755 magiccraft -t "$pkgdir/usr/bin/"
+  install -Dm644 magiccraft.desktop -t "$pkgdir/usr/share/applications/"
+  install -Dm644 icons/magiccraft.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+  install -Dm644 icons/magiccraft-256.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/magiccraft.png"
+  install -Dm644 magiccraft.xml -t "$pkgdir/usr/share/mime/packages/"
+  # Lets the person at the seat use a Silhouette cutter without root.
+  install -Dm644 70-silhouette-cameo.rules -t "$pkgdir/usr/lib/udev/rules.d/"
+  install -Dm644 README.md CHANGELOG.md -t "$pkgdir/usr/share/doc/$_pkgname/"
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

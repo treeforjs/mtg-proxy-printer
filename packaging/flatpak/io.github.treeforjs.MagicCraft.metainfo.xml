@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.treeforjs.MagicCraft</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>MagicCraft</name>
+  <summary>Print card proxies on an inkjet and cut them out on a Silhouette Cameo</summary>
+  <developer id="io.github.treeforjs">
+    <name>treeforjs</name>
+  </developer>
+  <description>
+    <p>
+      Paste a deck list or a deck link and MagicCraft finds the card images on Scryfall,
+      lays them out on sheets with registration marks, prints them at exactly 100% through
+      CUPS, and cuts them out on a Silhouette Cameo over USB.
+    </p>
+    <ul>
+      <li>Deck lists, CSV card lists, and links from the popular deck and cube sites</li>
+      <li>Double-faced cards printed on both sides, with card backs lined up</li>
+      <li>Paper types, ink levels and colour adjustments for each paper you use</li>
+      <li>Playtest cards from a name, mana cost, type and rules text</li>
+    </ul>
+    <p>
+      Proxies are for casual and playtest games. The cutter needs the udev rule from the
+      project's packaging folder to be usable without root.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.treeforjs.MagicCraft.desktop</launchable>
+  <url type="homepage">https://github.com/treeforjs/mtg-proxy-printer</url>
+  <url type="bugtracker">https://github.com/treeforjs/mtg-proxy-printer/issues</url>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>magiccraft</binary>
+    <mediatype>application/x-mtgproxy</mediatype>
+  </provides>
+  <categories>
+    <category>Graphics</category>
+    <category>Utility</category>
+  </categories>
+  <releases>
+    <release version="0.1.0" date="2026-12-12"/>
+  </releases>
+</component>

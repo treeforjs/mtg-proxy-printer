@@ -171,22 +171,22 @@ pub struct UreqHttp {
     agent: ureq::Agent,
 }
 
+/// An HTTPS client that names the app, giving up after `timeout`. HTTP errors come back as
+/// responses, for the caller to read.
+// ring keeps the build free of cmake and aws-lc. Rustls deprecates it only because it lacks
+// post-quantum key exchange, which downloading public card images doesn't need.
+#[allow(deprecated)]
+pub fn https_agent(timeout: Duration) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .build();
+    ureq::Agent::config_builder().tls_config(tls).user_agent(USER_AGENT).timeout_global(Some(timeout)).http_status_as_error(false).build().into()
+}
+
 impl UreqHttp {
-    // ring keeps the build free of cmake and aws-lc. Rustls deprecates it only because it lacks
-    // post-quantum key exchange, which downloading public card images doesn't need.
-    #[allow(deprecated)]
     pub fn new() -> Self {
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::Rustls)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .build();
-        let config = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .user_agent(USER_AGENT)
-            .timeout_global(Some(Duration::from_secs(60)))
-            .http_status_as_error(false)
-            .build();
-        Self { agent: config.into() }
+        Self { agent: https_agent(Duration::from_secs(60)) }
     }
 
     fn check(resp: ureq::http::Response<ureq::Body>, url: &str) -> Result<Option<ureq::http::Response<ureq::Body>>, ScryfallError> {

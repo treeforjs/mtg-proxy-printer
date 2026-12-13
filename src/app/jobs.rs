@@ -81,6 +81,8 @@ pub enum Msg {
         /// Where the cards came from, for a project that had none.
         source: Option<crate::project::DeckSource>,
     },
+    /// The latest release's version, or why it couldn't be found.
+    LatestRelease(Result<String, String>),
     /// How a project's deck has changed since the cards were found.
     DeckChanged {
         doc: u64,
@@ -242,6 +244,15 @@ impl Jobs {
             let _ = self.tx.send(Msg::Failed { job: id, message: format!("Couldn't start a background task: {e}") });
         }
         id
+    }
+
+    /// Run `work` on a thread without showing it anywhere, and send what it gives.
+    pub fn quietly(&self, ctx: &egui::Context, work: impl FnOnce() -> Msg + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let _ = std::thread::Builder::new().name("background".into()).spawn(move || {
+            let _ = tx.send(work());
+            ctx.request_repaint();
+        });
     }
 
     /// Ask a file dialog on a worker thread (the portal call blocks).

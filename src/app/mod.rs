@@ -166,7 +166,8 @@ enum CutKind {
 pub fn run(open: Vec<PathBuf>) -> i32 {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(APP_NAME)
-        .with_app_id(APP_ID)
+        // In a Flatpak the window goes by the Flatpak's id, which its desktop file is named after.
+        .with_app_id(std::env::var("FLATPAK_ID").unwrap_or_else(|_| APP_ID.to_owned()))
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([900.0, 560.0]);
     if let Some(icon) = assets::app_icon() {
@@ -180,7 +181,15 @@ pub fn run(open: Vec<PathBuf>) -> i32 {
         viewport = viewport.with_inner_size([w, h]);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
-    let result = eframe::run_native(APP_NAME, options, Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, open)))));
+    let result = eframe::run_native(
+        APP_NAME,
+        options,
+        Box::new(move |cc| {
+            let mut app = App::new(&cc.egui_ctx, open);
+            app.look_for_release(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
+    );
     match result {
         Ok(()) => 0,
         Err(e) => {
@@ -268,6 +277,14 @@ impl App {
         app.refresh_printers(ctx);
         app.refresh_cutters(ctx, 0.0);
         app
+    }
+
+    /// Look for a newer release in the background, at most once a day, unless that's turned off.
+    fn look_for_release(&mut self, ctx: &egui::Context) {
+        if self.screenshot.is_some() || !self.settings.updates.due(crate::updates::now()) {
+            return;
+        }
+        self.jobs.quietly(ctx, || Msg::LatestRelease(crate::updates::latest()));
     }
 
     fn doc(&self) -> Option<&Doc> {
@@ -840,6 +857,7 @@ impl App {
             "cut.test" => self.cut(ctx, CutKind::Test),
             "cards.add_tokens" => self.add_tokens(ctx, false),
             "cards.check_deck" => self.check_deck(ctx),
+            "app.releases" => ctx.open_url(egui::OpenUrl::new_tab(crate::updates::RELEASES_PAGE)),
             "cards.make_card" => self.open_make_card(false),
             "cards.edit_card" => self.open_make_card(true),
             "cards.fill_tokens" => self.add_tokens(ctx, true),
@@ -1583,6 +1601,17 @@ impl App {
                         self.toasts.push(Toast::info(text).with_action("Choose printings", "cards.choose_printings"));
                     }
                 }
+                Msg::LatestRelease(Ok(latest)) => {
+                    self.settings.updates.checked = crate::updates::now();
+                    if self.settings.updates.worth_telling(&latest) {
+                        self.settings.updates.told = latest.clone();
+                        let text = format!("MagicCraft {latest} is out. You have {}.", env!("CARGO_PKG_VERSION"));
+                        self.toasts.push(Toast::info(text).with_action("What\u{2019}s new", "app.releases"));
+                    }
+                    self.settings_touched(now);
+                }
+                // Offline, or GitHub didn't answer: look again next time.
+                Msg::LatestRelease(Err(_)) => {}
                 Msg::DeckChanged { doc, changes } => {
                     let title = self.doc_by_id(doc).map(|d| d.title()).unwrap_or_default();
                     if changes.is_empty() {

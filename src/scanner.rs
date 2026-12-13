@@ -4,7 +4,6 @@
 //! charts can be compared.
 
 use std::path::Path;
-use std::process::Command;
 
 /// Plenty for measuring colour, and quick.
 pub const DPI: u32 = 300;
@@ -27,7 +26,7 @@ pub struct Scanner {
 }
 
 fn run(args: &[String]) -> Result<Vec<u8>, String> {
-    let out = Command::new("scanimage").args(args).output().map_err(|e| {
+    let out = crate::host::run("scanimage", args, None).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             "Scanning needs SANE, and scanimage isn't installed. Install sane-utils (Debian, Ubuntu), sane-backends (Fedora) or sane (Arch), and sane-airscan for network scanners.".to_owned()
         } else {

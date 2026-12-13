@@ -273,6 +273,18 @@ impl App {
                         .color(t.text_muted),
                     );
                 });
+                craft_ui::section(ui, "settings-updates", "New versions", true, |ui| {
+                    let mut on = !self.settings.updates.off;
+                    if ui.checkbox(&mut on, "Tell me when a new version is out").changed() {
+                        self.settings.updates.off = !on;
+                        changed = true;
+                    }
+                    ui.label(
+                        RichText::new("Looks at the releases on GitHub once a day. Nothing about you or your cards is sent.")
+                            .size(type_size::SMALL)
+                            .color(t.text_muted),
+                    );
+                });
                 ui.add_space(space::MD);
                 let mut close = false;
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

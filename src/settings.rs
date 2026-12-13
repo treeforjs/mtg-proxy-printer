@@ -29,6 +29,8 @@ pub struct Settings {
     /// The kind of card list last exported.
     pub list_format: crate::export::ListFormat,
     pub setup: Setup,
+    /// Looking for new releases.
+    pub updates: crate::updates::Updates,
 }
 
 /// What's been done of the one-time setup, for the checklist on Home. Steps the settings

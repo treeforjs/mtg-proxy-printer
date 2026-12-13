@@ -101,7 +101,7 @@ glossy or laminated paper, which can confuse the cutter's optical sensor.
 ### 2. Download a release
 
 Each release on the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases)
-has two downloads for 64-bit PCs:
+has these downloads for 64-bit PCs:
 
 - **Debian, Ubuntu, Linux Mint, Pop!_OS** and other distributions that use `.deb`
   packages: `magiccraft_<version>-1_amd64.deb`.
@@ -125,6 +125,20 @@ has two downloads for 64-bit PCs:
   entry, an icon and the `.mtgproxy` file type, and installs the udev rule (it asks
   for `sudo`; pass `--no-udev` to skip it). `install.sh --uninstall` removes it all
   again. Your settings and projects are kept.
+
+- **Flatpak**, on any distribution: `magiccraft-<version>-x86_64.flatpak` (from 0.2.0
+  on).
+
+  ```sh
+  flatpak install --user magiccraft-*-x86_64.flatpak
+  flatpak run io.github.treeforjs.MagicCraft
+  ```
+
+  It runs on the Freedesktop runtime from Flathub, and prints and scans with the
+  system's CUPS and SANE, which it runs outside its sandbox (install `cups` and `sane`
+  as for the others). A Flatpak can't install the udev rule, so install that by hand
+  (see below) to use the cutter. Its settings and images are kept under
+  `~/.var/app/io.github.treeforjs.MagicCraft/`.
 
 `SHA256SUMS` lists each download's checksum: `sha256sum -c SHA256SUMS --ignore-missing`.
 
@@ -163,7 +177,13 @@ cd magiccraft/packaging/arch
 makepkg -si
 ```
 
-Install `cups` to print and `sane` to scan, if you haven't already.
+Or build the package in `packaging/arch-bin` instead: it installs the prebuilt program
+from the release tarball, so nothing is compiled and `rust` isn't needed. Install
+`cups` to print and `sane` to scan, if you haven't already.
+
+**New versions.** The app looks at the releases page once a day and says when a newer
+version is out, with a link to what's new. Turn that off in Settings, under New
+versions.
 
 ## How to use it
 

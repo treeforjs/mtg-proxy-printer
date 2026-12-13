@@ -77,11 +77,16 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   be hidden.
 - Unsaved changes survive a crash or a power cut: the app keeps a copy of each
   project with unsaved changes, and opens them again at the next start.
+- The app says when a new version is out, looking at the releases page once a day,
+  with a link to what's new. Turn it off in Settings.
 
 ### Install
 
 - A PKGBUILD for Arch Linux, in `packaging/arch`, builds a release into a pacman
-  package.
+  package, and one in `packaging/arch-bin` installs the release's prebuilt program
+  without compiling anything.
+- A Flatpak with each release, `magiccraft-<version>-x86_64.flatpak`. It prints and
+  scans with the system's CUPS and SANE.
 
 ## 0.1.0 (2026-12-12)
 

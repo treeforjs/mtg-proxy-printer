@@ -1,0 +1,36 @@
+# The Flatpak, made from a release's prebuilt program: packaging/flatpak/build.sh unpacks the
+# release tarball into src/ beside this file and builds the bundle.
+app-id: io.github.treeforjs.MagicCraft
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: magiccraft
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Scryfall and the deck sites, and CUPS on localhost:631 for paper types and ink levels.
+  - --share=network
+  # The GPU, and the Silhouette cutter over USB (it still needs the udev rule on the system).
+  - --device=all
+  # Projects keep the paths of their card images, which can be anywhere in your home folder.
+  - --filesystem=home
+  # lp, lpstat and scanimage aren't in the sandbox: they run on the system through flatpak-spawn.
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - name: magiccraft
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 magiccraft /app/bin/magiccraft
+      - install -Dm644 magiccraft.desktop /app/share/applications/${FLATPAK_ID}.desktop
+      - sed -i -e "s/^Icon=.*/Icon=${FLATPAK_ID}/" -e "s/^StartupWMClass=.*/StartupWMClass=${FLATPAK_ID}/" /app/share/applications/${FLATPAK_ID}.desktop
+      - install -Dm644 icons/magiccraft.svg /app/share/icons/hicolor/scalable/apps/${FLATPAK_ID}.svg
+      - install -Dm644 icons/magiccraft-256.png /app/share/icons/hicolor/256x256/apps/${FLATPAK_ID}.png
+      - install -Dm644 magiccraft.xml /app/share/mime/packages/${FLATPAK_ID}.xml
+      - install -Dm644 ${FLATPAK_ID}.metainfo.xml -t /app/share/metainfo/
+      - install -Dm644 LICENSE-MIT LICENSE-APACHE -t /app/share/licenses/${FLATPAK_ID}/
+    sources:
+      - type: dir
+        path: src
+      - type: file
+        path: io.github.treeforjs.MagicCraft.metainfo.xml

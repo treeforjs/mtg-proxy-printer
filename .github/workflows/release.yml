@@ -29,6 +29,8 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v5
       - name: Install Rust
@@ -83,3 +85,43 @@ jobs:
             gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
               --title "MagicCraft $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
           fi
+
+  flatpak:
+    name: Flatpak
+    # From the tarball the release job built, so the Flatpak runs the same program.
+    needs: release
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: magiccraft-${{ needs.release.outputs.version }}
+          path: dist
+      - name: Build the Flatpak
+        run: packaging/flatpak/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magiccraft-${{ needs.release.outputs.version }}-flatpak
+          path: |
+            dist/*.flatpak
+            dist/SHA256SUMS
+
+  publish-flatpak:
+    name: Add the Flatpak to the release
+    needs: [release, flatpak]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: magiccraft-${{ needs.release.outputs.version }}-flatpak
+          path: dist
+      - name: Upload it, with checksums that include it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --clobber --repo "$GITHUB_REPOSITORY"
