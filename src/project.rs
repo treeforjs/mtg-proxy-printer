@@ -1,6 +1,7 @@
 //! A project: the cards to print and the sheet layout, saved as a `.mtgproxy` JSON file.
 //! Machine settings (printer, blade, calibration) live with the app, not the project.
 
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,7 @@ use crate::cutter::gpgl::CutSettings;
 use crate::images::{self, ColorAdjust, PreparedImage};
 use crate::layout::{LayoutError, LayoutSettings, PageLayout, compute_layout};
 use crate::pdf::{self, BackPages, Flip, PdfOptions, ProxyMark, Sides, SlotFill};
+use crate::scryfall::PrintingChoice;
 
 pub const EXTENSION: &str = "mtgproxy";
 const FORMAT: u32 = 1;
@@ -76,6 +78,59 @@ pub struct Project {
     /// stopped. Sheets past the end have nothing done.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub progress: Vec<SheetMarks>,
+    /// The deck the cards came from, to look at again for what's changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<DeckSource>,
+}
+
+/// Where a project's cards came from, and how they were found, to find them the same way again.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeckSource {
+    /// The deck's link, or the path of its card list file.
+    pub from: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_basics: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_owned: bool,
+    #[serde(default, skip_serializing_if = "PrintingChoice::is_default")]
+    pub printing: PrintingChoice,
+}
+
+impl DeckSource {
+    /// "Moxfield deck", or the list file's name.
+    pub fn describe(&self) -> String {
+        match crate::import::detect(&self.from) {
+            Some(link) => link.describe(),
+            None => Path::new(&self.from).file_name().map_or_else(|| self.from.clone(), |n| n.to_string_lossy().into_owned()),
+        }
+    }
+}
+
+/// How a deck now differs from the project made from it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DeckChanges {
+    /// The cards it has more of, each face with the copies to add.
+    pub added: Vec<CardEntry>,
+    /// The cards it has fewer of, and how many fewer.
+    pub cut: Vec<(String, u32)>,
+}
+
+impl DeckChanges {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.cut.is_empty()
+    }
+
+    /// The new cards, one line each with their copies: "2 Ragavan, Nimble Pilferer".
+    pub fn added_lines(&self) -> Vec<(String, u32)> {
+        let p = Project { cards: self.added.clone(), ..Project::default() };
+        p.groups().into_iter().filter_map(|g| p.cards.get(g.start)).map(|c| (c.name.clone(), c.copies)).collect()
+    }
+
+    /// Copies added, and copies cut.
+    pub fn counts(&self) -> (u32, u32) {
+        let added = self.added_lines().iter().map(|(_, n)| n).sum();
+        (added, self.cut.iter().map(|(_, n)| n).sum())
+    }
 }
 
 impl Default for Project {
@@ -88,6 +143,7 @@ impl Default for Project {
             two_sided_faces: true,
             proxy_mark: ProxyMark::Off,
             progress: Vec::new(),
+            source: None,
         }
     }
 }
@@ -298,13 +354,98 @@ impl Project {
     /// run. It takes the first one's layout and settings; a card in more than one is there
     /// once, with its copies added up. Nothing is ticked off.
     pub fn combine(projects: &[&Project]) -> Project {
-        let mut out = projects.first().map(|p| Project { cards: Vec::new(), progress: Vec::new(), ..(*p).clone() }).unwrap_or_default();
+        let mut out = projects.first().map(|p| p.with_cards(Vec::new())).unwrap_or_default();
         for p in projects {
             for g in p.groups() {
                 out.add_card(p.cards.get(g).unwrap_or_default());
             }
         }
         out
+    }
+
+    /// A project with this one's layout and settings and these cards, from no deck and with
+    /// nothing done.
+    pub fn with_cards(&self, cards: Vec<CardEntry>) -> Project {
+        Project { cards, progress: Vec::new(), source: None, ..self.clone() }
+    }
+
+    /// Copies of each card, by [`crate::collection::key`], tokens left out.
+    fn card_counts(&self) -> BTreeMap<String, u32> {
+        let mut counts = BTreeMap::new();
+        for g in self.groups() {
+            if let Some(c) = self.cards.get(g.start).filter(|c| !c.token) {
+                *counts.entry(crate::collection::key(&c.name)).or_default() += c.copies;
+            }
+        }
+        counts
+    }
+
+    /// How `deck`, the cards the project's deck has now, differs from the project: the cards
+    /// it has more copies of, and those it has fewer of. Printings don't count, only names, so
+    /// a card whose printing was chosen here isn't new. Tokens are left out.
+    pub fn changes_to(&self, deck: &[CardEntry]) -> DeckChanges {
+        let deck = Project { cards: deck.to_vec(), ..Project::default() };
+        let (had, has) = (self.card_counts(), deck.card_counts());
+        // Copies of each card the project has, still to match against the deck's.
+        let mut unmatched = had.clone();
+        let mut added = Vec::new();
+        for g in deck.groups() {
+            let faces = deck.cards.get(g).unwrap_or_default();
+            let Some(first) = faces.first().filter(|c| !c.token) else { continue };
+            let left = unmatched.entry(crate::collection::key(&first.name)).or_default();
+            let matched = (*left).min(first.copies);
+            *left -= matched;
+            let extra = first.copies - matched;
+            if extra > 0 {
+                added.extend(faces.iter().map(|f| CardEntry { copies: extra, ..f.clone() }));
+            }
+        }
+        let mut cut = Vec::new();
+        let mut seen = HashSet::new();
+        for g in self.groups() {
+            let Some(c) = self.cards.get(g.start).filter(|c| !c.token) else { continue };
+            let k = crate::collection::key(&c.name);
+            let (before, now) = (had.get(&k).copied().unwrap_or(0), has.get(&k).copied().unwrap_or(0));
+            if before > now && seen.insert(k) {
+                cut.push((c.name.clone(), before - now));
+            }
+        }
+        DeckChanges { added, cut }
+    }
+
+    /// Bring the project in line with its deck: take out the copies cut from it, the last ones
+    /// first, and add the new cards after the others.
+    pub fn apply_changes(&mut self, changes: &DeckChanges) {
+        let mut emptied = Vec::new();
+        for (name, copies) in &changes.cut {
+            let (k, mut left) = (crate::collection::key(name), *copies);
+            for g in self.groups().into_iter().rev() {
+                let Some(first) = self.cards.get(g.start).filter(|c| !c.token && c.copies > 0 && crate::collection::key(&c.name) == k) else {
+                    continue;
+                };
+                let take = left.min(first.copies);
+                for c in self.cards.iter_mut().take(g.end).skip(g.start) {
+                    c.copies = c.copies.saturating_sub(take);
+                }
+                if self.cards.get(g.start).is_some_and(|c| c.copies == 0) {
+                    emptied.push(g);
+                }
+                left -= take;
+                if left == 0 {
+                    break;
+                }
+            }
+        }
+        emptied.sort_by_key(|g| std::cmp::Reverse(g.start));
+        for g in emptied {
+            if g.end <= self.cards.len() {
+                self.cards.drain(g);
+            }
+        }
+        let added = Project { cards: changes.added.clone(), ..Project::default() };
+        for g in added.groups() {
+            self.add_card(added.cards.get(g).unwrap_or_default());
+        }
     }
 
     /// Add the card with `faces` (its entries) after the others, or add its copies to the same
@@ -843,6 +984,42 @@ mod tests {
         assert_eq!(c.back_face_of(1), Some(2), "the double-faced card stays together");
         assert_eq!((c.layout.bleed_mm, c.progress.len()), (2.0, 0), "the first one's layout, nothing ticked");
         assert_eq!(c.total_cards(), a.total_cards() + b.total_cards());
+    }
+
+    #[test]
+    fn a_deck_changed_since_the_project_adds_and_cuts_by_name() {
+        let card = |name: &str, copies| CardEntry { copies, ..CardEntry::from_image(Path::new(&format!("/x/{name}.png"))) };
+        let face = |name: &str, n: &str, copies| CardEntry { set: Some("s".into()), number: Some(n.into()), ..card(name, copies) };
+        let token = CardEntry { token: true, ..card("goblin", 2) };
+        let project = Project {
+            cards: vec![
+                card("Sol Ring", 1),
+                card("Opt", 4),
+                face("Delver of Secrets", "1", 2),
+                face("Insectile Aberration", "1", 2),
+                token,
+                card("Bolt", 2),
+            ],
+            ..Project::default()
+        };
+        // Another printing of Sol Ring, one Opt fewer, Delver gone, two more Bolts, and Fire // Ice.
+        let deck = vec![
+            CardEntry { image: "/y/sol.png".into(), ..card("Sol Ring", 1) },
+            card("Opt", 3),
+            card("Bolt", 4),
+            CardEntry { name: "Fire // Ice".into(), ..face("fire", "2", 1) },
+        ];
+        let changes = project.changes_to(&deck);
+        assert_eq!(changes.added_lines(), [("Bolt".to_owned(), 2), ("Fire // Ice".to_owned(), 1)]);
+        assert_eq!(changes.cut, [("Opt".to_owned(), 1), ("Delver of Secrets".to_owned(), 2)]);
+        assert_eq!(changes.counts(), (3, 3));
+
+        let mut updated = project.clone();
+        updated.apply_changes(&changes);
+        let names: Vec<(&str, u32)> = updated.cards.iter().map(|e| (e.name.as_str(), e.copies)).collect();
+        assert_eq!(names, [("Sol Ring", 1), ("Opt", 3), ("goblin", 2), ("Bolt", 4), ("Fire // Ice", 1)], "the token stays");
+        assert!(updated.changes_to(&deck).is_empty(), "it now matches the deck");
+        assert!(project.changes_to(&project.cards).is_empty());
     }
 
     #[test]

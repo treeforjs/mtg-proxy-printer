@@ -476,6 +476,36 @@ pub struct GatherOptions {
     pub printing: crate::scryfall::PrintingChoice,
 }
 
+impl GatherOptions {
+    /// A project's note of where its cards came from, `from` being a link or a list file's
+    /// path, and these choices, to find them the same way again.
+    pub fn source(&self, from: String) -> crate::project::DeckSource {
+        crate::project::DeckSource { from, skip_basics: self.skip_basics, skip_owned: self.owned.is_some(), printing: self.printing }
+    }
+}
+
+/// The cards a project's deck has now, found the way they were the first time. `owned` is
+/// your collection, used if the cards you own were left out then.
+pub fn regather<H: Http>(
+    source: &crate::project::DeckSource,
+    owned: Option<crate::collection::Collection>,
+    client: &mut Client<H>,
+    progress: &mut dyn FnMut(String, Option<f32>),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Gathered, ImportError> {
+    let text = if detect(&source.from).is_some() {
+        source.from.clone()
+    } else {
+        let path = std::path::Path::new(&source.from);
+        if !path.exists() {
+            return err(format!("The list this project came from, {}, isn\u{2019}t there any more.", path.display()));
+        }
+        read_list_file(path)?
+    };
+    let opts = GatherOptions { skip_basics: source.skip_basics, owned: owned.filter(|_| source.skip_owned), printing: source.printing };
+    gather(&text, opts, client, progress, cancelled)
+}
+
 /// Whether a deck line said which printing it meant: by Scryfall id, or by a set that Scryfall
 /// kept to (it drops a set it doesn't know and finds the card by name).
 fn names_printing(line: &DeckLine, face: &Face) -> bool {

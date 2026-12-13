@@ -28,6 +28,12 @@ Usage:
                                       save a project. --skip-owned leaves out the cards
                                       in your collection. --prefer and --regular-frame
                                       pick the printing of cards the list doesn't say
+  magiccraft update PROJECT [--new OUT.mtgproxy] [--check]
+                                      Look at the deck or list file a project was
+                                      imported from again, list the cards added and cut,
+                                      and bring the project up to date. --new saves the
+                                      new cards as a project of their own, to print on
+                                      their own; --check only lists the changes
   magiccraft collection [FILE] [--forget]
                                       Import your collection from a collection app's CSV
                                       export or a card list, show it, or forget it
@@ -98,6 +104,7 @@ pub fn is_command(args: &[String]) -> bool {
             "devices"
                 | "import"
                 | "add-tokens"
+                | "update"
                 | "export-list"
                 | "pdf"
                 | "print"
@@ -207,6 +214,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let printing = scryfall::PrintingChoice { prefer, regular_frame: a.flag("--regular-frame") };
             let opts = crate::import::GatherOptions { skip_basics: a.flag("--skip-basics"), owned, printing };
             import(a.arg(0, "the deck list or link")?, Path::new(a.arg(1, "the project file to write")?), opts)
+        }
+        "update" => {
+            let a = Args::parse(&rest, &["--new"]);
+            a.unknown_flags(&["--check"])?;
+            update(Path::new(a.arg(0, "the project")?), a.value("--new").map(Path::new), a.flag("--check"))
         }
         "add-tokens" => {
             let a = Args::parse(&rest, &[]);
@@ -566,22 +578,30 @@ fn paper_type_lines(info: &printing::PrinterInfo, paper: &printing::Paper) -> Ve
     out
 }
 
-fn import(source: &str, out: &Path, opts: crate::import::GatherOptions) -> Result<(), String> {
-    let text = if crate::import::detect(source).is_some() || crate::import::looks_like_link(source) {
-        source.to_owned()
-    } else {
-        crate::import::read_list_file(Path::new(source)).map_err(|e| e.to_string())?
-    };
-    let mut client = scryfall::Client::new();
+/// Progress for a terminal: downloads report one line per card, the rest only when the step changes.
+fn step_progress() -> impl FnMut(String, Option<f32>) {
     let mut last = String::new();
-    let mut progress = |line: String, _: Option<f32>| {
-        // Downloads report one line per card; the rest only when the step changes.
+    move |line: String, _: Option<f32>| {
         if line != last {
             eprintln!("{line}");
             last = line;
         }
+    }
+}
+
+fn import(source: &str, out: &Path, opts: crate::import::GatherOptions) -> Result<(), String> {
+    let (text, from) = if crate::import::detect(source).is_some() {
+        (source.to_owned(), Some(source.to_owned()))
+    } else if crate::import::looks_like_link(source) {
+        (source.to_owned(), None)
+    } else {
+        let text = crate::import::read_list_file(Path::new(source)).map_err(|e| e.to_string())?;
+        let path = std::path::absolute(source).unwrap_or_else(|_| PathBuf::from(source));
+        (text, Some(path.display().to_string()))
     };
-    let got = crate::import::gather(&text, opts, &mut client, &mut progress, &|| false).map_err(|e| e.to_string())?;
+    let mut client = scryfall::Client::new();
+    let source = from.map(|f| opts.source(f));
+    let got = crate::import::gather(&text, opts, &mut client, &mut step_progress(), &|| false).map_err(|e| e.to_string())?;
     for (n, line) in &got.skipped {
         eprintln!("Skipped line {n}: {line}");
     }
@@ -594,10 +614,54 @@ fn import(source: &str, out: &Path, opts: crate::import::GatherOptions) -> Resul
     if got.owned_skipped > 0 {
         eprintln!("Left out {} you own.", plural(got.owned_skipped as usize, "card"));
     }
-    let project = Project { cards: got.entries, ..Project::default() };
+    let project = Project { cards: got.entries, source, ..Project::default() };
     project.save(out).map_err(|e| e.to_string())?;
     let from = got.title.map(|t| format!(" from {t}")).unwrap_or_default();
     println!("Saved {} cards{from} to {}", project.total_cards(), out.display());
+    Ok(())
+}
+
+/// Look at a project's deck again, list what changed, and bring the project up to date (unless
+/// `check`), with the new cards saved to `new` as a project of their own.
+fn update(path: &Path, new: Option<&Path>, check: bool) -> Result<(), String> {
+    let mut p = Project::load(path).map_err(|e| e.to_string())?;
+    let source = p
+        .source
+        .clone()
+        .ok_or_else(|| format!("{} wasn't imported from a deck link or a list file, so there's no deck to look at again.", path.display()))?;
+    let owned = if source.skip_owned { Collection::load() } else { None };
+    let got = crate::import::regather(&source, owned, &mut scryfall::Client::new(), &mut step_progress(), &|| false).map_err(|e| e.to_string())?;
+    for name in &got.missing {
+        eprintln!("Not found on Scryfall: {name}");
+    }
+    let changes = p.changes_to(&got.entries);
+    if changes.is_empty() {
+        println!("{} already has every card in its deck ({}).", path.display(), source.describe());
+        return Ok(());
+    }
+    for (name, copies) in changes.added_lines() {
+        println!("+ {copies} {name}");
+    }
+    for (name, copies) in &changes.cut {
+        println!("- {copies} {name}");
+    }
+    if check {
+        return Ok(());
+    }
+    if let Some(out) = new
+        && !changes.added.is_empty()
+    {
+        let cards = p.with_cards(changes.added.clone());
+        cards.save(out).map_err(|e| e.to_string())?;
+        let sheets = cards.layout().map_or(0, |l| l.sheets_needed(cards.total_cards()));
+        println!("Saved the new cards to {} ({}).", out.display(), plural(sheets, "sheet"));
+    }
+    let before = p.clone();
+    p.apply_changes(&changes);
+    p.edited_from(&before);
+    p.save(path).map_err(|e| e.to_string())?;
+    let (added, cut) = changes.counts();
+    println!("Updated {}: {} added, {} cut.", path.display(), plural(added as usize, "card"), cut);
     Ok(())
 }
 

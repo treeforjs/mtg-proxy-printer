@@ -76,6 +76,8 @@ pub struct App {
     collection: Option<crate::collection::Collection>,
     /// The Combine projects dialog: each open project by id, and whether it's ticked.
     combine: Option<Vec<(u64, bool)>>,
+    /// How the active project's deck has changed, while the user decides what to do about it.
+    deck_changes: Option<DeckChangesDialog>,
     /// The colour measurement dialog, when it's open.
     measure: Option<measure::Measure>,
     /// The paper last removed, to bring back.
@@ -131,6 +133,16 @@ pub struct App {
 enum Source {
     Text(String),
     File(PathBuf),
+}
+
+/// The changes to a project's deck, and what to do about them.
+struct DeckChangesDialog {
+    doc: u64,
+    changes: project::DeckChanges,
+    /// Put the new cards in a project of their own, to print on their own.
+    new_project: bool,
+    /// Bring the project in line with the deck.
+    update: bool,
 }
 
 /// What a cut job cuts.
@@ -194,6 +206,7 @@ impl App {
             reprint_doc: None,
             export_open: false,
             combine: None,
+            deck_changes: None,
             collection: if cfg!(test) { None } else { crate::collection::Collection::load() },
             measure: None,
             removed_paper: None,
@@ -546,6 +559,7 @@ impl App {
                     "cut.sheet" => has_cards && !self.cutting(),
                     "cut.test" | "cut.calibration_cut" => !self.cutting(),
                     "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
+                    "cards.check_deck" => self.doc().is_some_and(|d| d.project.source.is_some()) && !self.jobs.is_running("Looking at the deck"),
                     "cards.fill_tokens" => spots > 0 && !self.jobs.is_running("Finding tokens"),
                     "cards.fill_reprints" => spots > 0 && self.reprints_waiting() > 0,
                     "cards.fill_copies" => spots > 0 && self.doc().is_some_and(|d| d.selected.is_some()),
@@ -817,6 +831,7 @@ impl App {
             "cut.calibration_cut" => self.cut(ctx, CutKind::Calibration),
             "cut.test" => self.cut(ctx, CutKind::Test),
             "cards.add_tokens" => self.add_tokens(ctx, false),
+            "cards.check_deck" => self.check_deck(ctx),
             "cards.fill_tokens" => self.add_tokens(ctx, true),
             "cards.fill_reprints" => self.fill_from_reprints(now),
             "cards.fill_copies" => self.fill_with_selected(now),
@@ -1143,9 +1158,15 @@ impl App {
     }
 
     fn add_entries(&mut self, doc: u64, entries: Vec<CardEntry>, now: f64) -> usize {
+        self.add_entries_and(doc, entries, now, |_| {})
+    }
+
+    /// Add cards to `doc`, after `first` makes its own change to the project, in the same undo step.
+    fn add_entries_and(&mut self, doc: u64, entries: Vec<CardEntry>, now: f64, first: impl FnOnce(&mut Project)) -> usize {
         let added: usize = entries.iter().map(|e| e.copies as usize).sum();
         let Some(d) = self.doc_by_id(doc) else { return 0 };
         d.edit_keyed("", now, |p| {
+            first(p);
             for e in entries {
                 match p.cards.iter_mut().find(|c| c.image == e.image) {
                     Some(c) => c.copies = (c.copies + e.copies).min(deck::MAX_COPIES),
@@ -1181,23 +1202,85 @@ impl App {
         let owned = self.collection.clone().filter(|_| self.settings.skip_owned);
         let opts = import::GatherOptions { skip_basics: self.settings.skip_basics, owned, printing: self.settings.printing };
         self.jobs.spawn(ctx, "Finding cards", true, move |r| {
-            let (text, file_title) = match source {
-                Source::Text(text) => (text, None),
+            let (text, file_title, from) = match source {
+                Source::Text(text) => {
+                    let from = import::detect(&text).is_some().then(|| text.clone());
+                    (text, None, from)
+                }
                 Source::File(path) => {
                     r.progress(format!("Reading {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()), None);
                     let text = import::read_list_file(&path).map_err(|e| e.to_string())?;
-                    (text, path.file_stem().map(|s| s.to_string_lossy().into_owned()))
+                    (text, path.file_stem().map(|s| s.to_string_lossy().into_owned()), Some(path.display().to_string()))
                 }
             };
+            let source = from.map(|f| opts.source(f));
             let mut client = scryfall::Client::new();
             let got = import::gather(&text, opts, &mut client, &mut |line, fraction| r.progress(line, fraction), &|| r.cancelled())
                 .map_err(|e| e.to_string())?;
             let skipped = got.skipped.len();
             let (basics, owned) = (got.basics_skipped, got.owned_skipped);
             let title = got.title.or(file_title);
-            r.send(Msg::CardsFound { doc, entries: got.entries, missing: got.missing, skipped, basics, owned, title });
+            r.send(Msg::CardsFound { doc, entries: got.entries, missing: got.missing, skipped, basics, owned, title, source });
             Ok(())
         });
+    }
+
+    /// Look at the active project's deck again for the cards added to it and cut from it.
+    fn check_deck(&mut self, ctx: &egui::Context) {
+        if self.jobs.is_running("Looking at the deck") {
+            return;
+        }
+        let Some(d) = self.doc() else { return };
+        let Some(source) = d.project.source.clone() else { return };
+        let (doc, project, owned) = (d.id, d.project.clone(), self.collection.clone());
+        self.jobs.spawn(ctx, "Looking at the deck", true, move |r| {
+            let mut client = scryfall::Client::new();
+            let got = import::regather(&source, owned, &mut client, &mut |line, fraction| r.progress(line, fraction), &|| r.cancelled())
+                .map_err(|e| e.to_string())?;
+            r.send(Msg::DeckChanged { doc, changes: project.changes_to(&got.entries) });
+            Ok(())
+        });
+    }
+
+    /// Do what the deck changes dialog was told: open the new cards as a project of their own,
+    /// bring the project in line with its deck, or both.
+    fn apply_deck_changes(&mut self, dlg: DeckChangesDialog) {
+        let Some(i) = self.docs.iter().position(|d| d.id == dlg.doc) else { return };
+        let (added, cut) = dlg.changes.counts();
+        let mut done = Vec::new();
+        if dlg.update
+            && let Some(d) = self.docs.get_mut(i)
+        {
+            d.edit(|p| p.apply_changes(&dlg.changes));
+            let mut what = Vec::new();
+            if added > 0 {
+                what.push(format!("added {}", plural(added as usize, "card")));
+            }
+            if cut > 0 {
+                what.push(format!("took out {}", plural(cut as usize, "card")));
+            }
+            let mut text = format!("Updated {}: {}.", d.title(), and_list(&what));
+            if let Some(c) = text.get(..1).map(str::to_uppercase) {
+                text.replace_range(..1, &c);
+            }
+            done.push(text);
+        }
+        if dlg.new_project && !dlg.changes.added.is_empty() {
+            let Some(d) = self.docs.get(i) else { return };
+            let project = d.project.with_cards(dlg.changes.added.clone());
+            let name = format!("{} \u{b7} new cards", d.title());
+            let id = self.new_doc_id();
+            let mut doc = Doc::new(id, project, None);
+            doc.name = Some(name.clone());
+            doc.dirty = true;
+            let sheets = doc.sheets();
+            self.add_doc(doc);
+            self.mode = Mode::Cards;
+            done.push(format!("The new cards are in {name}: {}.", plural(sheets, "sheet")));
+        }
+        if !done.is_empty() {
+            self.toasts.push(Toast::success(done.join(" ")));
+        }
     }
 
     /// Look up the tokens, emblems and the like the active project's cards make, and add them:
@@ -1448,11 +1531,16 @@ impl App {
                         d.profile = Some((text, profile));
                     }
                 }
-                Msg::CardsFound { doc, entries, missing, skipped, basics, owned, title } => {
+                Msg::CardsFound { doc, entries, missing, skipped, basics, owned, title, source } => {
                     self.add_dialog = None;
                     let was_empty = self.doc_by_id(doc).is_some_and(|d| d.project.cards.is_empty());
                     let defaults = printings::step_targets(&entries, true).len();
-                    let added = self.add_entries(doc, entries, now);
+                    // A project made from a deck notes where it came from, to look there again later.
+                    let added = self.add_entries_and(doc, entries, now, |p| {
+                        if p.cards.is_empty() {
+                            p.source = source;
+                        }
+                    });
                     if let (Some(name), Some(d)) = (&title, self.doc_by_id(doc))
                         && was_empty
                         && d.path.is_none()
@@ -1483,6 +1571,15 @@ impl App {
                         let what = if defaults == 1 { "1 card uses".to_owned() } else { format!("{defaults} cards use") };
                         let text = format!("{what} Scryfall\u{2019}s default printing; the list didn\u{2019}t say which");
                         self.toasts.push(Toast::info(text).with_action("Choose printings", "cards.choose_printings"));
+                    }
+                }
+                Msg::DeckChanged { doc, changes } => {
+                    let title = self.doc_by_id(doc).map(|d| d.title()).unwrap_or_default();
+                    if changes.is_empty() {
+                        self.toasts.push(Toast::info(format!("{title} already has every card in its deck.")));
+                    } else {
+                        let (new_project, update) = (!changes.added.is_empty(), true);
+                        self.deck_changes = Some(DeckChangesDialog { doc, changes, new_project, update });
                     }
                 }
                 Msg::TokensFound { doc, entries, fill: true } => self.fill_with_tokens(doc, &entries, now),
@@ -2455,6 +2552,39 @@ mod tests {
         assert_eq!(names, [("bolt", 4), ("opt", 2), ("elf", 4)]);
         assert!(d.dirty && d.path.is_none() && d.title() == "Untitled + Untitled");
         assert_eq!(d.project.layout.card, "mtg");
+    }
+
+    #[test]
+    fn deck_changes_open_the_new_cards_and_update_the_project() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.settings_changed_at = None;
+        let card = |name: &str, copies| CardEntry { copies, ..CardEntry::from_image(Path::new(&format!("/cache/{name}.png"))) };
+        app.new_project();
+        let source = project::DeckSource {
+            from: "https://www.moxfield.com/decks/abc".into(),
+            skip_basics: true,
+            skip_owned: false,
+            printing: Default::default(),
+        };
+        // Only a project that was empty takes the deck it came from.
+        let doc = app.doc().unwrap().id;
+        app.add_entries_and(doc, vec![card("bolt", 4), card("opt", 2)], 0.0, |p| {
+            if p.cards.is_empty() {
+                p.source = Some(source.clone());
+            }
+        });
+        assert_eq!(app.doc().unwrap().project.source.as_ref(), Some(&source));
+        let changes = app.doc().unwrap().project.changes_to(&[card("bolt", 4), card("elf", 2)]);
+        app.apply_deck_changes(DeckChangesDialog { doc, changes, new_project: true, update: true });
+        assert_eq!(app.docs.len(), 2);
+        let names = |d: &Doc| d.project.cards.iter().map(|c| (c.name.clone(), c.copies)).collect::<Vec<_>>();
+        let new = app.doc().unwrap();
+        assert_eq!(names(new), [("elf".to_owned(), 2)]);
+        assert!(new.project.source.is_none() && new.title() == "Untitled \u{b7} new cards");
+        let updated = app.docs.iter().find(|d| d.id == doc).unwrap();
+        assert_eq!(names(updated), [("bolt".to_owned(), 4), ("elf".to_owned(), 2)]);
+        assert!(updated.can_undo());
     }
 
     #[test]

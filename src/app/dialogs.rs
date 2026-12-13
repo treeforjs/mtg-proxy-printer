@@ -251,6 +251,7 @@ impl App {
         self.add_cards_dialog(ctx, t);
         self.export_dialog(ctx, t);
         self.combine_dialog(ctx, t);
+        self.deck_changes_dialog(ctx, t);
         self.measure_dialog(ctx, t);
         if self.settings_open {
             let r = egui::Modal::new(egui::Id::new("settings")).frame(modal_frame(t)).show(ctx, |ui| {
@@ -606,6 +607,83 @@ impl App {
             Some(false) => {}
             None if r.should_close() => {}
             None => self.combine = Some(chosen),
+        }
+    }
+
+    /// What changed in a project's deck since its cards were found, and what to do about it.
+    fn deck_changes_dialog(&mut self, ctx: &egui::Context, t: &Tokens) {
+        let Some(mut dlg) = self.deck_changes.take() else { return };
+        let Some(d) = self.docs.iter().find(|d| d.id == dlg.doc) else { return };
+        let from = match &d.project.source {
+            Some(s) if crate::import::detect(&s.from).is_some() => format!("the {}", s.describe()),
+            Some(s) => s.describe(),
+            None => "the deck".to_owned(),
+        };
+        let (added, cut) = dlg.changes.counts();
+        let mut action = None;
+        let r = egui::Modal::new(egui::Id::new("deck-changes")).frame(modal_frame(t)).show(ctx, |ui| {
+            ui.set_width(460.0);
+            title(ui, "Changes to the deck", t);
+            let mut what = Vec::new();
+            if added > 0 {
+                what.push(format!("gained {}", super::plural(added as usize, "card")));
+            }
+            if cut > 0 {
+                what.push(format!("lost {}", super::plural(cut as usize, "card")));
+            }
+            let text = format!("Since this project\u{2019}s cards were found, {from} has {}.", super::and_list(&what));
+            ui.add(egui::Label::new(RichText::new(text).size(type_size::BODY).color(t.text_muted)).wrap());
+            ui.add_space(space::SM);
+            egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                for (heading, lines) in [("New", dlg.changes.added_lines()), ("Taken out", dlg.changes.cut.clone())] {
+                    if lines.is_empty() {
+                        continue;
+                    }
+                    ui.label(RichText::new(heading).size(type_size::SMALL).strong().color(t.text));
+                    for (name, copies) in lines {
+                        ui.label(RichText::new(format!("{copies}  {name}")).size(type_size::BODY).color(t.text));
+                    }
+                    ui.add_space(space::XS);
+                }
+            });
+            ui.add_space(space::SM);
+            if added > 0 {
+                ui.checkbox(&mut dlg.new_project, "Put the new cards in a project of their own, to print them on their own");
+            }
+            ui.checkbox(&mut dlg.update, "Bring this project up to date");
+            ui.horizontal(|ui| {
+                ui.add_space(ui.spacing().icon_width + ui.spacing().icon_spacing);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "Takes out the cards cut and adds the new ones after the others. Sheets whose cards change are no longer ticked off.",
+                        )
+                        .size(type_size::SMALL)
+                        .color(t.text_muted),
+                    )
+                    .wrap(),
+                );
+            });
+            ui.add_space(space::MD);
+            let ready = dlg.update || (dlg.new_project && added > 0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_enabled_ui(ready, |ui| {
+                        if craft_ui::button(ui, "Apply", Variant::Primary).clicked() {
+                            action = Some(true);
+                        }
+                    });
+                    if craft_ui::button(ui, "Cancel", Variant::Secondary).clicked() {
+                        action = Some(false);
+                    }
+                });
+            });
+        });
+        match action {
+            Some(true) => self.apply_deck_changes(dlg),
+            Some(false) => {}
+            None if r.should_close() => {}
+            None => self.deck_changes = Some(dlg),
         }
     }
 

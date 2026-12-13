@@ -260,6 +260,26 @@ impl App {
             craft_ui::empty_state(ui, &e);
             return;
         }
+        // A project made from a deck can look at it again for what's changed.
+        if let Some(source) = &doc.project.source {
+            let checking = self.jobs.is_running("Looking at the deck");
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                craft_ui::icons::paint(ui, r, "rotate-cw", t.text_muted);
+                ui.label(RichText::new(format!("From {}", source.describe())).size(type_size::SMALL).color(t.text_muted)).on_hover_text(&source.from);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_enabled_ui(!checking, |ui| {
+                        if craft_ui::button(ui, "Check for changes", Variant::Secondary)
+                            .on_hover_text("Look at the deck again for cards added to it or cut from it, to print just the new ones")
+                            .clicked()
+                        {
+                            self.pending.push("cards.check_deck".into());
+                        }
+                    });
+                });
+            });
+            ui.add_space(space::XS);
+        }
         // Lists that only name cards get Scryfall's default printings; say so, and offer to choose.
         let defaults = super::printings::step_targets(&doc.project.cards, true).len();
         let mut choose_all = false;

@@ -249,6 +249,14 @@ the copies you have of each card: a deck with four Lightning Bolt, when you own 
 gets two proxies. Import it again to bring it up to date; *Forget your collection*
 in the palette removes it.
 
+**When the deck changes.** A project made from a deck link or a list file remembers
+where it came from, shown at the top of the Cards panel. After you change the deck,
+choose **Check for changes** there: the app looks at the deck again and lists the
+cards added and the cards cut. Put the new cards in a project of their own to print
+just those, usually one sheet, and bring the project up to date so it matches the
+deck. It finds the cards the way it did the first time, with the same basic lands,
+collection and printing choices.
+
 **Tokens.** Choose **Add tokens** above the card list to add the tokens, emblems,
 dungeons and the like your cards make, one of each, in the printing that goes with
 each card. Tokens the project already has aren't added again. Cards from your own
@@ -542,6 +550,12 @@ magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics] [--skip-owned]
                                     --skip-owned leaves out cards you own;
                                     --prefer and --regular-frame choose the
                                     printing of cards the list leaves open
+magiccraft update PROJECT [--new OUT.mtgproxy] [--check]
+                                    Look at the deck a project was imported from
+                                    again, list the cards added and cut, and bring
+                                    the project up to date. --new saves the new
+                                    cards as a project of their own; --check only
+                                    lists the changes
 magiccraft collection [FILE] [--forget]
                                     Import your collection (a CSV export or a
                                     card list), show it, or forget it

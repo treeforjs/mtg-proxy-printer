@@ -77,6 +77,13 @@ pub enum Msg {
         /// Copies left out as you own them.
         owned: u32,
         title: Option<String>,
+        /// Where the cards came from, for a project that had none.
+        source: Option<crate::project::DeckSource>,
+    },
+    /// How a project's deck has changed since the cards were found.
+    DeckChanged {
+        doc: u64,
+        changes: crate::project::DeckChanges,
     },
     /// Tokens and the like that a project's cards make; `fill` puts only as many as fit in
     /// the last sheet's empty spots.

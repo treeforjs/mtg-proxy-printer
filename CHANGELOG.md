@@ -17,6 +17,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - Import your collection from a CSV export (ManaBox, Moxfield, Deckbox and the
   like) or a card list, and **Skip cards I own** leaves out the copies you have when
   adding a deck. On the command line: `collection` and `import --skip-owned`.
+- A project made from a deck link or a list file remembers it, and **Check for
+  changes** in the Cards panel lists the cards added to the deck and cut from it
+  since. Print just the new cards, as a project of their own, and bring the project
+  up to date. On the command line: `update`.
 - Choose the printing a list's cards get when it doesn't name one: Scryfall's
   choice, the oldest or the newest, and regular frames only (no showcase,
   borderless, extended or full art). **Printing** in the Add cards dialog, or
