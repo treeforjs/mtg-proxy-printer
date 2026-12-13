@@ -9,6 +9,7 @@ mod doc;
 mod inspector;
 mod jobs;
 mod measure;
+mod playtest;
 mod printings;
 mod search;
 mod setup;
@@ -78,6 +79,8 @@ pub struct App {
     combine: Option<Vec<(u64, bool)>>,
     /// How the active project's deck has changed, while the user decides what to do about it.
     deck_changes: Option<DeckChangesDialog>,
+    /// The Make a card dialog, while it's open.
+    make_card: Option<playtest::MakeCard>,
     /// The colour measurement dialog, when it's open.
     measure: Option<measure::Measure>,
     /// The paper last removed, to bring back.
@@ -207,6 +210,7 @@ impl App {
             export_open: false,
             combine: None,
             deck_changes: None,
+            make_card: None,
             collection: if cfg!(test) { None } else { crate::collection::Collection::load() },
             measure: None,
             removed_paper: None,
@@ -559,6 +563,10 @@ impl App {
                     "cut.sheet" => has_cards && !self.cutting(),
                     "cut.test" | "cut.calibration_cut" => !self.cutting(),
                     "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
+                    "cards.make_card" => has_doc,
+                    "cards.edit_card" => {
+                        self.doc().is_some_and(|d| d.selected.and_then(|i| d.project.cards.get(i)).is_some_and(|c| c.playtest.is_some()))
+                    }
                     "cards.check_deck" => self.doc().is_some_and(|d| d.project.source.is_some()) && !self.jobs.is_running("Looking at the deck"),
                     "cards.fill_tokens" => spots > 0 && !self.jobs.is_running("Finding tokens"),
                     "cards.fill_reprints" => spots > 0 && self.reprints_waiting() > 0,
@@ -832,6 +840,8 @@ impl App {
             "cut.test" => self.cut(ctx, CutKind::Test),
             "cards.add_tokens" => self.add_tokens(ctx, false),
             "cards.check_deck" => self.check_deck(ctx),
+            "cards.make_card" => self.open_make_card(false),
+            "cards.edit_card" => self.open_make_card(true),
             "cards.fill_tokens" => self.add_tokens(ctx, true),
             "cards.fill_reprints" => self.fill_from_reprints(now),
             "cards.fill_copies" => self.fill_with_selected(now),
@@ -1750,6 +1760,7 @@ impl App {
             }
             DialogPurpose::SaveChartPdf => self.save_chart_to(ctx, first),
             DialogPurpose::OpenScan(of) => self.scanned(ctx, of, first),
+            DialogPurpose::PlaytestArt => self.playtest_art_chosen(first),
             DialogPurpose::BackImage => {
                 self.settings.print.backs.image = Some(first);
                 self.settings.print.backs.enabled = true;
@@ -2644,6 +2655,7 @@ mod tests {
             number: Some("51".into()),
             default_printing: true,
             token: false,
+            playtest: None,
         };
         app.add_entries(doc, vec![face("Delver of Secrets", "inr"), face("Insectile Aberration", "inr")], 0.0);
         let card = scryfall::SearchCard {

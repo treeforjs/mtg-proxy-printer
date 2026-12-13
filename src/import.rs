@@ -454,6 +454,7 @@ pub fn entry_for(face: &Face, image: std::path::PathBuf, copies: u32, default_pr
         number: Some(face.number.clone()),
         default_printing,
         token: false,
+        playtest: None,
     }
 }
 
@@ -1550,6 +1551,7 @@ mod tests {
             number: Some(number.into()),
             default_printing: false,
             token: false,
+            playtest: None,
         };
         let mut cards = vec![
             entry("Thragtusk", "m13", "180"),

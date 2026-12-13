@@ -30,6 +30,8 @@ out with rounded corners. No Silhouette Studio, no Windows.
 - **Export the list** for Moxfield, Archidekt, AetherHub, MTGGoldfish, TappedOut,
   Deckstats or Cube Cobra, or as a CSV file, so a list put together here can go
   back to a deck site.
+- **Make playtest cards**: a name, mana cost, type and rules text, and your own art
+  if you like, drawn in a plain frame, for spoilers and custom cube cards.
 - **Lay out sheets** on Letter, A4 or Legal paper, portrait or landscape, with
   standard (63 × 88 mm), poker or Japanese small cards. The app adds bleed, mirrors
   the card edges into it and fills transparent corners so cuts never show white.
@@ -306,6 +308,16 @@ use the layers button on its row, or **Printing** on the bar under a selected ca
 Or choose **Add images**, or drop image files onto the window. Select a card on the
 sheet to change its copies or printing, replace its image or remove it.
 
+**Playtest cards.** For a card that isn't printed yet, a spoiler or one you're
+designing for a cube, choose **Make a card** above the card list. Give it a name, a
+mana cost (`{2}{U}{U}` or just `2UU`, with hybrids like `{W/U}`), a type, rules text
+(symbols like `{T}` in braces, a new line for each paragraph), flavor text,
+power/toughness and, if you like, a picture for the art box. The preview shows the
+card as it will print: a plain frame in the card's colours, with the text shrunk to
+fit and *Playtest card* along the bottom. The pencil on its row changes it later.
+
+![Making a playtest card](docs/images/playtest-light.jpg)
+
 **Several projects in one run.** With more than one project open, *Combine open
 projects into a new one* in the command palette puts the cards of the ones you tick
 into a new project, so a few decks share sheets instead of each leaving its last one
@@ -556,6 +568,11 @@ magiccraft update PROJECT [--new OUT.mtgproxy] [--check]
                                     the project up to date. --new saves the new
                                     cards as a project of their own; --check only
                                     lists the changes
+magiccraft make-card PROJECT --name NAME [--cost COST] [--type TYPE]
+                  [--text TEXT] [--flavor TEXT] [--pt P/T] [--art IMAGE] [--copies N]
+                                    Draw a playtest card and add it to the project
+                                    (made if it doesn't exist); \n in TEXT starts a
+                                    new paragraph
 magiccraft collection [FILE] [--forget]
                                     Import your collection (a CSV export or a
                                     card list), show it, or forget it
@@ -620,6 +637,7 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | Settings | `~/.config/magiccraft/settings.json` |
 | Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |
 | Scans made in the app | `~/.local/share/magiccraft/scans/` |
+| Playtest card images | `~/.local/share/magiccraft/playtest/` |
 | Copies of projects with unsaved changes | `~/.local/share/magiccraft/recovery/` |
 
 While a project has unsaved changes, the app keeps a copy of it every few seconds. If

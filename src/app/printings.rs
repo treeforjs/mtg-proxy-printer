@@ -403,6 +403,7 @@ mod tests {
             number: set.map(|_| number.to_owned()),
             default_printing,
             token: false,
+            playtest: None,
         }
     }
 

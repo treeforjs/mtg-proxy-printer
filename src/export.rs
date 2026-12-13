@@ -204,6 +204,7 @@ mod tests {
             number: number.map(Into::into),
             default_printing: false,
             token: false,
+            playtest: None,
         }
     }
 

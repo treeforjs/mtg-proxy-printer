@@ -34,6 +34,12 @@ Usage:
                                       and bring the project up to date. --new saves the
                                       new cards as a project of their own, to print on
                                       their own; --check only lists the changes
+  magiccraft make-card PROJECT --name NAME [--cost COST] [--type TYPE] [--text TEXT]
+                    [--flavor TEXT] [--pt P/T] [--art IMAGE] [--copies N]
+                                      Draw a playtest card (a mana cost like {2}{U}{U}
+                                      or 2UU, rules text with symbols like {T}, \n
+                                      between paragraphs) and add it to the project,
+                                      which is made if it doesn't exist
   magiccraft collection [FILE] [--forget]
                                       Import your collection from a collection app's CSV
                                       export or a card list, show it, or forget it
@@ -105,6 +111,7 @@ pub fn is_command(args: &[String]) -> bool {
                 | "import"
                 | "add-tokens"
                 | "update"
+                | "make-card"
                 | "export-list"
                 | "pdf"
                 | "print"
@@ -219,6 +226,29 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let a = Args::parse(&rest, &["--new"]);
             a.unknown_flags(&["--check"])?;
             update(Path::new(a.arg(0, "the project")?), a.value("--new").map(Path::new), a.flag("--check"))
+        }
+        "make-card" => {
+            let a = Args::parse(&rest, &["--name", "--cost", "--type", "--text", "--flavor", "--pt", "--art", "--copies"]);
+            a.unknown_flags(&[])?;
+            let text = |k: &str| a.value(k).unwrap_or_default().replace("\\n", "\n");
+            let card = crate::playtest::PlaytestCard {
+                name: a.value("--name").ok_or("Give the card a name with --name.")?.to_owned(),
+                cost: text("--cost"),
+                type_line: text("--type"),
+                text: text("--text"),
+                flavor: text("--flavor"),
+                pt: text("--pt"),
+                art: a.value("--art").map(PathBuf::from),
+            };
+            let copies = match a.value("--copies") {
+                Some(n) => n
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=crate::deck::MAX_COPIES).contains(n))
+                    .ok_or_else(|| format!("--copies takes 1 to {}, not {n}.", crate::deck::MAX_COPIES))?,
+                None => 1,
+            };
+            make_card(Path::new(a.arg(0, "the project")?), &card, copies)
         }
         "add-tokens" => {
             let a = Args::parse(&rest, &[]);
@@ -662,6 +692,18 @@ fn update(path: &Path, new: Option<&Path>, check: bool) -> Result<(), String> {
     p.save(path).map_err(|e| e.to_string())?;
     let (added, cut) = changes.counts();
     println!("Updated {}: {} added, {} cut.", path.display(), plural(added as usize, "card"), cut);
+    Ok(())
+}
+
+/// Draw a playtest card and add it to a project, made if there's none.
+fn make_card(path: &Path, card: &crate::playtest::PlaytestCard, copies: u32) -> Result<(), String> {
+    let mut p = if path.exists() { Project::load(path).map_err(|e| e.to_string())? } else { Project::default() };
+    let size = crate::layout::card_size(&p.layout.card).map_or((63.0, 88.0), |c| (c.width, c.height));
+    let dir = crate::playtest::dir().ok_or("There's no folder to keep the card's image in: set HOME or XDG_DATA_HOME.")?;
+    let image = card.save(size, &dir)?;
+    p.cards.push(card.entry(image.clone(), copies));
+    p.save(path).map_err(|e| e.to_string())?;
+    println!("Added {} to {} ({}).", card.name.trim(), path.display(), image.display());
     Ok(())
 }
 

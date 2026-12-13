@@ -23,6 +23,7 @@ pub enum DialogPurpose {
     SaveCalibrationPdf { doc: u64 },
     SaveBackTestPdf,
     ImportCollection,
+    PlaytestArt,
     BackImage,
     SaveList { doc: u64, format: crate::export::ListFormat },
     SaveChartPdf,

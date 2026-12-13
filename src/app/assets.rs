@@ -5,6 +5,8 @@ use std::sync::{Arc, OnceLock};
 
 use egui::{Color32, FontData, FontDefinitions, FontFamily, Painter, Rect, Vec2};
 
+use crate::fonts::{INTER, INTER_MEDIUM, INTER_SEMIBOLD, MONO};
+
 const ICONS: &[(&str, &[u8])] = &[
     ("check", include_bytes!("../../assets/icons/check.svg")),
     ("chevron-down", include_bytes!("../../assets/icons/chevron-down.svg")),
@@ -28,6 +30,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("list", include_bytes!("../../assets/icons/list.svg")),
     ("maximize", include_bytes!("../../assets/icons/maximize.svg")),
     ("minus", include_bytes!("../../assets/icons/minus.svg")),
+    ("pencil", include_bytes!("../../assets/icons/pencil.svg")),
     ("plus", include_bytes!("../../assets/icons/plus.svg")),
     ("printer", include_bytes!("../../assets/icons/printer.svg")),
     ("redo-2", include_bytes!("../../assets/icons/redo-2.svg")),
@@ -46,11 +49,6 @@ const ICONS: &[(&str, &[u8])] = &[
     ("zoom-in", include_bytes!("../../assets/icons/zoom-in.svg")),
     ("zoom-out", include_bytes!("../../assets/icons/zoom-out.svg")),
 ];
-
-const INTER: &[u8] = include_bytes!("../../assets/fonts/Inter-Regular.ttf");
-const INTER_MEDIUM: &[u8] = include_bytes!("../../assets/fonts/Inter-Medium.ttf");
-const INTER_SEMIBOLD: &[u8] = include_bytes!("../../assets/fonts/Inter-SemiBold.ttf");
-const MONO: &[u8] = include_bytes!("../../assets/fonts/JetBrainsMono-Regular.ttf");
 
 /// Inter for the UI (with egui's faces behind it for symbols), JetBrains Mono for numbers.
 pub fn fonts() -> FontDefinitions {

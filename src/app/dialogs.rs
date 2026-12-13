@@ -252,6 +252,7 @@ impl App {
         self.export_dialog(ctx, t);
         self.combine_dialog(ctx, t);
         self.deck_changes_dialog(ctx, t);
+        self.make_card_dialog(ctx, t);
         self.measure_dialog(ctx, t);
         if self.settings_open {
             let r = egui::Modal::new(egui::Id::new("settings")).frame(modal_frame(t)).show(ctx, |ui| {

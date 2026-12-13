@@ -17,6 +17,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - Import your collection from a CSV export (ManaBox, Moxfield, Deckbox and the
   like) or a card list, and **Skip cards I own** leaves out the copies you have when
   adding a deck. On the command line: `collection` and `import --skip-owned`.
+- **Make a card** draws a playtest card: name, mana cost, type, rules and flavor
+  text, power/toughness and your own art in a plain frame, with a preview as you
+  type. The pencil on its row changes it. On the command line: `make-card`.
 - A project made from a deck link or a list file remembers it, and **Check for
   changes** in the Cards panel lists the cards added to the deck and cut from it
   since. Print just the new cards, as a project of their own, and bring the project

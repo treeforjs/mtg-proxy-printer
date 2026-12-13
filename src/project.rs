@@ -33,12 +33,15 @@ pub struct CardEntry {
     /// A token, emblem or the like that the other cards make, rather than a card of the deck.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub token: bool,
+    /// A playtest card the app drew, and what it says, to change it later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playtest: Option<crate::playtest::PlaytestCard>,
 }
 
 impl CardEntry {
     pub fn from_image(path: &Path) -> Self {
         let name = path.file_stem().map(|s| s.to_string_lossy().replace(['_', '-'], " ")).unwrap_or_else(|| "Card".into());
-        Self { name, image: path.to_path_buf(), copies: 1, set: None, number: None, default_printing: false, token: false }
+        Self { name, image: path.to_path_buf(), copies: 1, set: None, number: None, default_printing: false, token: false, playtest: None }
     }
 
     /// "Sol Ring · C21 263"

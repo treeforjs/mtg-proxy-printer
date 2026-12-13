@@ -301,12 +301,18 @@ impl App {
             ui.add_space(space::XS);
         }
         // Things to do with the whole list.
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if craft_ui::button_with_icon(ui, Some("plus"), "Add tokens", Variant::Ghost)
                 .on_hover_text("Add the tokens and emblems these cards make, one of each")
                 .clicked()
             {
                 self.pending.push("cards.add_tokens".into());
+            }
+            if craft_ui::button_with_icon(ui, Some("file-plus"), "Make a card", Variant::Ghost)
+                .on_hover_text("Draw a playtest card: a name, mana cost, type and rules text in a plain frame")
+                .clicked()
+            {
+                self.pending.push("cards.make_card".into());
             }
             if craft_ui::button_with_icon(ui, Some("file-output"), "Export list", Variant::Ghost)
                 .on_hover_text("The cards as a list for Moxfield, Archidekt, MTGGoldfish, Cube Cobra and other sites")
@@ -381,6 +387,7 @@ impl App {
         let mut copies: Option<(usize, u32)> = None;
         let mut remove = None;
         let mut printing = None;
+        let mut edit = None;
         for (i, card) in doc.project.cards.iter().enumerate() {
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
             // Rows out of view don't load their thumbnails: a big cube would queue hundreds.
@@ -426,12 +433,15 @@ impl App {
             // A back face printed behind its front has no copies of its own to set.
             let controls_w = if behind.is_some() { 84.0 } else { 136.0 };
             let text_rect = Rect::from_min_max(pos2(text_left, rect.top()), pos2(rect.right() - controls_w, rect.bottom()));
-            let name =
-                ui.painter().layout(card.name.clone(), craft_ui::fonts::medium(ui.ctx(), type_size::BODY), t.text, text_rect.width().max(10.0));
+            // One line, cut short with an ellipsis, so a long name doesn't run into the line under it.
+            let mut job = egui::text::LayoutJob::simple_singleline(card.name.clone(), craft_ui::fonts::medium(ui.ctx(), type_size::BODY), t.text);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(text_rect.width().max(10.0));
+            let name = ui.painter().layout_job(job);
             let detail = match (behind, card.printing()) {
                 (Some(front), _) => format!("On the back of {}", front.name),
                 (None, Some(p)) if card.default_printing => format!("{p}  \u{b7}  default printing"),
                 (None, Some(p)) => p,
+                (None, None) if card.playtest.is_some() => "Playtest card".to_owned(),
                 (None, None) => card.image.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
             };
             let detail = match dpi {
@@ -454,6 +464,9 @@ impl App {
                 }
                 if super::printings::has_printings(card) && craft_ui::icon_button(ui, "layers", &Tip::new("Choose printing"), false).clicked() {
                     printing = Some(i);
+                }
+                if card.playtest.is_some() && craft_ui::icon_button(ui, "pencil", &Tip::new("Change card"), false).clicked() {
+                    edit = Some(i);
                 }
                 // A back face printed behind its front has as many copies as the front.
                 if behind.is_none() {
@@ -482,8 +495,14 @@ impl App {
                 }
             });
         }
+        if let Some(i) = edit {
+            doc.selected = Some(i);
+        }
         if let Some(i) = remove {
             self.remove_card(i);
+        }
+        if edit.is_some() {
+            self.open_make_card(true);
         }
         let ctx = ui.ctx().clone();
         if let Some(i) = printing {
