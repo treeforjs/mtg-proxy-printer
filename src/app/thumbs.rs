@@ -42,6 +42,8 @@ fn load(req: &Request, http: &mut Option<crate::scryfall::UreqHttp>) -> Result<e
 
 pub struct Thumbs {
     map: HashMap<PathBuf, Thumb>,
+    /// Images' sizes in pixels, read from their headers, for the low-resolution warning.
+    sizes: HashMap<PathBuf, Option<(u32, u32)>>,
     previews: VecDeque<PathBuf>,
     tx: Option<Sender<Request>>,
     rx: Receiver<Decoded>,
@@ -71,7 +73,7 @@ impl Thumbs {
                 })
                 .is_ok();
         }
-        Self { map: HashMap::new(), previews: VecDeque::new(), tx: ok.then_some(req_tx), rx: done_rx }
+        Self { map: HashMap::new(), sizes: HashMap::new(), previews: VecDeque::new(), tx: ok.then_some(req_tx), rx: done_rx }
     }
 
     /// Turn finished decodes into textures. Call once per frame.
@@ -122,8 +124,14 @@ impl Thumbs {
         self.map.get(path).unwrap_or(&Thumb::Failed)
     }
 
+    /// An image's size in pixels, read from its header the first time.
+    pub fn pixel_size(&mut self, path: &Path) -> Option<(u32, u32)> {
+        *self.sizes.entry(path.to_path_buf()).or_insert_with(|| crate::images::pixel_size(path))
+    }
+
     /// Forget a thumbnail so it reloads (after the file changed).
     pub fn forget(&mut self, path: &Path) {
         self.map.remove(path);
+        self.sizes.remove(path);
     }
 }

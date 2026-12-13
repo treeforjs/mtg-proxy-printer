@@ -264,6 +264,18 @@ impl Project {
         out
     }
 
+    /// Cards whose images print under [`images::LOW_DPI`] at card size, each with how many dots
+    /// per inch it gets. `size` gives an image's size in pixels, or None when it can't be read.
+    pub fn low_resolution(&self, mut size: impl FnMut(&Path) -> Option<(u32, u32)>) -> Vec<(usize, f64)> {
+        let Some(card) = crate::layout::card_size(&self.layout.card) else { return Vec::new() };
+        self.cards
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| Some((i, images::print_dpi(size(&c.image)?, (card.width, card.height)))))
+            .filter(|(_, dpi)| *dpi < images::LOW_DPI)
+            .collect()
+    }
+
     /// How many more cards fit on the last sheet without starting another.
     pub fn empty_spots(&self) -> usize {
         let per = self.layout().map_or(0, |l| l.per_page());
@@ -770,6 +782,28 @@ mod tests {
         assert_eq!(back.marks(1), SheetMarks { back: true, ..Default::default() });
         p.mark(0..2, |m| *m = SheetMarks::default());
         assert!(p.progress.is_empty(), "nothing done is nothing saved");
+    }
+
+    #[test]
+    fn low_resolution_images_are_found_at_card_size() {
+        let mut p = Project::default();
+        for n in ["large", "small", "unreadable"] {
+            p.cards.push(CardEntry::from_image(Path::new(&format!("/x/{n}.png"))));
+        }
+        let size = |path: &Path| match path.file_stem()?.to_str()? {
+            "large" => Some((672, 936)),
+            "small" => Some((300, 418)),
+            _ => None,
+        };
+        // Scryfall's large image is about 270 dpi on a Magic card; 300 pixels across is 121.
+        let low = p.low_resolution(size);
+        assert_eq!(low.len(), 1);
+        assert_eq!(low[0].0, 1);
+        assert!((low[0].1 - 300.0 / (63.0 / 25.4)).abs() < 0.5, "{low:?}");
+        assert!(images::print_dpi((672, 936), (63.0, 88.0)) > 260.0);
+        // The same image on a smaller card prints sharper.
+        p.layout.card = "japanese".into();
+        assert!(p.low_resolution(size).first().is_some_and(|(_, dpi)| *dpi > low[0].1));
     }
 
     #[test]

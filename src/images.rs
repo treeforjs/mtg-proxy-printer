@@ -385,6 +385,22 @@ pub fn load(path: &Path) -> Result<RgbaImage, ImageError> {
     Ok(img.to_rgba8())
 }
 
+/// Below this many dots per inch at card size an image prints soft: fine lines and small text
+/// blur. Scryfall's large and PNG images have 270 to 300.
+pub const LOW_DPI: f64 = 200.0;
+
+/// An image's dots per inch printed at `card` (width, height in mm): the lesser of across
+/// and down.
+pub fn print_dpi((w, h): (u32, u32), card: (f64, f64)) -> f64 {
+    let per_inch = |px: u32, mm: f64| f64::from(px) / (mm / 25.4);
+    per_inch(w, card.0).min(per_inch(h, card.1))
+}
+
+/// An image file's size in pixels, read from its header without decoding it.
+pub fn pixel_size(path: &Path) -> Option<(u32, u32)> {
+    image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()
+}
+
 /// FNV-1a, for cache keys.
 pub fn fnv1a(data: &[u8], seed: u64) -> u64 {
     let mut h = seed ^ 0xcbf2_9ce4_8422_2325;

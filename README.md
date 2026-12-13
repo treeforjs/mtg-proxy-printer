@@ -287,6 +287,12 @@ use the layers button on its row, or **Printing** on the bar under a selected ca
 Or choose **Add images**, or drop image files onto the window. Select a card on the
 sheet to change its copies or printing, replace its image or remove it.
 
+**Blurry images.** An image under 200 dpi at card size prints soft. The Cards panel
+says how many cards have one, and marks each with a warning and its dpi, so you can
+choose another printing or a bigger image. Scryfall's images have about 270 dpi; a
+small picture from the web often has half that. `pdf` and `print` on the command
+line warn about them too.
+
 ### 2. Print
 
 - Pick the paper size and printer. Leave the registration marks at their defaults

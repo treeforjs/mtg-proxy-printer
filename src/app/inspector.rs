@@ -331,6 +331,26 @@ impl App {
             });
             ui.add_space(space::XS);
         }
+        // Images too small for a sharp print.
+        let low = doc.project.low_resolution(|p| self.thumbs.pixel_size(p));
+        if !low.is_empty() {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                craft_ui::icons::paint(ui, r, "triangle-alert", t.warning);
+                let what = match low.len() {
+                    1 => "1 card may print blurry: its image is".to_owned(),
+                    n => format!("{n} cards may print blurry: their images are"),
+                };
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{what} under {:.0} dpi at card size.", images::LOW_DPI)).size(type_size::SMALL).color(t.text_muted),
+                    )
+                    .wrap(),
+                )
+                .on_hover_text("Choose another printing, or a bigger image of your own. Scryfall's images have about 270 dpi.");
+            });
+            ui.add_space(space::XS);
+        }
         let row_h = 48.0;
         let mut select = None;
         let mut copies: Option<(usize, u32)> = None;
@@ -351,6 +371,13 @@ impl App {
             if resp.clicked() {
                 select = Some(i);
             }
+            let dpi = low.iter().find(|(e, _)| *e == i).map(|(_, dpi)| *dpi);
+            if let Some(dpi) = dpi {
+                resp.on_hover_text(format!(
+                    "About {dpi:.0} dpi at card size, under the {:.0} that prints sharp. Choose another printing or a bigger image.",
+                    images::LOW_DPI
+                ));
+            }
             let thumb_rect = Rect::from_min_size(rect.min + vec2(space::XS, 4.0), vec2(29.0, 40.0));
             match self.thumbs.get(&card.image) {
                 Thumb::Ready { texture, .. } => {
@@ -364,6 +391,11 @@ impl App {
                     ui.painter().rect_stroke(thumb_rect, 2.0, Stroke::new(1.0, t.warning), egui::StrokeKind::Inside);
                 }
             }
+            if dpi.is_some() {
+                let badge = Rect::from_center_size(thumb_rect.right_bottom() - vec2(3.0, 3.0), vec2(14.0, 14.0));
+                ui.painter().circle_filled(badge.center(), 8.0, t.surface);
+                craft_ui::icons::paint(ui, badge.shrink(1.0), "triangle-alert", t.warning);
+            }
             let text_left = thumb_rect.right() + space::SM;
             let behind = doc.project.front_of(i).and_then(|f| doc.project.cards.get(f));
             // A back face printed behind its front has no copies of its own to set.
@@ -376,6 +408,10 @@ impl App {
                 (None, Some(p)) if card.default_printing => format!("{p}  \u{b7}  default printing"),
                 (None, Some(p)) => p,
                 (None, None) => card.image.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default(),
+            };
+            let detail = match dpi {
+                Some(dpi) => format!("{detail}  \u{b7}  {dpi:.0} dpi"),
+                None => detail,
             };
             let y = rect.center().y - 9.0;
             ui.painter().with_clip_rect(text_rect).galley(pos2(text_left, y - name.size().y / 2.0 + 2.0), name, t.text);

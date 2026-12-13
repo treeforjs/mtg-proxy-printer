@@ -613,7 +613,18 @@ fn sheets_arg(a: &Args) -> Result<Option<Range<usize>>, String> {
     a.value("--sheets").or_else(|| a.value("--sheet")).map(sheet_range).transpose()
 }
 
+/// A warning for cards whose images are too small to print sharp.
+fn low_resolution_warning(p: &Project) -> Option<String> {
+    let low = p.low_resolution(crate::images::pixel_size);
+    let names: Vec<String> = low.iter().filter_map(|(i, dpi)| Some(format!("{} ({dpi:.0} dpi)", p.cards.get(*i)?.name))).collect();
+    (!names.is_empty())
+        .then(|| format!("These may print blurry, their images under {:.0} dpi at card size: {}.", crate::images::LOW_DPI, names.join(", ")))
+}
+
 fn write_pdf(p: &Project, title: &str, opts: &SheetsOptions, out: &Path) -> Result<(), String> {
+    if let Some(w) = low_resolution_warning(p) {
+        eprintln!("{w}");
+    }
     let bytes = p.sheets_pdf(title, opts, |_, _| {}).map_err(|e| e.to_string())?;
     std::fs::write(out, bytes).map_err(|e| format!("Couldn't write {}: {e}", out.display()))?;
     let l = p.layout().map_err(|e| e.to_string())?;
