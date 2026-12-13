@@ -293,17 +293,17 @@ impl PrintSettings {
         self.backs.enabled || two_sided
     }
 
-    /// How to make the PDF of `sides` (of one sheet, or all), with these colour and back
+    /// How to make the PDF of `sides` (of some sheets, or all), with these colour and back
     /// settings. `two_sided`: the project prints double-faced cards' back faces behind them.
     /// Downloads the standard card back the first time it's needed.
-    pub fn sheets_options(&self, sides: Sides, sheet: Option<usize>, two_sided: bool) -> Result<SheetsOptions, String> {
+    pub fn sheets_options(&self, sides: Sides, sheets: Option<std::ops::Range<usize>>, two_sided: bool) -> Result<SheetsOptions, String> {
         if sides == Sides::Backs && !self.prints_backs(two_sided) {
             return Err("Card backs are turned off. Turn them on under Card backs in the Print panel.".into());
         }
         let back = if sides == Sides::Fronts { None } else { self.backs.card_back(two_sided)? };
         // A PDF of both sides with nothing on the backs is just the fronts.
         let sides = if sides == Sides::Both && back.is_none() { Sides::Fronts } else { sides };
-        Ok(SheetsOptions { color: self.paper.color, back, sides, sheet })
+        Ok(SheetsOptions { color: self.paper.color, back, sides, sheets })
     }
 }
 
@@ -677,9 +677,9 @@ mod tests {
         let mut s = PrintSettings::default();
         let o = s.sheets_options(Sides::Both, None, false).unwrap();
         assert_eq!((o.sides, o.back.is_none()), (Sides::Fronts, true), "a PDF of both sides is just the fronts");
-        assert!(s.sheets_options(Sides::Backs, Some(1), false).unwrap_err().contains("Print panel"));
+        assert!(s.sheets_options(Sides::Backs, Some(1..2), false).unwrap_err().contains("Print panel"));
         // Double-faced cards' back faces still need the backs, with no card back on the others.
-        let o = s.sheets_options(Sides::Backs, Some(1), true).unwrap();
+        let o = s.sheets_options(Sides::Backs, Some(1..2), true).unwrap();
         let back = o.back.unwrap();
         assert_eq!((o.sides, back.image, back.flip), (Sides::Backs, None, Flip::SideToSide));
         assert_eq!(s.sheets_options(Sides::Both, None, true).unwrap().sides, Sides::Both);

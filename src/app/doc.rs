@@ -1,10 +1,10 @@
 //! One open project: its file, undo history, the sheet on screen and the selection.
 
-use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::layout::{LayoutError, PageLayout};
-use crate::project::{Project, ProjectError};
+use crate::project::{Project, ProjectError, SheetMarks};
 
 const UNDO_LIMIT: usize = 100;
 /// Edits with the same key closer together than this are one undo step (a drag, typing).
@@ -25,9 +25,8 @@ pub struct Doc {
     /// The selected card entry.
     pub selected: Option<usize>,
     pub layout: Result<PageLayout, LayoutError>,
-    /// Sheets sent to the printer / cut in this session.
-    pub printed: bool,
-    pub cut: BTreeSet<usize>,
+    /// The sheets to print when only some are wanted (0-based); None for all of them.
+    pub range: Option<Range<usize>>,
 }
 
 impl Doc {
@@ -45,8 +44,7 @@ impl Doc {
             sheet: 0,
             selected: None,
             layout,
-            printed: false,
-            cut: BTreeSet::new(),
+            range: None,
         }
     }
 
@@ -69,7 +67,14 @@ impl Doc {
 
     pub fn relayout(&mut self) {
         self.layout = self.project.layout();
-        self.sheet = self.sheet.min(self.sheets().saturating_sub(1));
+        let sheets = self.sheets();
+        self.sheet = self.sheet.min(sheets.saturating_sub(1));
+        if let Some(r) = &mut self.range {
+            r.end = r.end.min(sheets);
+        }
+        if self.range.as_ref().is_some_and(|r| r.is_empty()) {
+            self.range = None;
+        }
         if self.selected.is_some_and(|s| s >= self.project.cards.len()) {
             self.selected = None;
         }
@@ -88,6 +93,7 @@ impl Doc {
         if self.project == before {
             return;
         }
+        self.project.edited_from(&before);
         let coalesce = !key.is_empty() && self.last_edit.is_some_and(|(k, t)| k == key && now - t < COALESCE_SECONDS);
         if !coalesce {
             self.undo.push(before);
@@ -98,8 +104,6 @@ impl Doc {
         self.last_edit = (!key.is_empty()).then_some((key, now));
         self.redo.clear();
         self.dirty = true;
-        self.cut.clear();
-        self.printed = false;
         self.relayout();
     }
 
@@ -113,19 +117,24 @@ impl Doc {
 
     pub fn undo(&mut self) -> bool {
         let Some(prev) = self.undo.pop() else { return false };
-        self.redo.push(std::mem::replace(&mut self.project, prev));
-        self.after_history();
+        let current = std::mem::replace(&mut self.project, prev);
+        self.after_history(&current);
+        self.redo.push(current);
         true
     }
 
     pub fn redo(&mut self) -> bool {
         let Some(next) = self.redo.pop() else { return false };
-        self.undo.push(std::mem::replace(&mut self.project, next));
-        self.after_history();
+        let current = std::mem::replace(&mut self.project, next);
+        self.after_history(&current);
+        self.undo.push(current);
         true
     }
 
-    fn after_history(&mut self) {
+    /// What's been done to the sheets isn't undone: it carries over to every sheet that
+    /// prints the same.
+    fn after_history(&mut self, before: &Project) {
+        self.project.carry_progress(before);
         self.last_edit = None;
         self.dirty = true;
         self.relayout();
@@ -136,6 +145,29 @@ impl Doc {
         self.path = Some(path.to_path_buf());
         self.dirty = false;
         Ok(())
+    }
+
+    /// Change what's been done to `sheets`. Not an undo step, but saved with the project.
+    pub fn mark(&mut self, sheets: Range<usize>, f: impl Fn(&mut SheetMarks)) {
+        let sheets = sheets.start..sheets.end.min(self.sheets());
+        if self.project.mark(sheets, f) {
+            self.dirty = true;
+        }
+    }
+
+    /// The sheets chosen to print: the range, or every sheet.
+    pub fn print_range(&self) -> Range<usize> {
+        self.range.clone().unwrap_or(0..self.sheets())
+    }
+
+    /// From the first sheet that still needs its front printed (or its back, once every front
+    /// is printed and `backs` print) to the last sheet: where a run left off. None when it's
+    /// all done.
+    pub fn rest(&self, backs: bool) -> Option<Range<usize>> {
+        let sheets = self.sheets();
+        let first = |undone: &dyn Fn(SheetMarks) -> bool| (0..sheets).find(|&s| undone(self.project.marks(s)));
+        let start = first(&|m| !m.front).or_else(|| if backs { first(&|m| !m.back) } else { None })?;
+        Some(start..sheets)
     }
 
     /// The entry index of the card in `slot` of the sheet on screen.
@@ -206,5 +238,33 @@ mod tests {
         assert_eq!(d.entry_at(1), Some(1));
         assert_eq!(d.entry_at(2), None);
         assert_eq!(d.sheet_of(1), Some(0));
+    }
+
+    #[test]
+    fn progress_survives_edits_and_undo_where_sheets_print_the_same() {
+        let mut d = Doc::new(1, Project::default(), None);
+        d.edit(|p| p.cards.push(CardEntry { copies: 20, ..card("a") }));
+        d.dirty = false;
+        d.mark(0..9, |m| m.front = true);
+        assert!(d.dirty, "saved with the project");
+        assert_eq!(d.project.progress.len(), 3, "only the sheets there are");
+        assert_eq!(d.undo.len(), 1, "marking isn't an undo step");
+        assert_eq!(d.rest(true), Some(0..3), "every front printed: the backs are next");
+        assert_eq!(d.rest(false), None);
+
+        d.edit(|p| p.cards.push(card("b")));
+        assert!(d.project.marks(1).front && !d.project.marks(2).front, "b lands on the last sheet");
+        d.mark(0..1, |m| m.cut = true);
+        assert!(d.undo());
+        assert!(d.project.marks(0).cut, "done since the edit, on a sheet the undo doesn't change");
+        assert!(d.project.marks(2).front, "the last sheet as it was, when its front was printed");
+        assert!(d.redo());
+        assert!(d.project.marks(0).cut && !d.project.marks(2).front);
+        assert_eq!(d.rest(false), Some(2..3));
+
+        d.range = Some(1..3);
+        d.edit(|p| p.cards.clear());
+        assert_eq!(d.range, None, "no sheets left to choose from");
+        assert_eq!(d.print_range(), 0..0);
     }
 }

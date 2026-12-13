@@ -13,6 +13,7 @@ mod printings;
 mod search;
 mod thumbs;
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -26,7 +27,7 @@ use crate::cutter::{self, CutterInfo, DryRunTransport, FoundCutter, Progress, Us
 use crate::layout::{PageLayout, compute_layout};
 use crate::pdf::{Flip, Sides};
 use crate::printing::{self, Printers};
-use crate::project::{self, CardEntry, Project};
+use crate::project::{self, CardEntry, Project, SheetMarks};
 use crate::settings::Settings;
 use crate::{calibration, deck, import, pdf, scryfall};
 use commands::{COMMANDS, Mode};
@@ -356,8 +357,8 @@ impl App {
                     "cut.test" | "cut.calibration_cut" => !self.cutting(),
                     "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
                     "cards.export_list" => has_cards,
-                    "print.sheet" | "print.color_test" => has_cards,
-                    "print.backs" | "print.backs_sheet" => {
+                    "print.sheet" | "print.range" | "print.color_test" => has_cards,
+                    "print.backs" | "print.backs_sheet" | "print.backs_range" => {
                         has_cards && self.settings.print.prints_backs(self.doc().is_some_and(|d| d.project.has_two_sided()))
                     }
                     "print.reset_color" => !self.settings.print.paper.color.sliders_at_zero(),
@@ -541,10 +542,12 @@ impl App {
                     d.sheet = d.sheet.saturating_sub(1);
                 }
             }
-            "print.print" => self.print(ctx, Sides::Fronts, false),
-            "print.sheet" => self.print(ctx, Sides::Fronts, true),
-            "print.backs" => self.print(ctx, Sides::Backs, false),
-            "print.backs_sheet" => self.print(ctx, Sides::Backs, true),
+            "print.print" => self.print(ctx, Sides::Fronts, None),
+            "print.sheet" => self.print(ctx, Sides::Fronts, self.doc().map(|d| d.sheet..d.sheet + 1)),
+            "print.range" => self.print(ctx, Sides::Fronts, self.doc().map(Doc::print_range)),
+            "print.backs" => self.print(ctx, Sides::Backs, None),
+            "print.backs_sheet" => self.print(ctx, Sides::Backs, self.doc().map(|d| d.sheet..d.sheet + 1)),
+            "print.backs_range" => self.print(ctx, Sides::Backs, self.doc().map(Doc::print_range)),
             "print.color_test" => self.print_color_test(ctx),
             "print.reset_color" => {
                 let c = &mut self.settings.print.paper.color;
@@ -836,28 +839,29 @@ impl App {
         });
     }
 
-    /// Print the fronts or the backs of every sheet, or of the sheet on screen.
-    fn print(&mut self, ctx: &egui::Context, sides: Sides, only_this_sheet: bool) {
+    /// Print the fronts or the backs of `sheets` (0-based), or of every sheet.
+    fn print(&mut self, ctx: &egui::Context, sides: Sides, sheets: Option<Range<usize>>) {
         let Some(d) = self.doc().filter(|d| !d.project.cards.is_empty()) else { return };
         let Ok(layout) = &d.layout else { return };
-        let (doc, project, title, sheets, current) = (d.id, d.project.clone(), d.title(), d.sheets(), d.sheet);
+        let (doc, project, title, count) = (d.id, d.project.clone(), d.title(), d.sheets());
         let (print, media) = (self.settings.print.clone(), layout.paper.cups_media);
-        let sheet = only_this_sheet.then_some(current);
+        // Every sheet is just every sheet.
+        let sheets = sheets.filter(|r| *r != (0..count));
         self.jobs.spawn(ctx, "Printing", false, move |r| {
             if sides == Sides::Backs {
                 r.progress("Getting the card back", None);
             }
-            let opts = print.sheets_options(sides, sheet, project.has_two_sided())?;
+            let opts = print.sheets_options(sides, sheets.clone(), project.has_two_sided())?;
             let bytes = project
                 .sheets_pdf(&title, &opts, |d, t| r.progress(format!("Preparing images ({d} of {t})"), Some(d as f32 / t.max(1) as f32)))
                 .map_err(|e| e.to_string())?;
             let path = temp_pdf(&title, &bytes)?;
             r.progress("Sending to the printer", None);
             let job = printing::print_pdf(&path, &print, media, &title, 1).map_err(|e| e.to_string())?;
-            let what = match sheet {
-                Some(s) => format!("sheet {}", s + 1),
-                None if sheets == 1 => "1 sheet".to_owned(),
-                None => format!("{sheets} sheets"),
+            let what = match &sheets {
+                Some(r) => project::sheets_label(r),
+                None if count == 1 => "1 sheet".to_owned(),
+                None => format!("{count} sheets"),
             };
             let turn = match print.backs.flip {
                 Flip::SideToSide => "side to side",
@@ -869,11 +873,15 @@ impl App {
                     format!(
                         "Sent {what} to the printer (job {job}). When the ink is dry, turn the paper over {turn} and load it again for the backs."
                     ),
-                    Some(if sheet.is_some() { ("Print its back", "print.backs_sheet") } else { ("Print backs", "print.backs") }),
+                    Some(match &sheets {
+                        None => ("Print backs", "print.backs"),
+                        Some(r) if r.len() == 1 => ("Print its back", "print.backs_range"),
+                        Some(_) => ("Print their backs", "print.backs_range"),
+                    }),
                 ),
                 _ => (format!("Sent {what} to the printer (job {job}). Let the ink dry before cutting."), None),
             };
-            r.send(Msg::Printed { doc, message, next });
+            r.send(Msg::Printed { doc, message, next, sides, sheets: sheets.unwrap_or(0..count) });
             Ok(())
         });
     }
@@ -1065,9 +1073,17 @@ impl App {
                     }
                 }
                 Msg::Saved { message } => self.toasts.push(Toast::success(message)),
-                Msg::Printed { doc, message, next } => {
+                Msg::Printed { doc, message, next, sides, sheets } => {
                     if let Some(d) = self.doc_by_id(doc) {
-                        d.printed = true;
+                        d.mark(sheets.clone(), |m| match sides {
+                            Sides::Backs => m.back = true,
+                            // A front printed again is a fresh sheet, with nothing on its back.
+                            _ => *m = SheetMarks { front: true, ..SheetMarks::default() },
+                        });
+                        // Its backs come next: of the same sheets.
+                        if sides == Sides::Fronts && sheets != (0..d.sheets()) {
+                            d.range = Some(sheets);
+                        }
                     }
                     // CUPS learns the ink levels while the job runs.
                     self.printer_info_due = Some(now + 20.0);
@@ -1090,7 +1106,7 @@ impl App {
                 Msg::SheetCut { doc, sheet } => {
                     let mut next = None;
                     if let (Some(s), Some(d)) = (sheet, self.doc_by_id(doc)) {
-                        d.cut.insert(s);
+                        d.mark(s..s + 1, |m| m.cut = true);
                         if s + 1 < d.sheets() {
                             d.sheet = s + 1;
                             next = Some(s + 2);

@@ -196,10 +196,9 @@ fn draw_name(p: &egui::Painter, r: Rect, name: &str, note: Option<&str>, t: &Tok
 }
 
 fn pager(ui: &mut Ui, doc: &Doc, sheets: usize, top_centre: Pos2, t: &Tokens, actions: &mut Vec<Action>) {
-    let label = if doc.cut.contains(&doc.sheet) {
-        format!("Sheet {} of {}  ·  cut", doc.sheet + 1, sheets)
-    } else {
-        format!("Sheet {} of {}", doc.sheet + 1, sheets)
+    let label = match doc.project.marks(doc.sheet).summary() {
+        Some(done) => format!("Sheet {} of {}  ·  {done}", doc.sheet + 1, sheets),
+        None => format!("Sheet {} of {}", doc.sheet + 1, sheets),
     };
     let font = craft_ui::fonts::medium(ui.ctx(), type_size::BODY);
     let text_w = ui.painter().layout_no_wrap(label.clone(), font.clone(), t.text).size().x;

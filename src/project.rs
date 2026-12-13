@@ -1,6 +1,7 @@
 //! A project: the cards to print and the sheet layout, saved as a `.mtgproxy` JSON file.
 //! Machine settings (printer, blade, calibration) live with the app, not the project.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -68,11 +69,52 @@ pub struct Project {
     /// projects saved before it existed, so their sheets don't change.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub two_sided_faces: bool,
+    /// How far each sheet has got (by sheet, 0-based), so a run can be picked up where it
+    /// stopped. Sheets past the end have nothing done.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub progress: Vec<SheetMarks>,
 }
 
 impl Default for Project {
     fn default() -> Self {
-        Self { format: FORMAT, cards: Vec::new(), layout: LayoutSettings::default(), cut_lines: false, two_sided_faces: true }
+        Self { format: FORMAT, cards: Vec::new(), layout: LayoutSettings::default(), cut_lines: false, two_sided_faces: true, progress: Vec::new() }
+    }
+}
+
+/// What's been done to a sheet: its front printed, its back printed, and cut out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SheetMarks {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub front: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub back: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+}
+
+impl SheetMarks {
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
+
+    /// A word or two for how far the sheet has got, if anywhere.
+    pub fn summary(self) -> Option<&'static str> {
+        Some(match (self.front, self.back, self.cut) {
+            (_, _, true) => "cut",
+            (true, true, false) => "printed both sides",
+            (true, false, false) => "printed",
+            (false, true, false) => "back printed",
+            (false, false, false) => return None,
+        })
+    }
+}
+
+/// The sheets a range covers, for messages: "sheet 3", "sheets 9 to 15".
+pub fn sheets_label(sheets: &Range<usize>) -> String {
+    match sheets.len() {
+        0 => "no sheets".to_owned(),
+        1 => format!("sheet {}", sheets.start + 1),
+        _ => format!("sheets {} to {}", sheets.start + 1, sheets.end),
     }
 }
 
@@ -93,8 +135,8 @@ pub struct SheetsOptions {
     pub color: ColorAdjust,
     pub back: Option<CardBack>,
     pub sides: Sides,
-    /// Just this sheet (0-based), rather than every sheet.
-    pub sheet: Option<usize>,
+    /// Just these sheets (0-based), rather than every sheet.
+    pub sheets: Option<Range<usize>>,
 }
 
 /// The colour settings a colour test sheet tries, in reading order: brightness steps of 10
@@ -209,7 +251,61 @@ impl Project {
         compute_layout(&self.layout)
     }
 
-    /// Prepare every image and build the sheets PDF. `progress(done, total)` reports image prep.
+    /// What's been done to sheet `s`.
+    pub fn marks(&self, s: usize) -> SheetMarks {
+        self.progress.get(s).copied().unwrap_or_default()
+    }
+
+    /// Change what's been done to each of `sheets`. Returns whether anything changed.
+    pub fn mark(&mut self, sheets: Range<usize>, f: impl Fn(&mut SheetMarks)) -> bool {
+        let before = self.progress.clone();
+        if self.progress.len() < sheets.end {
+            self.progress.resize(sheets.end, SheetMarks::default());
+        }
+        for m in self.progress.iter_mut().take(sheets.end).skip(sheets.start) {
+            f(m);
+        }
+        while self.progress.last().is_some_and(|m| !m.any()) {
+            self.progress.pop();
+        }
+        self.progress != before
+    }
+
+    /// What each card printed shows, front and back, in sheet order: two sheets that show the
+    /// same print the same.
+    fn faces(&self) -> Vec<(&Path, Option<&Path>)> {
+        let image = |i: usize| self.cards.get(i).map_or(Path::new(""), |c| c.image.as_path());
+        self.flat_cards().into_iter().map(|e| (image(e), self.back_face_of(e).map(image))).collect()
+    }
+
+    /// After an edit: each sheet that still prints the same as in `before` keeps what was done
+    /// to it; the others, changed, have nothing done.
+    pub fn edited_from(&mut self, before: &Project) {
+        self.progress.clear();
+        self.carry_progress(before);
+    }
+
+    /// Bring what's been done over from `before` to each sheet that prints the same as there.
+    /// The other sheets keep their own: after an undo, what was done to them as they were.
+    pub fn carry_progress(&mut self, before: &Project) {
+        if before.progress.is_empty() && self.progress.is_empty() {
+            return;
+        }
+        let per = match self.layout() {
+            Ok(l) if self.layout == before.layout && self.cut_lines == before.cut_lines => l.per_page().max(1),
+            _ => return,
+        };
+        let (old, new) = (before.faces(), self.faces());
+        let mut old_sheets = old.chunks(per);
+        let mut progress: Vec<SheetMarks> =
+            new.chunks(per).enumerate().map(|(s, cards)| if old_sheets.next() == Some(cards) { before.marks(s) } else { self.marks(s) }).collect();
+        while progress.last().is_some_and(|m| !m.any()) {
+            progress.pop();
+        }
+        self.progress = progress;
+    }
+
+    /// Prepare the images and build the sheets PDF. `progress(done, total)` reports image prep.
     pub fn sheets_pdf(&self, title: &str, opts: &SheetsOptions, mut progress: impl FnMut(usize, usize)) -> Result<Vec<u8>, ProjectError> {
         let layout = self.layout()?;
         let flat = self.flat_cards();
@@ -217,25 +313,32 @@ impl Project {
             return Err(ProjectError("Add some cards first.".into()));
         }
         let count = layout.sheets_needed(flat.len());
-        if let Some(s) = opts.sheet.filter(|s| *s >= count) {
-            return Err(ProjectError(format!("There's no sheet {}.", s + 1)));
-        }
+        let wanted = match &opts.sheets {
+            Some(r) => check_sheets(r, count)?,
+            None => 0..count,
+        };
         let backs_wanted = opts.sides != Sides::Fronts;
         let card_back = opts.back.as_ref().and_then(|b| b.image.as_ref());
         if backs_wanted && (opts.back.is_none() || (card_back.is_none() && !self.has_two_sided())) {
             return Err(ProjectError("Card backs are turned off.".into()));
         }
         let fronts = opts.sides != Sides::Backs;
+        let on_sheet = |s: usize| layout.cards_on_sheet(s, flat.len()).filter_map(|k| flat.get(k).copied()).collect::<Vec<usize>>();
+        // Only the cards on the sheets wanted, and a back face when its front's back prints.
+        let mut needed = vec![false; self.cards.len()];
+        for e in wanted.clone().flat_map(on_sheet) {
+            let face = if backs_wanted { self.back_face_of(e) } else { None };
+            for i in [fronts.then_some(e), face].into_iter().flatten() {
+                if let Some(n) = needed.get_mut(i) {
+                    *n = true;
+                }
+            }
+        }
         let mut prepared: Vec<PreparedImage> = Vec::new();
         let mut index_of: Vec<Option<usize>> = Vec::with_capacity(self.cards.len());
         for (i, c) in self.cards.iter().enumerate() {
             progress(i, self.cards.len());
-            // A back face prints when its front does, on the back.
-            let needed = match self.front_of(i) {
-                Some(f) => backs_wanted && self.cards.get(f).is_some_and(|f| f.copies > 0),
-                None => fronts && c.copies > 0,
-            };
-            if !needed {
+            if !needed.get(i).copied().unwrap_or(false) {
                 index_of.push(None);
                 continue;
             }
@@ -257,17 +360,12 @@ impl Project {
             _ => None,
         };
         progress(self.cards.len(), self.cards.len());
-        let wanted: Vec<usize> = match opts.sheet {
-            Some(s) => vec![s],
-            None => (0..count).collect(),
-        };
         let backs = opts.back.as_ref().filter(|_| backs_wanted).map(|b| BackPages {
             images: wanted
-                .iter()
-                .map(|&s| {
-                    layout
-                        .cards_on_sheet(s, flat.len())
-                        .filter_map(|k| flat.get(k).copied())
+                .clone()
+                .map(|s| {
+                    on_sheet(s)
+                        .into_iter()
                         .map(|e| match self.back_face_of(e) {
                             Some(face) => index_of.get(face).copied().flatten(),
                             None => card_back,
@@ -279,11 +377,10 @@ impl Project {
             nudge: b.nudge,
         });
         let sheets: Vec<Vec<SlotFill>> = wanted
-            .iter()
-            .map(|&s| {
-                layout
-                    .cards_on_sheet(s, flat.len())
-                    .filter_map(|k| flat.get(k).copied())
+            .clone()
+            .map(|s| {
+                on_sheet(s)
+                    .into_iter()
                     .map(|e| match index_of.get(e).copied().flatten() {
                         Some(i) => SlotFill::Image(i),
                         None => SlotFill::Missing(self.cards.get(e).map(|c| c.name.clone()).unwrap_or_default()),
@@ -297,7 +394,7 @@ impl Project {
             footer: true,
             sides: opts.sides,
             backs,
-            first_sheet: opts.sheet.unwrap_or(0),
+            first_sheet: wanted.start,
             total_sheets: count,
         };
         Ok(pdf::sheets_pdf(&layout, &prepared, &sheets, self.layout.printer_margin_mm, &pdf_opts))
@@ -338,6 +435,21 @@ impl Project {
         let paths = cutpaths::sheet_cut_paths(&layout, &slots, settings.passes, settings.overcut_mm);
         Ok(CutJob { paths, marks: Some(layout.marks), settings: settings.clone() })
     }
+}
+
+/// That `sheets` (0-based) are some of the `count` sheets there are.
+pub fn check_sheets(sheets: &Range<usize>, count: usize) -> Result<Range<usize>, ProjectError> {
+    if sheets.is_empty() {
+        return Err(ProjectError("Choose at least one sheet.".into()));
+    }
+    if sheets.end > count {
+        return Err(ProjectError(match (sheets.len(), count) {
+            (1, _) => format!("There's no sheet {}.", sheets.start + 1),
+            (_, 1) => "There's only 1 sheet.".to_owned(),
+            _ => format!("There are only {count} sheets."),
+        }));
+    }
+    Ok(sheets.clone())
 }
 
 /// The cut job for the calibration sheet: one pass of slits.
@@ -415,8 +527,8 @@ mod tests {
         let mut p = Project::default();
         p.cards.push(CardEntry { copies: 9, ..CardEntry::from_image(Path::new("/nope/missing.png")) });
         let back = Some(CardBack { image: Some(image), flip: Flip::SideToSide, nudge: (0.0, 0.0) });
-        let pdf = |sides, sheet, back: &Option<CardBack>| {
-            p.sheets_pdf("Deck", &SheetsOptions { sides, sheet, back: back.clone(), ..Default::default() }, |_, _| {})
+        let pdf = |sides, sheets, back: &Option<CardBack>| {
+            p.sheets_pdf("Deck", &SheetsOptions { sides, sheets, back: back.clone(), ..Default::default() }, |_, _| {})
         };
 
         let both = pdf(Sides::Both, None, &back).unwrap();
@@ -425,13 +537,14 @@ mod tests {
         assert!(text.contains("back of sheet 2 of 2") && text.contains("sheet 1 of 2"));
         assert_eq!(text.matches("/Subtype /Image").count(), 1, "one back image, shared");
         assert_eq!(pages(&pdf(Sides::Backs, None, &back).unwrap()), 2);
-        let one = pdf(Sides::Backs, Some(1), &back).unwrap();
+        let one = pdf(Sides::Backs, Some(1..2), &back).unwrap();
         assert_eq!(pages(&one), 1);
         assert!(String::from_utf8_lossy(&one).contains("back of sheet 2 of 2"), "numbered as in the whole deck");
-        assert_eq!(pages(&pdf(Sides::Fronts, Some(0), &None).unwrap()), 1);
+        assert_eq!(pages(&pdf(Sides::Fronts, Some(0..1), &None).unwrap()), 1);
 
         assert!(pdf(Sides::Backs, None, &None).unwrap_err().0.contains("turned off"));
-        assert!(pdf(Sides::Fronts, Some(2), &None).unwrap_err().0.contains("no sheet 3"));
+        assert!(pdf(Sides::Fronts, Some(2..3), &None).unwrap_err().0.contains("no sheet 3"));
+        assert!(pdf(Sides::Fronts, Some(1..3), &None).unwrap_err().0.contains("only 2 sheets"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -517,6 +630,82 @@ mod tests {
         let both_faces_apart = Project { two_sided_faces: false, ..p.clone() };
         assert!(both_faces_apart.sheets_pdf("Deck", &opts(Sides::Backs, None), |_, _| {}).unwrap_err().0.contains("turned off"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_range_of_sheets_prints_only_those_cards() {
+        let dir = std::env::temp_dir().join(format!("mtgpp-range-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Project::default();
+        let per = p.layout().unwrap().per_page() as u32;
+        for (n, shade) in [("a", 10), ("b", 20), ("c", 30), ("d", 40)] {
+            let path = dir.join(format!("{n}.png"));
+            image::RgbaImage::from_pixel(63, 88, image::Rgba([shade, 60, 30, 255])).save(&path).unwrap();
+            p.cards.push(CardEntry { copies: per, ..CardEntry::from_image(&path) });
+        }
+        let pdf = |sheets| p.sheets_pdf("Deck", &SheetsOptions { sheets, ..Default::default() }, |_, _| {}).unwrap();
+        let middle = pdf(Some(1..3));
+        let text = String::from_utf8_lossy(&middle);
+        assert_eq!(pages(&middle), 2);
+        assert!(text.contains("sheet 2 of 4") && text.contains("sheet 3 of 4") && !text.contains("sheet 1 of 4"));
+        assert_eq!(text.matches("/Subtype /Image").count(), 2, "only b and c are on sheets 2 and 3");
+        assert_eq!(pages(&pdf(None)), 4);
+        assert!(check_sheets(&Range { start: 2, end: 1 }, 4).unwrap_err().0.contains("at least one"));
+        assert!(check_sheets(&(0..2), 1).unwrap_err().0.contains("only 1 sheet"));
+        assert_eq!(sheets_label(&(8..15)), "sheets 9 to 15");
+        assert_eq!(sheets_label(&(2..3)), "sheet 3");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn progress_stays_with_sheets_that_print_the_same() {
+        let card = |n: &str, copies| CardEntry { copies, ..CardEntry::from_image(Path::new(&format!("/x/{n}.png"))) };
+        let per = Project::default().layout().unwrap().per_page() as u32;
+        // A sheet of a, a sheet of b, and two c.
+        let mut p = Project { cards: vec![card("a", per), card("b", per), card("c", 2)], ..Default::default() };
+        assert!(p.mark(0..3, |m| m.front = true));
+        assert!(p.mark(1..2, |m| m.cut = true));
+        assert!(!p.mark(1..2, |m| m.cut = true), "no change");
+        assert_eq!(p.marks(1), SheetMarks { front: true, back: false, cut: true });
+        assert_eq!(p.marks(7), SheetMarks::default());
+
+        // One more c lands on the last sheet: the first two still print the same.
+        let before = p.clone();
+        if let Some(c) = p.cards.get_mut(2) {
+            c.copies = 3;
+        }
+        p.edited_from(&before);
+        assert_eq!(p.progress.len(), 2);
+        assert!(p.marks(0).front && p.marks(1).cut && !p.marks(2).front);
+
+        // Another image for b changes its sheet.
+        let before = p.clone();
+        if let Some(b) = p.cards.get_mut(1) {
+            b.image = "/x/other.png".into();
+        }
+        p.edited_from(&before);
+        assert_eq!(p.progress, [SheetMarks { front: true, ..Default::default() }]);
+
+        // Undone: the sheets as they were get back what was done to them.
+        let mut undone = before.clone();
+        undone.carry_progress(&p);
+        assert_eq!(undone.progress, before.progress);
+
+        // A layout change starts every sheet again.
+        let before = p.clone();
+        p.layout.bleed_mm += 0.5;
+        p.edited_from(&before);
+        assert!(p.progress.is_empty());
+
+        // Saved with the project, and only when there's some.
+        assert!(!serde_json::to_string(&p).unwrap().contains("progress"));
+        p.mark(1..2, |m| m.back = true);
+        let text = serde_json::to_string(&p).unwrap();
+        assert!(text.contains(r#""progress":[{},{"back":true}]"#), "{text}");
+        let back: Project = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.marks(1), SheetMarks { back: true, ..Default::default() });
+        p.mark(0..2, |m| *m = SheetMarks::default());
+        assert!(p.progress.is_empty(), "nothing done is nothing saved");
     }
 
     #[test]

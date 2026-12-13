@@ -15,8 +15,45 @@ use crate::images;
 use crate::layout::{CARD_SIZES, LayoutSettings, Orientation, PAPER_SIZES};
 use crate::pdf::Flip;
 use crate::printing::{MEDIA_TYPES, PaperType, PrinterInfo, Quality};
+use crate::project::{SheetMarks, sheets_label};
 
 const LABEL_W: f32 = 92.0;
+/// The width of each tick box's column in the sheets list.
+const MARK_W: f32 = 44.0;
+
+/// Where one thing done to a sheet lives in [`SheetMarks`].
+type MarkField = fn(&mut SheetMarks) -> &mut bool;
+
+/// One thing done to a sheet, as a column of tick boxes.
+struct MarkColumn {
+    name: &'static str,
+    tip: &'static str,
+    field: MarkField,
+}
+
+fn front(m: &mut SheetMarks) -> &mut bool {
+    &mut m.front
+}
+
+fn back(m: &mut SheetMarks) -> &mut bool {
+    &mut m.back
+}
+
+fn cut(m: &mut SheetMarks) -> &mut bool {
+    &mut m.cut
+}
+
+/// A small tick box, filled when done.
+fn tick_box(ui: &mut Ui, rect: Rect, done: bool, hovered: bool, t: &Tokens) {
+    let b = Rect::from_center_size(rect.center(), vec2(16.0, 16.0));
+    let p = ui.painter();
+    if done {
+        p.rect_filled(b, 4.0, t.success);
+        craft_ui::icons::paint(ui, b.shrink(2.0), "check", t.text_on_accent);
+    } else {
+        p.rect_stroke(b, 4.0, Stroke::new(1.0, if hovered { t.text_muted } else { t.border }), egui::StrokeKind::Inside);
+    }
+}
 
 /// A labelled row: muted label on the left, the control on the right.
 fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
@@ -24,6 +61,15 @@ fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) 
         let (r, _) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, craft_ui::fonts::regular(type_size::BODY), t.text_muted);
         add(ui)
+    })
+    .inner
+}
+
+/// A drop-down at most `width` wide, its choice cut short to fit, so a long printer or paper
+/// name can't make the panel wider than the window.
+fn combo<R>(ui: &mut Ui, id: &str, text: impl Into<egui::WidgetText>, width: f32, add: impl FnOnce(&mut Ui) -> R) -> egui::Response {
+    ui.allocate_ui(vec2(width, ui.spacing().interact_size.y), |ui| {
+        egui::ComboBox::from_id_salt(id).selected_text(text).width(width).truncate().show_ui(ui, add).response
     })
     .inner
 }
@@ -87,7 +133,7 @@ fn paper_type(ui: &mut Ui, paper: &mut crate::printing::Paper, info: Option<&Res
     match info {
         Some(Ok(info)) if !info.paper_types.is_empty() => {
             row(ui, "Paper type", t, |ui| {
-                egui::ComboBox::from_id_salt("media").selected_text(paper.media_label()).width(170.0).show_ui(ui, |ui| {
+                combo(ui, "media", paper.media_label(), 170.0, |ui| {
                     let default = PaperType { key: String::new(), label: "Printer default".into() };
                     for pt in std::iter::once(&default).chain(info.paper_types.iter()) {
                         if ui.selectable_label(paper.media_type == pt.key, &pt.label).clicked() && paper.media_type != pt.key {
@@ -113,7 +159,7 @@ fn paper_type(ui: &mut Ui, paper: &mut crate::printing::Paper, info: Option<&Res
         }
         _ => {
             row(ui, "Paper type", t, |ui| {
-                egui::ComboBox::from_id_salt("media").selected_text(paper.media_label()).width(170.0).show_ui(ui, |ui| {
+                combo(ui, "media", paper.media_label(), 170.0, |ui| {
                     for (k, label) in MEDIA_TYPES {
                         if ui.selectable_label(paper.media_type == k, label).clicked() && paper.media_type != k {
                             paper.set_media_type(&PaperType { key: k.to_owned(), label: label.to_owned() });
@@ -447,12 +493,13 @@ impl App {
                     row(ui, "Printer", t, |ui| {
                         let default = p.default.as_deref().map_or("System default".to_owned(), |d| format!("System default ({d})"));
                         let current = if print.printer.is_empty() { default.clone() } else { print.printer.clone() };
-                        egui::ComboBox::from_id_salt("printer").selected_text(current).width(150.0).show_ui(ui, |ui| {
+                        combo(ui, "printer", current.clone(), 176.0, |ui| {
                             changed |= ui.selectable_value(&mut print.printer, String::new(), default).changed();
                             for n in &p.names {
                                 changed |= ui.selectable_value(&mut print.printer, n.clone(), n).changed();
                             }
-                        });
+                        })
+                        .on_hover_text(current);
                         refresh |= craft_ui::icon_button(ui, "rotate-cw", &Tip::new("Look for printers again"), false).clicked();
                     });
                     if p.names.is_empty() {
@@ -489,7 +536,7 @@ impl App {
             let names = print.paper_names();
             let mut switch_to: Option<String> = None;
             row(ui, "Paper", t, |ui| {
-                egui::ComboBox::from_id_salt("paper").selected_text(print.paper.name.as_str()).width(118.0).show_ui(ui, |ui| {
+                combo(ui, "paper", print.paper.name.as_str(), 118.0, |ui| {
                     for n in &names {
                         if ui.selectable_label(*n == print.paper.name, n).clicked() && *n != print.paper.name {
                             switch_to = Some(n.clone());
@@ -653,6 +700,123 @@ impl App {
             self.pending.push("print.refresh_info".into());
         }
         self.pending.extend(run.into_iter().map(Into::into));
+        self.sheets_section(ui, t, true);
+    }
+
+    /// Every sheet with what's been done to it (printed, back printed, cut), to see where a run
+    /// has got and pick it up again. Click a sheet to show it, a box to change it. With
+    /// `print`, a run of sheets to print, for after a jam or a break.
+    fn sheets_section(&mut self, ui: &mut Ui, t: &Tokens, print: bool) {
+        let two_sided = self.doc().is_some_and(|d| d.project.has_two_sided());
+        let backs_print = self.settings.print.prints_backs(two_sided);
+        let busy = self.jobs.is_running("Printing");
+        let Some(doc) = self.docs.get_mut(self.active) else { return };
+        let sheets = doc.sheets();
+        if sheets == 0 {
+            return;
+        }
+        let backs = backs_print || (0..sheets).any(|s| doc.project.marks(s).back);
+        let columns: Vec<MarkColumn> = [
+            MarkColumn { name: if backs { "Front" } else { "Printed" }, tip: "Sent to the printer", field: front },
+            MarkColumn { name: "Back", tip: "Its back sent to the printer", field: back },
+            MarkColumn { name: "Cut", tip: "Cut out on the cutter", field: cut },
+        ]
+        .into_iter()
+        .filter(|c| backs || c.name != "Back")
+        .collect();
+        let mut run: Option<&'static str> = None;
+        craft_ui::section(ui, "sheets", "Sheets", true, |ui| {
+            let width = ui.available_width();
+            let boxes_left = |r: Rect| r.right() - columns.len() as f32 * MARK_W;
+            let (head, _) = ui.allocate_exact_size(vec2(width, 16.0), Sense::hover());
+            for (i, c) in columns.iter().enumerate() {
+                let x = boxes_left(head) + (i as f32 + 0.5) * MARK_W;
+                ui.painter().text(
+                    pos2(x, head.center().y),
+                    Align2::CENTER_CENTER,
+                    c.name,
+                    craft_ui::fonts::regular(type_size::CAPTION),
+                    t.text_muted,
+                );
+            }
+            let mut toggled: Option<(usize, MarkField)> = None;
+            for s in 0..sheets {
+                let (rect, resp) = ui.allocate_exact_size(vec2(width, t.control_height()), Sense::click());
+                if doc.sheet == s {
+                    ui.painter().rect_filled(rect, 4.0, t.accent_soft);
+                } else if resp.hovered() {
+                    ui.painter().rect_filled(rect, 4.0, t.hover);
+                }
+                ui.painter().text(
+                    rect.left_center() + vec2(space::SM, 0.0),
+                    Align2::LEFT_CENTER,
+                    format!("Sheet {}", s + 1),
+                    craft_ui::fonts::regular(type_size::BODY),
+                    t.text,
+                );
+                let mut marks = doc.project.marks(s);
+                for (i, c) in columns.iter().enumerate() {
+                    let r = Rect::from_min_size(pos2(boxes_left(rect) + i as f32 * MARK_W, rect.top()), vec2(MARK_W, rect.height()));
+                    let b = ui.interact(r, ui.id().with(("mark", s, i)), Sense::click());
+                    tick_box(ui, r, *(c.field)(&mut marks), b.hovered(), t);
+                    if b.on_hover_text(c.tip).clicked() {
+                        toggled = Some((s, c.field));
+                    }
+                }
+                if resp.clicked() {
+                    doc.sheet = s;
+                }
+            }
+            if let Some((s, field)) = toggled {
+                doc.mark(s..s + 1, |m| {
+                    let f = field(m);
+                    *f = !*f;
+                });
+            }
+            note(ui, "Ticked as sheets go to the printer and the cutter, and saved with the project. Click a box to change it.", t);
+            if !print {
+                return;
+            }
+            ui.add_space(space::SM);
+            let r = doc.print_range();
+            let (mut from, mut to) = (r.start + 1, r.end);
+            row(ui, "Print sheets", t, |ui| {
+                let a = ui.add(egui::DragValue::new(&mut from).range(1..=sheets));
+                ui.label(RichText::new("to").color(t.text_muted));
+                let b = ui.add(egui::DragValue::new(&mut to).range(1..=sheets));
+                if a.changed() || b.changed() {
+                    // Keep the run the right way round, moving the other end along.
+                    if a.changed() {
+                        to = to.max(from);
+                    } else {
+                        from = from.min(to);
+                    }
+                    doc.range = Some(from - 1..to);
+                }
+                let rest = doc.rest(backs_print).filter(|rest| *rest != doc.print_range());
+                if let Some(rest) = rest
+                    && craft_ui::button(ui, "The rest", Variant::Ghost)
+                        .on_hover_text(format!("Pick up where you left off: {}", sheets_label(&rest)))
+                        .clicked()
+                {
+                    doc.range = Some(rest);
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
+                ui.add_enabled_ui(!busy, |ui| {
+                    if craft_ui::button_with_icon(ui, Some("printer"), "Fronts", Variant::Secondary).clicked() {
+                        run = Some("print.range");
+                    }
+                    if backs_print && craft_ui::button(ui, "Backs", Variant::Secondary).clicked() {
+                        run = Some("print.backs_range");
+                    }
+                });
+            });
+        });
+        if let Some(c) = run {
+            self.pending.push(c.into());
+        }
     }
 
     fn cut_panel(&mut self, ui: &mut Ui, t: &Tokens) {
@@ -798,35 +962,6 @@ impl App {
         if refresh {
             self.pending.push("cut.refresh".into());
         }
-        let Some(doc) = self.docs.get_mut(self.active) else { return };
-        let sheets = doc.sheets();
-        if sheets > 0 {
-            craft_ui::section(ui, "sheets", "Sheets", true, |ui| {
-                for s in 0..sheets {
-                    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), t.control_height()), Sense::click());
-                    if doc.sheet == s {
-                        ui.painter().rect_filled(rect, 4.0, t.accent_soft);
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(rect, 4.0, t.hover);
-                    }
-                    let font = craft_ui::fonts::regular(type_size::BODY);
-                    ui.painter().text(
-                        rect.left_center() + vec2(space::SM, 0.0),
-                        Align2::LEFT_CENTER,
-                        format!("Sheet {}", s + 1),
-                        font.clone(),
-                        t.text,
-                    );
-                    if doc.cut.contains(&s) {
-                        let r = Rect::from_center_size(rect.right_center() - vec2(60.0, 0.0), vec2(14.0, 14.0));
-                        craft_ui::icons::paint(ui, r, "check", t.success);
-                        ui.painter().text(r.right_center() + vec2(4.0, 0.0), Align2::LEFT_CENTER, "Cut", font, t.text_muted);
-                    }
-                    if resp.clicked() {
-                        doc.sheet = s;
-                    }
-                }
-            });
-        }
+        self.sheets_section(ui, t, false);
     }
 }

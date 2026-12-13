@@ -102,6 +102,9 @@ pub enum Msg {
         message: String,
         /// What to do next, as (button label, command): print the backs once the fronts are out.
         next: Option<(&'static str, &'static str)>,
+        /// Which side of which sheets (0-based) went to the printer.
+        sides: crate::pdf::Sides,
+        sheets: std::ops::Range<usize>,
     },
     CutterConnected(CutterInfo),
     /// The cutter wants the mat. `blank` for a test cut, which needs nothing printed.

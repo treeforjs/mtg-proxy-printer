@@ -1,5 +1,6 @@
 //! The command line: everything the app does, scriptable and testable without a window.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -29,12 +30,13 @@ Usage:
                                       printings for Moxfield, Archidekt and AetherHub,
                                       names for MTGGoldfish, TappedOut and Deckstats.
                                       Without OUT the list is printed
-  magiccraft pdf PROJECT OUT.pdf [--fronts]
+  magiccraft pdf PROJECT OUT.pdf [--fronts] [--sheets N|N-M]
                                       Write the print sheets, each followed by its
                                       back when card backs are on in the app
-  magiccraft print PROJECT [--backs] [--sheet N]
+  magiccraft print PROJECT [--backs] [--sheets N|N-M]
                                       Print the fronts at 100%, or with --backs the
-                                      backs, after turning the printed sheets over
+                                      backs, after turning the printed sheets over.
+                                      --sheets 9-15 prints sheets 9 to 15 only
   magiccraft color-test PROJECT OUT.pdf [--card N]
                                       Write one sheet of a card at different
                                       brightness and saturation, to pick a colour
@@ -195,25 +197,21 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             export_list(&p, format, out.as_deref())
         }
         "pdf" => {
-            let a = Args::parse(&rest, &[]);
+            let a = Args::parse(&rest, &["--sheet", "--sheets"]);
             a.unknown_flags(&["--fronts"])?;
             let p = Project::load(Path::new(a.arg(0, "the project")?)).map_err(|e| e.to_string())?;
             let out = PathBuf::from(a.arg(1, "the PDF to write")?);
             let sides = if a.flag("--fronts") { Sides::Fronts } else { Sides::Both };
-            let opts = Settings::load().print.sheets_options(sides, None, p.has_two_sided())?;
+            let opts = Settings::load().print.sheets_options(sides, sheets_arg(&a)?, p.has_two_sided())?;
             write_pdf(&p, &title_of(Path::new(a.arg(0, "")?)), &opts, &out)
         }
         "print" => {
-            let a = Args::parse(&rest, &["--sheet"]);
+            let a = Args::parse(&rest, &["--sheet", "--sheets"]);
             a.unknown_flags(&["--backs"])?;
             let path = Path::new(a.arg(0, "the project")?);
             let p = Project::load(path).map_err(|e| e.to_string())?;
-            let sheet = match a.value("--sheet") {
-                Some(n) => Some(sheet_number(n)?),
-                None => None,
-            };
             let sides = if a.flag("--backs") { Sides::Backs } else { Sides::Fronts };
-            print(&p, &title_of(path), sides, sheet)
+            print(&p, &title_of(path), sides, sheets_arg(&a)?)
         }
         "color-test" => {
             let a = Args::parse(&rest, &["--card"]);
@@ -534,12 +532,27 @@ fn sheet_number(s: &str) -> Result<usize, String> {
     s.parse::<usize>().ok().filter(|n| *n >= 1).map(|n| n - 1).ok_or_else(|| "--sheet takes a number, like --sheet 2".to_owned())
 }
 
+/// One sheet, "3", or a run of them, "9-15", counted from 1.
+fn sheet_range(s: &str) -> Result<Range<usize>, String> {
+    let n = |x: &str| x.trim().parse::<usize>().ok().filter(|n| *n >= 1);
+    let r = match s.split_once('-') {
+        Some((a, b)) => n(a).zip(n(b)).filter(|(a, b)| a <= b).map(|(a, b)| a - 1..b),
+        None => n(s).map(|a| a - 1..a),
+    };
+    r.ok_or_else(|| format!("--sheets takes a sheet, or the first and last of a run, like --sheets 3 or --sheets 9-15 (not {s})."))
+}
+
+/// The sheets asked for with --sheets (or --sheet), if any.
+fn sheets_arg(a: &Args) -> Result<Option<Range<usize>>, String> {
+    a.value("--sheets").or_else(|| a.value("--sheet")).map(sheet_range).transpose()
+}
+
 fn write_pdf(p: &Project, title: &str, opts: &SheetsOptions, out: &Path) -> Result<(), String> {
     let bytes = p.sheets_pdf(title, opts, |_, _| {}).map_err(|e| e.to_string())?;
     std::fs::write(out, bytes).map_err(|e| format!("Couldn't write {}: {e}", out.display()))?;
     let l = p.layout().map_err(|e| e.to_string())?;
-    let sheets = match opts.sheet {
-        Some(s) => format!("sheet {}", s + 1),
+    let sheets = match &opts.sheets {
+        Some(r) => project::sheets_label(r),
         None => plural(l.sheets_needed(p.total_cards()), "sheet"),
     };
     let what = match opts.sides {
@@ -560,9 +573,9 @@ fn write_pdf(p: &Project, title: &str, opts: &SheetsOptions, out: &Path) -> Resu
     Ok(())
 }
 
-fn print(p: &Project, title: &str, sides: Sides, sheet: Option<usize>) -> Result<(), String> {
+fn print(p: &Project, title: &str, sides: Sides, sheets: Option<Range<usize>>) -> Result<(), String> {
     let settings = Settings::load();
-    let opts = settings.print.sheets_options(sides, sheet, p.has_two_sided())?;
+    let opts = settings.print.sheets_options(sides, sheets.clone(), p.has_two_sided())?;
     let dir = std::env::temp_dir().join(format!("magiccraft-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let out = dir.join("sheets.pdf");
@@ -575,8 +588,9 @@ fn print(p: &Project, title: &str, sides: Sides, sheet: Option<usize>) -> Result
             pdf::Flip::SideToSide => "side to side",
             pdf::Flip::TopToBottom => "top to bottom",
         };
-        let again = match sheet {
-            Some(s) => format!(" --sheet {}", s + 1),
+        let again = match sheets {
+            Some(r) if r.len() == 1 => format!(" --sheets {}", r.end),
+            Some(r) => format!(" --sheets {}-{}", r.start + 1, r.end),
             None => String::new(),
         };
         println!("When it's dry, turn the paper over {turn}, load it again, and run: print PROJECT --backs{again}");
@@ -804,6 +818,18 @@ mod tests {
         assert!(a.flag("--dry-run"));
         assert!(a.unknown_flags(&["--dry-run"]).is_ok());
         assert!(a.unknown_flags(&[]).is_err());
+    }
+
+    #[test]
+    fn sheet_ranges_count_from_one() {
+        assert_eq!(sheet_range("3"), Ok(2..3));
+        assert_eq!(sheet_range("9-15"), Ok(8..15));
+        assert_eq!(sheet_range(" 9 - 9 "), Ok(8..9));
+        for bad in ["0", "15-9", "9-", "-3", "a", "1-0"] {
+            assert!(sheet_range(bad).is_err(), "{bad}");
+        }
+        let a = Args::parse(&s(&["p", "--sheet", "2"]), &["--sheet", "--sheets"]);
+        assert_eq!(sheets_arg(&a), Ok(Some(1..2)), "--sheet still works");
     }
 
     #[test]

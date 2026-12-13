@@ -51,6 +51,9 @@ out with rounded corners. No Silhouette Studio, no Windows.
   own, to print and cut with the next batch.
 - **Cut** each printed sheet on the Cameo over USB. The cutter finds the marks, cuts
   each card's rounded rectangle with a little overcut, and parks the blade.
+- **Keep track of a long run.** Each sheet is ticked as its front and back go to the
+  printer and as it comes off the cutter, and the ticks are saved with the project.
+  After a jam or a break, print just the sheets still to do, such as sheets 9 to 15.
 - **Calibrate** once with a printable target sheet. Five targets measure the
   printer's shift and any stretch from the paper feed, so cuts land on the card edges
   across the whole sheet.
@@ -266,7 +269,7 @@ sheet to change its copies or printing, replace its image or remove it.
   Epson's own driver doesn't report them. Sheets always print in colour, whatever
   the queue's default.
 - Load card stock and choose **Print sheets** (Ctrl+P), or *Print this sheet* from
-  the command palette.
+  the command palette. To print only some of the sheets, see *Sheets* below.
 - Sheets always print at 100%: never "fit to page", because scaling moves every cut.
 - Let the ink dry for a few minutes before cutting.
 
@@ -293,6 +296,20 @@ Backs are printed with the same bleed as the fronts, so a back that lands slight
 off still reaches the cut. If they're all off by the same amount, measure it and
 set **Nudge right** and **Nudge down**. Cut from the front, as usual. A saved PDF has
 each sheet's back right after it, for printing both sides some other way.
+
+**Sheets.** The **Sheets** section at the bottom of the Print and Cut panels lists
+every sheet with three boxes: **Front** and **Back** are ticked as each side goes to
+the printer, and **Cut** as the sheet comes off the cutter (one box, *Printed*, when
+nothing prints on the backs). The ticks are saved with the project, so a run of 15
+sheets can stop for the day and pick up where it left off. Click a sheet to show it,
+or a box to change it, say after a jam spoiled a sheet the app sent.
+
+To print some of the sheets, set **Print sheets** from and to, such as 9 to 15, and
+choose **Fronts** or **Backs**. **The rest** fills in the sheets still to do: from the
+first one whose front isn't printed (or, once every front is, whose back isn't) to
+the last. Printing a front again starts that sheet afresh, so its back and cut boxes
+clear. A sheet keeps its ticks while it prints the same: change a card on it, or the
+layout, and its ticks go.
 
 **Colour.** Inkjets on matte card stock usually print darker and duller than the
 screen. Under **Colour** in the Print panel, **Brightness**, **Contrast** and
@@ -387,7 +404,8 @@ cards to test those sizes.
   black square at the top left, square against the mat's grid corner.
 - Choose **Cut sheet 1**. When asked, load the mat with the button on the Cameo.
 - The cutter reads the marks, cuts the cards and parks the blade. Unload the mat,
-  load the next sheet, and repeat.
+  load the next sheet, and repeat. Each sheet cut is ticked under **Sheets**, and the
+  button moves on to the next one.
 
 **Blade starting points (AutoBlade).** Depth 7, force 30, speed 10 and 2 passes is
 a careful start for 65–80 lb (175–215 gsm) card stock. For heavier stock raise the
@@ -438,12 +456,13 @@ magiccraft add-tokens PROJECT       Add the tokens and emblems the cards make
 magiccraft export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
                                     Write the cards as a list for a deck site, or
                                     print it when there's no OUT
-magiccraft pdf PROJECT OUT.pdf [--fronts]
+magiccraft pdf PROJECT OUT.pdf [--fronts] [--sheets N|N-M]
                                     Write the print sheets, each followed by its
                                     back when card backs are on
-magiccraft print PROJECT [--backs] [--sheet N]
+magiccraft print PROJECT [--backs] [--sheets N|N-M]
                                     Print the fronts at 100%, or with --backs the
-                                    backs, after turning the printed sheets over
+                                    backs, after turning the printed sheets over.
+                                    --sheets 9-15 prints sheets 9 to 15 only
 magiccraft color-test PROJECT OUT.pdf [--card N]
                                     Write a colour test sheet of card N
 magiccraft papers [NAME] [--type [TYPE]]
@@ -478,7 +497,7 @@ magiccraft calibrate --reset        Forget the calibration
 ```
 
 `--svg` writes the cut paths over the marks, so you can check a job by eye before
-cutting.
+cutting. The command line doesn't tick sheets off in the project; the app does.
 
 ## Files
 

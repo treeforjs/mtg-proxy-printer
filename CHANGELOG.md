@@ -14,6 +14,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 
 ### Print
 
+- A Sheets section in the Print and Cut panels ticks off each sheet as its front and
+  back print and as it's cut, and saves the ticks with the project, so a long run can
+  pick up where it left off. Click a box to change it.
+- Print a run of sheets, such as 9 to 15 after a jam, with **Print sheets** from and
+  to, or `--sheets 9-15` on the command line (for `print` and `pdf`). **The rest**
+  fills in the sheets still to do.
 - Paper type lists the types the printer itself offers, read from CUPS: Epson's own
   paper types (which include the print quality) with its ESC/P-R driver, or the
   printer's IPP types when it's driverless. A paper set to a type the printer doesn't
@@ -26,6 +32,7 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   problems; `magiccraft papers --type` lists the printer's paper types and sets one.
 - The messages about missing CUPS and SANE tools name the package for each
   distribution.
+- A long printer or paper name no longer makes the Print panel wider than the window.
 
 ## 0.1.0 (2026-12-12)
 

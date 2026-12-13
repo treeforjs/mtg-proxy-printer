@@ -97,8 +97,13 @@ pub const COMMANDS: &[Command] = &[
     with_key(cmd("print.print", "Print sheets", "Print", Some("printer")), Modifiers::COMMAND, Key::P),
     cmd("print.refresh", "Look for printers again", "Print", Some("rotate-cw")),
     kw(cmd("print.sheet", "Print this sheet", "Print", Some("printer")), "one single current"),
+    kw(cmd("print.range", "Print the chosen sheets", "Print", Some("printer")), "some range from to rest again jam"),
     kw(cmd("print.backs", "Print card backs", "Print", Some("printer")), "back side duplex reverse"),
     kw(cmd("print.backs_sheet", "Print this sheet's back", "Print", Some("printer")), "back side duplex reverse one single current"),
+    kw(
+        cmd("print.backs_range", "Print the chosen sheets' backs", "Print", Some("printer")),
+        "back side duplex reverse some range from to rest again jam",
+    ),
     kw(cmd("print.color_test", "Print a colour test", "Print", Some("printer")), "color brightness contrast saturation calibrate dark"),
     kw(cmd("print.reset_color", "Reset brightness, contrast and saturation", "Print", Some("rotate-cw")), "color colour sliders"),
     kw(cmd("print.measure", "Measure colour with a scanner", "Print", Some("scan")), "color calibrate chart scanner lamp paper real cards"),
