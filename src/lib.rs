@@ -6,6 +6,7 @@ pub mod backalign;
 pub mod calibration;
 pub mod cli;
 pub mod colorcal;
+pub mod cost;
 pub mod cutpaths;
 pub mod cutter;
 pub mod deck;

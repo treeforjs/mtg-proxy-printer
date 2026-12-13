@@ -432,6 +432,11 @@ pub struct Client<H: Http> {
     last: Option<Instant>,
 }
 
+/// The standard card back, if it's been downloaded.
+pub fn cached_card_back() -> Option<PathBuf> {
+    paths::cache_dir().map(|d| d.join("scryfall").join(CARD_BACK_FILE)).filter(|p| p.is_file())
+}
+
 impl Client<UreqHttp> {
     pub fn new() -> Self {
         Self::with_http(UreqHttp::new(), API, paths::cache_dir().map(|d| d.join("scryfall")))

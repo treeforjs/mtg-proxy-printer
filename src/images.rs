@@ -402,6 +402,22 @@ pub fn pixel_size(path: &Path) -> Option<(u32, u32)> {
     image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()
 }
 
+/// How much ink a colour takes: its cyan, magenta and yellow once black stands in for what
+/// they have in common, plus that black. 0 for white, 1 for black or a mid grey's worth of
+/// each, up to 2 for a pure red, green or blue.
+pub fn pixel_ink(r: u8, g: u8, b: u8) -> f64 {
+    let (r, g, b) = (f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0);
+    let k = 1.0 - r.max(g).max(b);
+    (3.0 - r - g - b) - 2.0 * k
+}
+
+/// The ink an image takes, averaged over it (see [`pixel_ink`]); clear parts take none.
+pub fn ink_coverage(path: &Path) -> Result<f64, ImageError> {
+    let img = thumbnail(path, 96)?;
+    let n = img.pixels().len().max(1) as f64;
+    Ok(img.pixels().map(|p| pixel_ink(p[0], p[1], p[2]) * f64::from(p[3]) / 255.0).sum::<f64>() / n)
+}
+
 /// FNV-1a, for cache keys.
 pub fn fnv1a(data: &[u8], seed: u64) -> u64 {
     let mut h = seed ^ 0xcbf2_9ce4_8422_2325;

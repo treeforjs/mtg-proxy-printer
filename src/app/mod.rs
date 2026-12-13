@@ -14,6 +14,7 @@ mod search;
 mod setup;
 mod thumbs;
 
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -38,6 +39,8 @@ use thumbs::Thumbs;
 
 pub const APP_NAME: &str = "MagicCraft";
 const APP_ID: &str = "magiccraft";
+/// Stands for the standard card back before it's downloaded.
+const STANDARD_BACK: &str = "<standard card back>";
 const TOP_BAR_H: f32 = 48.0;
 const STATUS_H: f32 = 28.0;
 const INSPECTOR_W: f32 = 360.0;
@@ -111,6 +114,10 @@ pub struct App {
     back_test_nudge: Option<(f64, f64)>,
     previous_nudge: Option<(f64, f64)>,
     back_fit: Option<backalign::Fit>,
+    /// How much ink each image takes (see [`crate::images::ink_coverage`]), for what a run
+    /// costs, and the images already sent to be measured.
+    ink: HashMap<PathBuf, f64>,
+    ink_asked: HashSet<PathBuf>,
     pending: Vec<String>,
     screenshot: Option<Screenshot>,
     title: String,
@@ -213,6 +220,8 @@ impl App {
             back_test_nudge: None,
             previous_nudge: None,
             back_fit: None,
+            ink: HashMap::new(),
+            ink_asked: HashSet::new(),
             pending: Vec::new(),
             screenshot: std::env::var_os("MTGPP_SCREENSHOT").map(|p| Screenshot { path: p.into(), frame: 0, requested: false }),
             title: String::new(),
@@ -425,6 +434,47 @@ impl App {
         };
         let steps = setup::steps(&self.settings, &printer, &cutter, self.cutting());
         (!steps.iter().all(|s| s.done)).then_some(steps)
+    }
+
+    /// The card back's image, when card backs print: your own, or the standard one once
+    /// it's downloaded. Stands for the standard back until then.
+    fn back_image(&self) -> Option<PathBuf> {
+        let b = &self.settings.print.backs;
+        b.enabled.then(|| b.image.clone().or_else(scryfall::cached_card_back).unwrap_or_else(|| PathBuf::from(STANDARD_BACK)))
+    }
+
+    /// How many pages of solid ink the open project takes, once its images are measured.
+    fn ink_estimate(&self) -> Option<f64> {
+        let d = self.doc()?;
+        let back = self.back_image().and_then(|b| self.ink.get(&b).copied());
+        crate::cost::ink_pages(&d.project, &self.settings.print, |p| self.ink.get(p).copied(), back)
+    }
+
+    /// Measure the ink of the open project's images not measured yet, when the ink has a
+    /// price to estimate with.
+    fn measure_ink(&mut self, ctx: &egui::Context) {
+        if self.settings.print.ink.set_price <= 0.0 || self.jobs.is_running("Measuring ink") {
+            return;
+        }
+        let Some(d) = self.doc() else { return };
+        let wanted: Vec<PathBuf> = d.project.cards.iter().map(|c| c.image.clone()).chain(self.back_image()).collect();
+        let todo: Vec<PathBuf> = wanted.into_iter().filter(|p| !self.ink.contains_key(p) && !self.ink_asked.contains(p)).collect();
+        if todo.is_empty() {
+            return;
+        }
+        self.ink_asked.extend(todo.iter().cloned());
+        self.jobs.spawn(ctx, "Measuring ink", false, move |r| {
+            let mut found = Vec::new();
+            for p in todo {
+                // The standard back, downloaded now if it hasn't been.
+                let file = if p == Path::new(STANDARD_BACK) { scryfall::Client::new().card_back().ok() } else { Some(p.clone()) };
+                // A missing image prints as a pale placeholder.
+                let ink = file.and_then(|f| crate::images::ink_coverage(&f).ok()).unwrap_or(0.1);
+                found.push((p, ink));
+            }
+            r.send(Msg::InkMeasured(found));
+            Ok(())
+        });
     }
 
     /// Tick off a step of the setup checklist.
@@ -1463,6 +1513,13 @@ impl App {
                 Msg::Scanned { of, path } => self.scanned(ctx, of, path),
                 Msg::LampCalibrated { paper, map, report } => self.lamp_calibrated(&paper, *map, report, now),
                 Msg::Measured(m) => self.measured(*m),
+                Msg::InkMeasured(found) => {
+                    for (path, ink) in found {
+                        // The standard back is kept under its real name once it's downloaded.
+                        let path = if path == Path::new(STANDARD_BACK) { scryfall::cached_card_back().unwrap_or(path) } else { path };
+                        self.ink.insert(path, ink);
+                    }
+                }
                 Msg::ChartMade { record, paper, message } => {
                     self.chart_made(record, &paper, now);
                     self.toasts.push(Toast::success(message));

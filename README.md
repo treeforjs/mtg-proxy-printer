@@ -313,6 +313,10 @@ line warn about them too.
   driverless (IPP Everywhere) queue reports levels once something has printed;
   Epson's own driver doesn't report them. Sheets always print in colour, whatever
   the queue's default.
+- **Cost**: enter what a sheet of the paper costs, and what a set of ink costs with
+  the page yield on its box, to see what printing the project comes to, in all and a
+  card. The ink is an estimate from how much of each card image is coloured in
+  (backs included), measured in the background.
 - **Proxy mark**, under Sheet, puts a small white *PROXY* label at the bottom of
   every card: on its front, or on what prints behind it (its card back or back face),
   for groups that want proxies marked. It's saved with the project and shows on the

@@ -138,6 +138,8 @@ pub enum Msg {
         path: PathBuf,
     },
     Measured(Box<crate::colorcal::Measurement>),
+    /// How much ink images take, for what a run costs.
+    InkMeasured(Vec<(PathBuf, f64)>),
     /// The lamp calibrated from a blank sheet of the paper named, and what was found.
     LampCalibrated {
         paper: String,

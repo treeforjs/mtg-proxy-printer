@@ -37,6 +37,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - The Print panel warns when the printer margin is narrower than the printer can
   print, so registration marks would be cut off, and offers the printer's own margin.
   A driverless printer that says it has another paper size loaded gets a warning too.
+- What printing a project costs, in the Print panel's Cost section: from each paper's
+  price a sheet, and an ink estimate from the price and page yield of a set of ink
+  and how much of each card image is coloured in.
 - An optional proxy mark, under Sheet: a small *PROXY* label at the bottom of every
   card, on its front or on its back. It's saved with the project.
 - A back alignment test lines the card backs up with their fronts: print its front,

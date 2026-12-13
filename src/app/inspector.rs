@@ -177,6 +177,11 @@ fn paper_type(ui: &mut Ui, paper: &mut crate::printing::Paper, info: Option<&Res
     changed
 }
 
+/// A price, in your own money.
+fn price(v: &mut f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(v).range(0.0..=10_000.0).speed(0.01).min_decimals(2).max_decimals(2)
+}
+
 /// Where a slit crossed a ruler, or a cross landed on a grid.
 fn reading(v: &mut f64) -> egui::DragValue<'_> {
     egui::DragValue::new(v).range(-5.0..=5.0).speed(0.05).min_decimals(2).max_decimals(2)
@@ -588,6 +593,11 @@ impl App {
             .map(|d| (d.project.layout.printer_margin_mm, d.layout.as_ref().map_or("", |l| l.paper.cups_media)))
             .unwrap_or((0.0, ""));
         let mut use_margin: Option<f64> = None;
+        let ctx = ui.ctx().clone();
+        self.measure_ink(&ctx);
+        let measuring = self.jobs.is_running("Measuring ink");
+        let ink_pages = self.ink_estimate();
+        let cost = self.docs.get(self.active).and_then(|d| crate::cost::run_cost(&d.project, &self.settings.print, ink_pages));
         let print = &mut self.settings.print;
         let printer_before = print.printer.clone();
         let queue = if print.printer.is_empty() {
@@ -867,6 +877,36 @@ impl App {
                 }
             });
         }
+        craft_ui::section(ui, "cost", "Cost", false, |ui| {
+            row(ui, "Sheet price", t, |ui| {
+                changed |= ui.add(price(&mut print.paper.price)).on_hover_text(format!("What one sheet of {} costs.", print.paper.name)).changed();
+            });
+            row(ui, "Ink set price", t, |ui| {
+                changed |=
+                    ui.add(price(&mut print.ink.set_price)).on_hover_text("What a set of ink costs: a bottle or cartridge of each colour.").changed();
+            });
+            row(ui, "Set prints", t, |ui| {
+                changed |= ui
+                    .add(egui::DragValue::new(&mut print.ink.set_pages).range(0..=100_000).speed(10.0).suffix(" pages"))
+                    .on_hover_text("The page yield printed on the ink's box.")
+                    .changed();
+            });
+            match cost.and_then(|c| Some((c, c.describe()?))) {
+                Some((c, text)) => {
+                    let sheets = if c.sheets == 1 { "the 1 sheet".to_owned() } else { format!("all {} sheets", c.sheets) };
+                    note(ui, &format!("Printing {sheets}: {text}"), t);
+                    if c.ink.is_none() && print.ink.set_price > 0.0 && print.ink.set_pages > 0 {
+                        note(
+                            ui,
+                            if measuring { "Measuring how much ink the images take." } else { "The ink is estimated once the images are measured." },
+                            t,
+                        );
+                    }
+                }
+                None => note(ui, "Enter what a sheet of this paper and a set of ink cost to see what printing the project costs.", t),
+            }
+            note(ui, "The ink is an estimate from how much of each image is coloured in, at the yield on the box.", t);
+        });
         if changed {
             self.settings_touched(now);
         }

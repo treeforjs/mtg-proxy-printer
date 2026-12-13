@@ -133,6 +133,22 @@ pub struct Paper {
     /// The scanner's lamp, calibrated from a blank sheet of it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lamp: Option<crate::lamp::LampMap>,
+    /// What one sheet costs, in your own money; 0 when not known.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub price: f64,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// What the printer's ink costs: a set of bottles or cartridges, one of each colour, and the
+/// pages a set prints by the yield on its box. 0 when not known.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InkPrice {
+    pub set_price: f64,
+    pub set_pages: u32,
 }
 
 impl Default for Paper {
@@ -151,6 +167,7 @@ impl Paper {
             measured: None,
             chart: None,
             lamp: None,
+            price: 0.0,
         }
     }
 
@@ -177,11 +194,19 @@ pub struct PrintSettings {
     /// The other papers.
     pub papers: Vec<Paper>,
     pub backs: BackSettings,
+    pub ink: InkPrice,
 }
 
 impl Default for PrintSettings {
     fn default() -> Self {
-        Self { printer: String::new(), quality: Quality::High, paper: Paper::default(), papers: Vec::new(), backs: BackSettings::default() }
+        Self {
+            printer: String::new(),
+            quality: Quality::High,
+            paper: Paper::default(),
+            papers: Vec::new(),
+            backs: BackSettings::default(),
+            ink: InkPrice::default(),
+        }
     }
 }
 
@@ -195,6 +220,7 @@ struct PrintSettingsFile {
     paper: Option<Paper>,
     papers: Vec<Paper>,
     backs: BackSettings,
+    ink: InkPrice,
     media_type: Option<String>,
     color: Option<ColorAdjust>,
 }
@@ -210,7 +236,7 @@ impl From<PrintSettingsFile> for PrintSettings {
             p.color = f.color.unwrap_or_default();
             p
         });
-        Self { printer: f.printer, quality: f.quality, paper, papers: f.papers, backs: f.backs }
+        Self { printer: f.printer, quality: f.quality, paper, papers: f.papers, backs: f.backs, ink: f.ink }
     }
 }
 
