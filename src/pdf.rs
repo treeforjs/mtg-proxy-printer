@@ -60,6 +60,26 @@ pub struct BackPages {
     pub nudge: (f64, f64),
 }
 
+/// A small "PROXY" label on each card, so a proxy can't pass for the real card.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMark {
+    #[default]
+    Off,
+    /// At the bottom of each card's front.
+    Front,
+    /// At the bottom of whatever prints behind each card: its card back or back face.
+    Back,
+}
+
+impl ProxyMark {
+    pub const ALL: [ProxyMark; 3] = [ProxyMark::Off, ProxyMark::Front, ProxyMark::Back];
+
+    pub fn is_off(&self) -> bool {
+        *self == ProxyMark::Off
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PdfOptions {
     pub title: String,
@@ -72,11 +92,21 @@ pub struct PdfOptions {
     /// how many there are in all (0: as many as given).
     pub first_sheet: usize,
     pub total_sheets: usize,
+    pub proxy_mark: ProxyMark,
 }
 
 impl Default for PdfOptions {
     fn default() -> Self {
-        Self { title: "Card proxies".into(), cut_lines: false, footer: true, sides: Sides::Fronts, backs: None, first_sheet: 0, total_sheets: 0 }
+        Self {
+            title: "Card proxies".into(),
+            cut_lines: false,
+            footer: true,
+            sides: Sides::Fronts,
+            backs: None,
+            first_sheet: 0,
+            total_sheets: 0,
+            proxy_mark: ProxyMark::Off,
+        }
     }
 }
 
@@ -164,6 +194,18 @@ impl Canvas {
         self.c.begin_text();
         self.c.set_font(if bold { FONT_BOLD } else { FONT }, size as f32);
         self.c.next_line(Self::pt(x), Self::pt(self.page_h - baseline));
+        self.c.show(Str(&ascii(s)));
+        self.c.end_text();
+    }
+
+    /// Text turned half a turn about the point it starts from, centred on `x`: it reads the
+    /// right way up from the other end of the page. Its glyphs hang below `baseline`.
+    fn text_upside_down(&mut self, x: f64, baseline: f64, size: f64, s: &str, bold: bool) {
+        let start = x + text_width_mm(s, size) / 2.0;
+        self.c.set_fill_gray(0.0);
+        self.c.begin_text();
+        self.c.set_font(if bold { FONT_BOLD } else { FONT }, size as f32);
+        self.c.set_text_matrix([-1.0, 0.0, 0.0, -1.0, Self::pt(start), Self::pt(self.page_h - baseline)]);
         self.c.show(Str(&ascii(s)));
         self.c.end_text();
     }
@@ -271,14 +313,38 @@ fn draw_marks(cv: &mut Canvas, layout: &PageLayout) {
 pub fn back_place(layout: &PageLayout, index: usize, flip: Flip, nudge: (f64, f64)) -> Option<(Rect, Rect)> {
     let slot = layout.slots.get(index)?;
     let cell = print_cell(layout, index)?;
-    let turn = |r: Rect| {
-        let r = match flip {
-            Flip::SideToSide => Rect::new(layout.width - r.x - r.w, r.y, r.w, r.h),
-            Flip::TopToBottom => Rect::new(r.x, layout.height - r.y - r.h, r.w, r.h),
-        };
-        Rect::new(r.x + nudge.0, r.y + nudge.1, r.w, r.h)
+    Some((turn_rect(layout, slot.bleed, flip, nudge), turn_rect(layout, cell, flip, nudge)))
+}
+
+/// Where a rectangle on the front of a sheet is on its back, moved by `nudge`.
+fn turn_rect(layout: &PageLayout, r: Rect, flip: Flip, nudge: (f64, f64)) -> Rect {
+    let r = match flip {
+        Flip::SideToSide => Rect::new(layout.width - r.x - r.w, r.y, r.w, r.h),
+        Flip::TopToBottom => Rect::new(r.x, layout.height - r.y - r.h, r.w, r.h),
     };
-    Some((turn(slot.bleed), turn(cell)))
+    Rect::new(r.x + nudge.0, r.y + nudge.1, r.w, r.h)
+}
+
+/// What a proxy mark says.
+pub const PROXY_MARK_TEXT: &str = "PROXY";
+/// The proxy mark's height, and how far it sits above the bottom of the card.
+pub const PROXY_MARK_H_MM: f64 = 2.6;
+pub const PROXY_MARK_INSET_MM: f64 = 1.3;
+
+/// The proxy mark: a small white label at the bottom of `trim`, a card's trim. `upside_down`
+/// for a card turned half a turn on the page, whose bottom is at the top.
+fn draw_proxy_mark(cv: &mut Canvas, trim: Rect, upside_down: bool) {
+    let size = 5.5;
+    let w = text_width_mm(PROXY_MARK_TEXT, size) + 2.0;
+    let cx = trim.x + trim.w / 2.0;
+    let y = if upside_down { trim.y + PROXY_MARK_INSET_MM } else { trim.y2() - PROXY_MARK_INSET_MM - PROXY_MARK_H_MM };
+    let label = Rect::new(cx - w / 2.0, y, w, PROXY_MARK_H_MM);
+    cv.fill_rects(&[label], 1.0);
+    if upside_down {
+        cv.text_upside_down(cx, label.y + 0.75, size, PROXY_MARK_TEXT, true);
+    } else {
+        cv.text(cx, label.y2() - 0.75, size, PROXY_MARK_TEXT, Align::Centre, true);
+    }
 }
 
 /// A small line of text in the bottom margin, right-aligned, if it clears the cards, whose
@@ -340,6 +406,9 @@ fn back_page(
         let Some((dest, clip)) = back_place(layout, j, flip, nudge) else { continue };
         let name = format!("Im{i}");
         cv.image(Name(name.as_bytes()), dest, clip, flip == Flip::TopToBottom);
+        if let (ProxyMark::Back, Some(slot)) = (opts.proxy_mark, layout.slots.get(j)) {
+            draw_proxy_mark(&mut cv, turn_rect(layout, slot.trim, flip, nudge), flip == Flip::TopToBottom);
+        }
         lowest = lowest.max(dest.y2());
         if !used.iter().any(|(n, _)| *n == name) {
             used.push((name, r));
@@ -376,6 +445,9 @@ fn front_page(
                         used.push((name.clone(), *r));
                     }
                     cv.image(Name(name.as_bytes()), slot.bleed, cell, false);
+                    if opts.proxy_mark == ProxyMark::Front {
+                        draw_proxy_mark(&mut cv, slot.trim, false);
+                    }
                 }
                 SlotFill::Labelled(i, line1, line2) => {
                     let Some(r) = refs.get(*i) else { continue };
@@ -621,6 +693,23 @@ mod tests {
         let l = compute_layout(&LayoutSettings::default()).unwrap();
         let pdf = calibration_pdf(&l, 3.0);
         assert!(String::from_utf8_lossy(&pdf).contains("/Count 1"));
+    }
+
+    #[test]
+    fn proxy_marks_go_on_the_side_chosen() {
+        let l = compute_layout(&LayoutSettings::default()).unwrap();
+        let sheets = vec![vec![SlotFill::Image(0); 2]];
+        let backs = BackPages { images: vec![vec![Some(0), Some(0)]], flip: Flip::TopToBottom, nudge: (0.0, 0.0) };
+        // How many marks, and how many are turned to read from the other end of the page.
+        let marks = |proxy_mark| {
+            let opts = PdfOptions { sides: Sides::Both, backs: Some(backs.clone()), proxy_mark, ..Default::default() };
+            let text = String::from_utf8_lossy(&sheets_pdf(&l, &[tiny_jpeg()], &sheets, 3.0, &opts)).into_owned();
+            (text.matches("(PROXY)").count(), text.matches(" Tm").count())
+        };
+        assert_eq!(marks(ProxyMark::Off), (0, 0));
+        assert_eq!(marks(ProxyMark::Front), (2, 0));
+        // Backs turned top to bottom are upside down on the page, and so are their marks.
+        assert_eq!(marks(ProxyMark::Back), (2, 2));
     }
 
     #[test]

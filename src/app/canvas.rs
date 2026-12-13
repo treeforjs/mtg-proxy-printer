@@ -117,6 +117,9 @@ pub fn show(ui: &mut Ui, doc: &Doc, thumbs: &mut Thumbs, mode: Mode, cut: &CutSe
                 };
                 let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 painter.with_clip_rect(trim.intersect(full)).image(texture.id(), dest, uv, Color32::WHITE);
+                if doc.project.proxy_mark == crate::pdf::ProxyMark::Front {
+                    draw_proxy_mark(&painter, trim, scale);
+                }
             }
             Thumb::Loading => {
                 painter.rect_filled(trim, CornerRadius::same(corner), t.hover);
@@ -184,6 +187,19 @@ pub fn show(ui: &mut Ui, doc: &Doc, thumbs: &mut Thumbs, mode: Mode, cut: &CutSe
         action_bar(ui, doc, e, card_rect, full, t, &mut actions);
     }
     actions
+}
+
+/// The proxy mark, as the PDF draws it: a small white label at the bottom of the card.
+fn draw_proxy_mark(p: &egui::Painter, trim: Rect, scale: f32) {
+    use crate::pdf::{PROXY_MARK_H_MM, PROXY_MARK_INSET_MM, PROXY_MARK_TEXT};
+    // 5.5 point type, in millimetres, at the canvas's scale.
+    let size = (5.5 * 25.4 / 72.0 * scale).max(4.0);
+    let galley = p.layout_no_wrap(PROXY_MARK_TEXT.to_owned(), craft_ui::fonts::semibold(p.ctx(), size), Color32::BLACK);
+    let (h, w) = (PROXY_MARK_H_MM as f32 * scale, galley.size().x + 2.0 * scale);
+    let bottom = trim.bottom() - PROXY_MARK_INSET_MM as f32 * scale;
+    let label = Rect::from_min_max(pos2(trim.center().x - w / 2.0, bottom - h), pos2(trim.center().x + w / 2.0, bottom));
+    p.rect_filled(label, 0.0, Color32::WHITE);
+    p.galley(label.center() - galley.size() / 2.0, galley, Color32::BLACK);
 }
 
 fn draw_name(p: &egui::Painter, r: Rect, name: &str, note: Option<&str>, t: &Tokens) {

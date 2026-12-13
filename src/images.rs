@@ -390,9 +390,10 @@ pub fn load(path: &Path) -> Result<RgbaImage, ImageError> {
 pub const LOW_DPI: f64 = 200.0;
 
 /// An image's dots per inch printed at `card` (width, height in mm): the lesser of across
-/// and down.
+/// and down. An image with bleed of its own spreads over the bleed too.
 pub fn print_dpi((w, h): (u32, u32), card: (f64, f64)) -> f64 {
-    let per_inch = |px: u32, mm: f64| f64::from(px) / (mm / 25.4);
+    let extra = if has_source_bleed(w, h, card.0, card.1) { 2.0 * SOURCE_BLEED_MM } else { 0.0 };
+    let per_inch = |px: u32, mm: f64| f64::from(px) / ((mm + extra) / 25.4);
     per_inch(w, card.0).min(per_inch(h, card.1))
 }
 

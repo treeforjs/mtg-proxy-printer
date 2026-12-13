@@ -14,7 +14,7 @@ use crate::cutpaths::{self, Correction};
 use crate::cutter::gpgl::Mat;
 use crate::images;
 use crate::layout::{CARD_SIZES, LayoutSettings, Orientation, PAPER_SIZES};
-use crate::pdf::Flip;
+use crate::pdf::{Flip, ProxyMark};
 use crate::printing::{MEDIA_TYPES, PaperType, PrinterInfo, Quality};
 use crate::project::{SheetMarks, sheets_label};
 
@@ -483,6 +483,8 @@ impl App {
         let mut l: LayoutSettings = doc.project.layout.clone();
         let mut cut_lines = doc.project.cut_lines;
         let mut two_sided = doc.project.two_sided_faces;
+        let mut proxy_mark = doc.project.proxy_mark;
+        let backs_print = self.settings.print.prints_backs(doc.project.has_two_sided());
         craft_ui::section(ui, "sheet", "Sheet", true, |ui| {
             row(ui, "Paper", t, |ui| {
                 let current = PAPER_SIZES.iter().find(|p| p.key == l.paper).map_or("Choose", |p| p.label);
@@ -514,6 +516,18 @@ impl App {
             ui.checkbox(&mut two_sided, "Double-faced cards on both sides").on_hover_text(
                 "Print each double-faced card's back face behind its front, on the back of the sheet, so the proxy turns over like the card. Off: each face is a card of its own.",
             );
+            row(ui, "Proxy mark", t, |ui| {
+                let mut i = ProxyMark::ALL.iter().position(|m| *m == proxy_mark).unwrap_or(0);
+                if craft_ui::segmented(ui, &mut i, &["Off", "Front", "Back"])
+                    .on_hover_text("A small PROXY label at the bottom of every card, on its front or on what prints behind it.")
+                    .changed()
+                {
+                    proxy_mark = ProxyMark::ALL.get(i).copied().unwrap_or_default();
+                }
+            });
+            if proxy_mark == ProxyMark::Back && !backs_print {
+                note(ui, "Nothing prints on the backs, so there's no mark. Turn on card backs, or put the mark on the front.", t);
+            }
         });
         craft_ui::section(ui, "marks", "Registration marks", false, |ui| {
             note(ui, "The cutter's sensor finds these marks to line its cuts up with the print.", t);
@@ -534,11 +548,16 @@ impl App {
                 None => "The edge your printer can't print on.".to_owned(),
             });
         });
-        if l != doc.project.layout || cut_lines != doc.project.cut_lines || two_sided != doc.project.two_sided_faces {
+        if l != doc.project.layout
+            || cut_lines != doc.project.cut_lines
+            || two_sided != doc.project.two_sided_faces
+            || proxy_mark != doc.project.proxy_mark
+        {
             doc.edit_keyed("layout", now, |p| {
                 p.layout = l;
                 p.cut_lines = cut_lines;
                 p.two_sided_faces = two_sided;
+                p.proxy_mark = proxy_mark;
             });
         }
         match &doc.layout {

@@ -313,6 +313,10 @@ line warn about them too.
   driverless (IPP Everywhere) queue reports levels once something has printed;
   Epson's own driver doesn't report them. Sheets always print in colour, whatever
   the queue's default.
+- **Proxy mark**, under Sheet, puts a small white *PROXY* label at the bottom of
+  every card: on its front, or on what prints behind it (its card back or back face),
+  for groups that want proxies marked. It's saved with the project and shows on the
+  sheet.
 - Load card stock and choose **Print sheets** (Ctrl+P), or *Print this sheet* from
   the command palette. To print only some of the sheets, see *Sheets* below.
 - Sheets always print at 100%: never "fit to page", because scaling moves every cut.

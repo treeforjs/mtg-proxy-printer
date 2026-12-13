@@ -11,7 +11,7 @@ use crate::cutter::CutJob;
 use crate::cutter::gpgl::CutSettings;
 use crate::images::{self, ColorAdjust, PreparedImage};
 use crate::layout::{LayoutError, LayoutSettings, PageLayout, compute_layout};
-use crate::pdf::{self, BackPages, Flip, PdfOptions, Sides, SlotFill};
+use crate::pdf::{self, BackPages, Flip, PdfOptions, ProxyMark, Sides, SlotFill};
 
 pub const EXTENSION: &str = "mtgproxy";
 const FORMAT: u32 = 1;
@@ -69,6 +69,9 @@ pub struct Project {
     /// projects saved before it existed, so their sheets don't change.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub two_sided_faces: bool,
+    /// A small "PROXY" label on every card, on its front or its back.
+    #[serde(default, skip_serializing_if = "ProxyMark::is_off")]
+    pub proxy_mark: ProxyMark,
     /// How far each sheet has got (by sheet, 0-based), so a run can be picked up where it
     /// stopped. Sheets past the end have nothing done.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -77,7 +80,15 @@ pub struct Project {
 
 impl Default for Project {
     fn default() -> Self {
-        Self { format: FORMAT, cards: Vec::new(), layout: LayoutSettings::default(), cut_lines: false, two_sided_faces: true, progress: Vec::new() }
+        Self {
+            format: FORMAT,
+            cards: Vec::new(),
+            layout: LayoutSettings::default(),
+            cut_lines: false,
+            two_sided_faces: true,
+            proxy_mark: ProxyMark::Off,
+            progress: Vec::new(),
+        }
     }
 }
 
@@ -472,6 +483,7 @@ impl Project {
             backs,
             first_sheet: wanted.start,
             total_sheets: count,
+            proxy_mark: self.proxy_mark,
         };
         Ok(pdf::sheets_pdf(&layout, &prepared, &sheets, self.layout.printer_margin_mm, &pdf_opts))
     }
@@ -575,6 +587,11 @@ mod tests {
         p.save(&file).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("\"img/x.png\"") && text.contains("\"/elsewhere/y.png\""));
+        assert!(!text.contains("proxy_mark"), "left out while off");
+        assert_eq!(Project::load(&file).unwrap(), p);
+        p.proxy_mark = ProxyMark::Back;
+        p.save(&file).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains("\"proxy_mark\": \"back\""));
         assert_eq!(Project::load(&file).unwrap(), p);
         let _ = std::fs::remove_dir_all(dir);
     }
