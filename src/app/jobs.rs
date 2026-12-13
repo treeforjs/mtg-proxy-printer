@@ -21,6 +21,7 @@ pub enum DialogPurpose {
     ReplaceImage { doc: u64, entry: usize },
     SavePdf { doc: u64 },
     SaveCalibrationPdf { doc: u64 },
+    SaveBackTestPdf,
     BackImage,
     SaveList { doc: u64, format: crate::export::ListFormat },
     SaveChartPdf,

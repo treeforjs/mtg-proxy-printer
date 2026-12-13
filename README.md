@@ -325,9 +325,23 @@ its front. Even with card backs turned off, those back faces still print with
 as a card of its own, for sleeves with opaque backs.
 
 Backs are printed with the same bleed as the fronts, so a back that lands slightly
-off still reaches the cut. If they're all off by the same amount, measure it and
-set **Nudge right** and **Nudge down**. Cut from the front, as usual. A saved PDF has
-each sheet's back right after it, for printing both sides some other way.
+off still reaches the cut. Cut from the front, as usual. A saved PDF has each sheet's
+back right after it, for printing both sides some other way.
+
+**Lining up the backs.** Few printers put the second side exactly behind the first.
+To measure yours, open **Back alignment** in the Print panel (it shows while backs
+print), on the paper you print cards on:
+
+1. Choose **Front** to print the test's front: a numbered cross near each corner.
+2. Turn the sheet over the same way as for card backs, put it back in the tray, and
+   choose **Back**. A small grid prints where each cross should be behind it.
+3. Hold the sheet up to a bright light, or push a pin through the middle of each
+   cross, and read where it lands on the grid behind it. Right and down are positive,
+   and the small squares are 0.5 mm.
+4. Enter the four readings and choose **Apply readings**. The app sets **Nudge
+   right** and **Nudge down** under Card backs, and warns if the crosses disagree by
+   more than a nudge can fix, as when the paper goes in at an angle. **Undo** in the
+   message puts the old nudge back. Print the test again to check it.
 
 **Sheets.** The **Sheets** section at the bottom of the Print and Cut panels lists
 every sheet with three boxes: **Front** and **Back** are ticked as each side goes to
@@ -527,6 +541,12 @@ magiccraft cut-calibration [--paper letter|a4|legal] [--dry-run]
 magiccraft calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
                                     Enter the readings at targets 1 to 5
 magiccraft calibrate --reset        Forget the calibration
+magiccraft back-test-pdf OUT.pdf [--paper letter|a4|legal]
+                                    The back alignment test: print page 1, turn
+                                    the sheet over as for card backs, print page 2
+magiccraft align-backs X,Y X,Y X,Y X,Y
+                                    Enter where the crosses landed on grids 1 to 4
+                                    to set the nudge
 ```
 
 `--svg` writes the cut paths over the marks, so you can check a job by eye before

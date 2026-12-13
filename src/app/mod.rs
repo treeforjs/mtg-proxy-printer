@@ -29,7 +29,7 @@ use crate::pdf::{Flip, Sides};
 use crate::printing::{self, Printers};
 use crate::project::{self, CardEntry, Project, SheetMarks};
 use crate::settings::Settings;
-use crate::{calibration, deck, import, pdf, scryfall};
+use crate::{backalign, calibration, deck, import, pdf, scryfall};
 use commands::{COMMANDS, Mode};
 use doc::Doc;
 use jobs::{DialogPurpose, Jobs, Msg};
@@ -104,6 +104,12 @@ pub struct App {
     readings: [(f64, f64); 5],
     previous_correction: Option<Correction>,
     last_fit: Option<calibration::Fit>,
+    /// Where each cross of the back alignment test landed on its grid, (right, down).
+    back_readings: [(f64, f64); 4],
+    /// The nudge the test's back was printed with, which its readings are measured from.
+    back_test_nudge: Option<(f64, f64)>,
+    previous_nudge: Option<(f64, f64)>,
+    back_fit: Option<backalign::Fit>,
     pending: Vec<String>,
     screenshot: Option<Screenshot>,
     title: String,
@@ -202,6 +208,10 @@ impl App {
             readings: [(0.0, 0.0); 5],
             previous_correction: None,
             last_fit: None,
+            back_readings: [(0.0, 0.0); 4],
+            back_test_nudge: None,
+            previous_nudge: None,
+            back_fit: None,
             pending: Vec::new(),
             screenshot: std::env::var_os("MTGPP_SCREENSHOT").map(|p| Screenshot { path: p.into(), frame: 0, requested: false }),
             title: String::new(),
@@ -693,6 +703,46 @@ impl App {
                 });
             }
             "cut.calibration_print" => self.print_calibration(ctx),
+            "print.back_test_front" => self.print_back_test(ctx, Sides::Fronts),
+            "print.back_test_back" => self.print_back_test(ctx, Sides::Backs),
+            "print.back_test_pdf" => {
+                self.jobs.dialog(ctx, DialogPurpose::SaveBackTestPdf, || {
+                    rfd::FileDialog::new()
+                        .set_title("Save back alignment test")
+                        .set_file_name("back alignment test.pdf")
+                        .add_filter("PDF", &["pdf"])
+                        .save_file()
+                        .into_iter()
+                        .collect()
+                });
+            }
+            "print.apply_back_readings" => {
+                let b = &self.settings.print.backs;
+                let current = (b.nudge_x_mm, b.nudge_y_mm);
+                match backalign::fit(self.back_test_nudge.unwrap_or(current), &self.back_readings) {
+                    Ok(fit) => {
+                        self.previous_nudge = Some(current);
+                        let b = &mut self.settings.print.backs;
+                        (b.nudge_x_mm, b.nudge_y_mm) = fit.nudge;
+                        self.back_readings = [(0.0, 0.0); 4];
+                        // Another round of readings would be measured from a new test.
+                        self.back_test_nudge = None;
+                        self.back_fit = Some(fit);
+                        self.settings_touched(now);
+                        let toast = Toast::info(format!("Backs now move {}.", backalign::describe(fit.nudge)));
+                        self.toasts.push(toast.with_action("Undo", "print.undo_back_readings"));
+                    }
+                    Err(e) => self.toasts.push(Toast::error(e)),
+                }
+            }
+            "print.undo_back_readings" => {
+                if let Some(n) = self.previous_nudge.take() {
+                    let b = &mut self.settings.print.backs;
+                    (b.nudge_x_mm, b.nudge_y_mm) = n;
+                    self.back_fit = None;
+                    self.settings_touched(now);
+                }
+            }
             "cut.apply_readings" => {
                 let current = self.settings.cut.correction();
                 let fit = self.calibration_layout().and_then(|l| calibration::fit_readings(&l, &current, &self.readings));
@@ -1091,6 +1141,36 @@ impl App {
         });
     }
 
+    /// The layout, turn and nudge of the back alignment test, and the printer margin.
+    fn back_test(&self) -> Result<(PageLayout, Flip, (f64, f64), f64), String> {
+        let b = &self.settings.print.backs;
+        let margin = self.docs.get(self.active).map_or(3.0, |d| d.project.layout.printer_margin_mm);
+        Ok((self.calibration_layout()?, b.flip, (b.nudge_x_mm, b.nudge_y_mm), margin))
+    }
+
+    /// One side of the back alignment test. The back remembers the nudge it was printed with,
+    /// which its readings are measured from.
+    fn print_back_test(&mut self, ctx: &egui::Context, sides: Sides) {
+        let (layout, flip, nudge, margin) = match self.back_test() {
+            Ok(t) => t,
+            Err(e) => return self.toasts.push(Toast::error(e)),
+        };
+        if sides == Sides::Backs {
+            self.back_test_nudge = Some(nudge);
+        }
+        let print = self.settings.print.clone();
+        self.jobs.spawn(ctx, "Printing", false, move |r| {
+            let (name, message) = match sides {
+                Sides::Backs => ("back test back", "Sent the back of the alignment test to the printer"),
+                _ => ("back test front", "Sent the front of the alignment test to the printer"),
+            };
+            let path = temp_pdf(name, &pdf::back_test_pdf(&layout, flip, nudge, margin, sides))?;
+            let job = printing::print_pdf(&path, &print, layout.paper.cups_media, "Back alignment test", 1).map_err(|e| e.to_string())?;
+            r.send(Msg::Saved { message: format!("{message} (job {job}).") });
+            Ok(())
+        });
+    }
+
     fn cut(&mut self, ctx: &egui::Context, kind: CutKind) {
         if self.cutting() {
             return;
@@ -1372,6 +1452,23 @@ impl App {
                 self.settings.print.backs.image = Some(first);
                 self.settings.print.backs.enabled = true;
                 self.settings_touched(ctx.input(|i| i.time));
+            }
+            DialogPurpose::SaveBackTestPdf => {
+                let (layout, flip, nudge, margin) = match self.back_test() {
+                    Ok(t) => t,
+                    Err(e) => return self.toasts.push(Toast::error(e)),
+                };
+                let path = if first.extension().is_some() { first } else { first.with_extension("pdf") };
+                match std::fs::write(&path, pdf::back_test_pdf(&layout, flip, nudge, margin, Sides::Both)) {
+                    Ok(()) => {
+                        self.back_test_nudge = Some(nudge);
+                        self.toasts.push(Toast::success(format!(
+                            "Saved {}. Print its first page at 100% (actual size), then the second on the back.",
+                            file_name(&path)
+                        )));
+                    }
+                    Err(e) => self.toasts.push(Toast::error(format!("Couldn't save {}: {e}", path.display()))),
+                }
             }
             DialogPurpose::SaveCalibrationPdf { .. } => {
                 let layout = match self.calibration_layout() {
@@ -1793,9 +1890,11 @@ impl App {
                     self.measure_scans(ctx, chart, parts.next());
                 }
             }
-            // Calibration readings, "X,Y" per target separated by spaces.
-            if let Ok(r) = std::env::var("MTGPP_READINGS") {
-                for (slot, pair) in self.readings.iter_mut().zip(r.split_whitespace()) {
+            // Calibration readings, "X,Y" per target separated by spaces, and the same for the
+            // back alignment test.
+            for (var, slots) in [("MTGPP_READINGS", &mut self.readings[..]), ("MTGPP_BACK_READINGS", &mut self.back_readings[..])] {
+                let Ok(r) = std::env::var(var) else { continue };
+                for (slot, pair) in slots.iter_mut().zip(r.split_whitespace()) {
                     if let Some((x, y)) = pair.split_once(',') {
                         *slot = (x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
                     }

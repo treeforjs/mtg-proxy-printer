@@ -35,6 +35,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - The Print panel warns when the printer margin is narrower than the printer can
   print, so registration marks would be cut off, and offers the printer's own margin.
   A driverless printer that says it has another paper size loaded gets a warning too.
+- A back alignment test lines the card backs up with their fronts: print its front,
+  turn the sheet over, print its back, and read where each cross on the front lands
+  on the grid behind it. **Apply readings** sets the nudge, and warns when the paper
+  went in at an angle. On the command line: `back-test-pdf` and `align-backs`.
 - `magiccraft devices` shows each printer's paper types, quality levels, ink, margin,
   loaded paper and problems; `magiccraft papers --type` lists the printer's paper types and sets one.
 - The messages about missing CUPS and SANE tools name the package for each

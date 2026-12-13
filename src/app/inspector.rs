@@ -8,6 +8,7 @@ use craft_ui::{EmptyState, Tip, Tokens, Variant};
 use super::App;
 use super::commands::Mode;
 use super::thumbs::Thumb;
+use crate::backalign;
 use crate::calibration;
 use crate::cutpaths::{self, Correction};
 use crate::cutter::gpgl::Mat;
@@ -176,23 +177,26 @@ fn paper_type(ui: &mut Ui, paper: &mut crate::printing::Paper, info: Option<&Res
     changed
 }
 
-/// One row per target: where its slits crossed the X and Y rulers.
+/// Where a slit crossed a ruler, or a cross landed on a grid.
 fn reading(v: &mut f64) -> egui::DragValue<'_> {
-    egui::DragValue::new(v).range(-4.0..=4.0).speed(0.05).min_decimals(2).max_decimals(2)
+    egui::DragValue::new(v).range(-5.0..=5.0).speed(0.05).min_decimals(2).max_decimals(2)
 }
 
-fn readings_table(ui: &mut Ui, readings: &mut [(f64, f64); 5], t: &Tokens) {
-    egui::Grid::new("calibration_readings").num_columns(3).spacing(vec2(space::SM, space::XS)).show(ui, |ui| {
+/// A column of readings: its heading, and what a positive reading means.
+type ReadingColumn<'a> = (&'a str, &'a str);
+
+fn readings_table(ui: &mut Ui, id: &str, names: &[&str], readings: &mut [(f64, f64)], columns: [ReadingColumn<'_>; 2], t: &Tokens) {
+    egui::Grid::new(id).num_columns(3).spacing(vec2(space::SM, space::XS)).show(ui, |ui| {
         let head = |text: &str| RichText::new(text).size(type_size::SMALL).color(t.text_muted);
         ui.label(head("Target"));
-        ui.label(head("X, mm"));
-        ui.label(head("Y, mm"));
+        ui.label(head(columns[0].0));
+        ui.label(head(columns[1].0));
         ui.end_row();
-        for (i, (name, r)) in calibration::TARGET_NAMES.iter().zip(readings.iter_mut()).enumerate() {
+        for (i, (name, r)) in names.iter().zip(readings.iter_mut()).enumerate() {
             ui.label(RichText::new(format!("{} {name}", i + 1)).size(type_size::BODY).color(t.text_muted));
             let size = vec2(64.0, t.control_height());
-            ui.add_sized(size, reading(&mut r.0)).on_hover_text("Positive: the slit crossed right of zero.");
-            ui.add_sized(size, reading(&mut r.1)).on_hover_text("Positive: the slit crossed below zero.");
+            ui.add_sized(size, reading(&mut r.0)).on_hover_text(columns[0].1);
+            ui.add_sized(size, reading(&mut r.1)).on_hover_text(columns[1].1);
             ui.end_row();
         }
     });
@@ -757,6 +761,57 @@ impl App {
                 });
             });
         });
+        if print.prints_backs(two_sided) {
+            let (back_readings, back_fit) = (&mut self.back_readings, self.back_fit);
+            craft_ui::section(ui, "back_alignment", "Back alignment", false, |ui| {
+                note(
+                    ui,
+                    "If the backs come out off-centre, print the test's front, then its back the way you print card backs. \
+                     Read where each cross on the front lands on the grid behind it, against a light or with a pin.",
+                    t,
+                );
+                let row_size = egui::vec2(ui.available_width(), t.density.tool_size());
+                ui.allocate_ui_with_layout(row_size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if craft_ui::button_with_icon(ui, Some("printer"), "Front", Variant::Secondary)
+                        .on_hover_text("Print the front of the back alignment test")
+                        .clicked()
+                    {
+                        run.push("print.back_test_front");
+                    }
+                    if craft_ui::button_with_icon(ui, Some("printer"), "Back", Variant::Secondary)
+                        .on_hover_text("Print the back of the back alignment test, on the other side of its front")
+                        .clicked()
+                    {
+                        run.push("print.back_test_back");
+                    }
+                    if craft_ui::icon_button(ui, "file-down", &Tip::new("Save back alignment test as PDF"), false).clicked() {
+                        run.push("print.back_test_pdf");
+                    }
+                });
+                let columns = [("Right, mm", "Positive: the cross landed right of zero."), ("Down, mm", "Positive: the cross landed below zero.")];
+                readings_table(ui, "back_readings", &backalign::TARGET_NAMES, back_readings, columns, t);
+                ui.add_enabled_ui(back_readings.iter().any(|r| *r != (0.0, 0.0)), |ui| {
+                    if craft_ui::button(ui, "Apply readings", Variant::Secondary).clicked() {
+                        run.push("print.apply_back_readings");
+                    }
+                });
+                if let Some(fit) = back_fit {
+                    let spread = fit.spread_mm;
+                    if spread > backalign::AGREE_MM {
+                        warning(
+                            ui,
+                            &format!(
+                                "The crosses disagree by up to {spread:.2} mm, so the nudge can't line every back up exactly. \
+                                 The paper may have gone in at an angle: check the readings, and that the sheet sits straight against the tray's guide."
+                            ),
+                            t,
+                        );
+                    } else {
+                        note(ui, &format!("The crosses agree to within {spread:.2} mm."), t);
+                    }
+                }
+            });
+        }
         if changed {
             self.settings_touched(now);
         }
@@ -994,7 +1049,8 @@ impl App {
                     self.pending.push("cut.calibration_pdf".into());
                 }
             });
-            readings_table(ui, &mut self.readings, t);
+            let columns = [("X, mm", "Positive: the slit crossed right of zero."), ("Y, mm", "Positive: the slit crossed below zero.")];
+            readings_table(ui, "calibration_readings", &calibration::TARGET_NAMES, &mut self.readings, columns, t);
             ui.add_enabled_ui(self.readings.iter().any(|r| *r != (0.0, 0.0)), |ui| {
                 if craft_ui::button(ui, "Apply readings", Variant::Secondary).clicked() {
                     self.pending.push("cut.apply_readings".into());

@@ -474,6 +474,94 @@ pub fn calibration_pdf(layout: &PageLayout, printer_margin: f64) -> Vec<u8> {
     doc.finish()
 }
 
+/// A block of text in the middle of a page, shrunk to fit `width`: a centred heading, then
+/// lines that start level with each other.
+fn middle_text(cv: &mut Canvas, layout: &PageLayout, width: f64, heading: &str, lines: &[&str]) {
+    let widest = lines.iter().map(|s| text_width_mm(s, 7.0)).fold(0.0, f64::max);
+    let size = if widest > width && widest > 0.0 { 7.0 * width / widest } else { 7.0 };
+    let gap = 4.2 * size / 7.0;
+    let mut y = layout.height / 2.0 - gap * (lines.len() + 1) as f64 / 2.0;
+    cv.text(layout.width / 2.0, y, size * 1.3, heading, Align::Centre, true);
+    y += gap + 1.5;
+    let left = (layout.width - widest * size / 7.0) / 2.0;
+    for s in lines {
+        cv.text(left, y, size, s, Align::Left, false);
+        y += gap;
+    }
+}
+
+/// The back alignment test (see [`crate::backalign`]): `Sides::Fronts` for its front, `Backs`
+/// for its back, `Both` for both pages. The grids go where backs printed with `nudge` would.
+pub fn back_test_pdf(layout: &PageLayout, flip: Flip, nudge: (f64, f64), printer_margin: f64, sides: Sides) -> Vec<u8> {
+    use crate::backalign::{CROSS_MM, GRID_MM, GRID_STEP_MM, TARGET_NAMES, cross_centres, grid_centres};
+    let mut doc = Doc::new("Back alignment test");
+    let paper = format!("{} {}", layout.paper.cups_media, layout.orientation_label());
+    let grids = grid_centres(layout, flip);
+    let text_width = match (grids.first(), grids.get(1)) {
+        (Some(l), Some(r)) => r.0 - l.0 - 2.0 * (GRID_MM + 6.0),
+        _ => layout.width / 2.0,
+    };
+    if sides != Sides::Backs {
+        let mut cv = Canvas::new(layout.height);
+        for (n, &(cx, cy)) in cross_centres(layout, flip).iter().enumerate() {
+            cv.polyline(&[(cx - CROSS_MM, cy), (cx + CROSS_MM, cy)], 0.2, 0.0);
+            cv.polyline(&[(cx, cy - CROSS_MM), (cx, cy + CROSS_MM)], 0.2, 0.0);
+            cv.text(cx + 1.0, cy - 1.0, 8.0, &(n + 1).to_string(), Align::Left, true);
+        }
+        let turn = match flip {
+            Flip::SideToSide => "side to side, like a book's page",
+            Flip::TopToBottom => "top to bottom, like a notepad's page",
+        };
+        let lines = [
+            "1. Print this side at 100% (actual size), on the paper you print cards on.".to_owned(),
+            format!("2. Turn the sheet over {turn}, put it back in the tray as you would to print card backs,"),
+            "    and print the test's back.".to_owned(),
+        ];
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        middle_text(&mut cv, layout, text_width, "Back alignment test: front", &lines);
+        let lowest = cross_centres(layout, flip).iter().map(|c| c.1 + CROSS_MM).fold(0.0, f64::max);
+        draw_footer(&mut cv, layout, &format!("Back alignment test - front - {paper} - print at 100% (actual size)"), printer_margin, lowest);
+        doc.page(layout.width, layout.height, cv, &[]);
+    }
+    if sides != Sides::Fronts {
+        let mut cv = Canvas::new(layout.height);
+        let steps = (GRID_MM / GRID_STEP_MM).round() as i32;
+        for (n, &(gx, gy)) in grids.iter().enumerate() {
+            let (cx, cy) = (gx + nudge.0, gy + nudge.1);
+            // The zero lines last, over the others.
+            for i in (-steps..=steps).filter(|i| *i != 0).chain([0]) {
+                let v = f64::from(i) * GRID_STEP_MM;
+                let (width, gray) = match i {
+                    0 => (0.2, 0.0),
+                    _ if i % 2 == 0 => (0.1, 0.35),
+                    _ => (0.06, 0.6),
+                };
+                cv.polyline(&[(cx + v, cy - GRID_MM), (cx + v, cy + GRID_MM)], width, gray);
+                cv.polyline(&[(cx - GRID_MM, cy + v), (cx + GRID_MM, cy + v)], width, gray);
+                if i % 4 == 0 && i.abs() < steps {
+                    let label = format!("{v:.0}");
+                    cv.text(cx + v, cy + GRID_MM + 2.2, 4.5, &label, Align::Centre, false);
+                    cv.text(cx + GRID_MM + 0.8, cy + v + 0.6, 4.5, &label, Align::Left, false);
+                }
+            }
+            let name = TARGET_NAMES.get(n).copied().unwrap_or_default();
+            cv.text(cx - GRID_MM, cy - GRID_MM - 1.2, 7.0, &format!("{} {name}", n + 1), Align::Left, true);
+        }
+        let lines = [
+            "3. Hold the sheet up to a bright light, or push a pin through the middle of each cross on the front.",
+            "    Read where each cross lands on the grid behind it: right and down are positive,",
+            "    and the small squares are 0.5 mm. A cross that misses its grid means the sheet",
+            "    went in turned the other way.",
+            "4. Enter the readings under Back alignment and choose Apply readings.",
+        ];
+        middle_text(&mut cv, layout, text_width, "Back alignment test: back", &lines);
+        let lowest = grids.iter().map(|g| g.1 + nudge.1 + GRID_MM + 3.0).fold(0.0, f64::max);
+        draw_footer(&mut cv, layout, &format!("Back alignment test - back - {paper}"), printer_margin, lowest);
+        doc.page(layout.width, layout.height, cv, &[]);
+    }
+    doc.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,6 +621,19 @@ mod tests {
         let l = compute_layout(&LayoutSettings::default()).unwrap();
         let pdf = calibration_pdf(&l, 3.0);
         assert!(String::from_utf8_lossy(&pdf).contains("/Count 1"));
+    }
+
+    #[test]
+    fn back_test_prints_either_side_or_both() {
+        let l = compute_layout(&LayoutSettings::default()).unwrap();
+        let pages = |sides| {
+            let pdf = back_test_pdf(&l, Flip::SideToSide, (0.5, -0.25), 3.0, sides);
+            let text = String::from_utf8_lossy(&pdf).into_owned();
+            (text.contains("/Count 1"), text.contains("/Count 2"), text.contains("test: front"), text.contains("test: back"))
+        };
+        assert_eq!(pages(Sides::Fronts), (true, false, true, false));
+        assert_eq!(pages(Sides::Backs), (true, false, false, true));
+        assert_eq!(pages(Sides::Both), (false, true, true, true));
     }
 
     #[test]

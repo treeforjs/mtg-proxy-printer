@@ -73,6 +73,12 @@ Usage:
                                       Enter where the slits crossed the rulers at
                                       targets 1 to 5 (right and down are positive)
   magiccraft calibrate --reset        Forget the calibration
+  magiccraft back-test-pdf OUT.pdf [--paper letter|a4|legal]
+                                      The back alignment test: print page 1, turn the
+                                      sheet over as for card backs, and print page 2
+  magiccraft align-backs X,Y X,Y X,Y X,Y
+                                      Enter where the crosses landed on grids 1 to 4
+                                      (right and down are positive) to set the nudge
   magiccraft --help | --version
 
 Blade, printer and calibration settings are shared with the app.";
@@ -99,6 +105,8 @@ pub fn is_command(args: &[String]) -> bool {
                 | "calibration-pdf"
                 | "cut-calibration"
                 | "calibrate"
+                | "back-test-pdf"
+                | "align-backs"
                 | "--help"
                 | "-h"
                 | "help"
@@ -319,6 +327,21 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let layout = compute_layout(&calibration_layout(a.value("--paper"))?).map_err(|e| e.to_string())?;
             calibrate(&layout, &a.positional, a.flag("--reset"))
         }
+        "back-test-pdf" => {
+            let a = Args::parse(&rest, &["--paper"]);
+            let layout = compute_layout(&calibration_layout(a.value("--paper"))?).map_err(|e| e.to_string())?;
+            let out = a.arg(0, "the PDF to write")?;
+            let b = Settings::load().print.backs;
+            let pdf =
+                pdf::back_test_pdf(&layout, b.flip, (b.nudge_x_mm, b.nudge_y_mm), LayoutSettings::default().printer_margin_mm, pdf::Sides::Both);
+            std::fs::write(out, pdf).map_err(|e| e.to_string())?;
+            println!("Wrote {out}. Print page 1 at 100% (actual size), turn the sheet over as for card backs, and print page 2.");
+            Ok(())
+        }
+        "align-backs" => {
+            let a = Args::parse(&rest, &[]);
+            align_backs(&a.positional)
+        }
         other => Err(format!("Unknown command {other}.\n\n{USAGE}")),
     }
 }
@@ -331,21 +354,48 @@ fn calibration_layout(paper: Option<&str>) -> Result<LayoutSettings, String> {
     Ok(LayoutSettings { paper: paper.into(), ..Default::default() })
 }
 
+/// Readings as "X,Y" pairs.
+fn reading_pairs(readings: &[String]) -> Result<Vec<(f64, f64)>, String> {
+    let pair = |s: &String| -> Result<(f64, f64), String> {
+        let bad = || format!("Readings look like 0.5,-0.25 (X then Y). Couldn't read {s}.");
+        let (x, y) = s.split_once(',').ok_or_else(bad)?;
+        Ok((x.trim().parse().map_err(|_| bad())?, y.trim().parse().map_err(|_| bad())?))
+    };
+    readings.iter().map(pair).collect()
+}
+
+/// Fold the back alignment test's readings into the saved nudge. The test is measured from
+/// the nudge it was printed with, taken to be the one saved now.
+fn align_backs(readings: &[String]) -> Result<(), String> {
+    if readings.len() != crate::backalign::TARGET_NAMES.len() {
+        return Err(format!("Give a reading for each of the 4 grids, in the order they're numbered.\n\n{USAGE}"));
+    }
+    let readings = reading_pairs(readings)?;
+    let mut settings = Settings::load();
+    let b = &mut settings.print.backs;
+    let fit = crate::backalign::fit((b.nudge_x_mm, b.nudge_y_mm), &readings)?;
+    (b.nudge_x_mm, b.nudge_y_mm) = fit.nudge;
+    settings.save().map_err(|e| format!("Couldn't save settings: {e}"))?;
+    println!("Backs now move {}.", crate::backalign::describe(fit.nudge));
+    if fit.spread_mm > crate::backalign::AGREE_MM {
+        println!(
+            "The crosses disagree by up to {:.2} mm, so the nudge can't line every back up exactly. The paper may have gone in at an angle.",
+            fit.spread_mm
+        );
+    }
+    Ok(())
+}
+
 /// Fold a calibration sheet's readings into the saved calibration.
 fn calibrate(layout: &crate::layout::PageLayout, readings: &[String], reset: bool) -> Result<(), String> {
     let mut settings = Settings::load();
     let correction = if reset {
         cutpaths::Correction::default()
     } else {
-        let pair = |s: &String| -> Result<(f64, f64), String> {
-            let bad = || format!("Readings look like 0.5,-0.25 (X then Y). Couldn't read {s}.");
-            let (x, y) = s.split_once(',').ok_or_else(bad)?;
-            Ok((x.trim().parse().map_err(|_| bad())?, y.trim().parse().map_err(|_| bad())?))
-        };
         if readings.len() != crate::calibration::TARGET_NAMES.len() {
             return Err(format!("Give a reading for each of the 5 targets, in the order they're numbered.\n\n{USAGE}"));
         }
-        let readings = readings.iter().map(pair).collect::<Result<Vec<_>, _>>()?;
+        let readings = reading_pairs(readings)?;
         let fit = crate::calibration::fit_readings(layout, &settings.cut.correction(), &readings)?;
         println!("The targets agree to within {:.2} mm after correcting.", fit.leftover_mm);
         fit.correction
@@ -842,6 +892,17 @@ mod tests {
     fn dry_run_calibration_cut_succeeds() {
         assert_eq!(run(&s(&["cut-calibration", "--paper", "a4", "--dry-run"])), 0);
         assert_eq!(run(&s(&["cut-calibration", "--paper", "tabloid"])), 1);
+    }
+
+    #[test]
+    fn back_test_writes_both_pages_and_its_readings_are_checked() {
+        let out = std::env::temp_dir().join(format!("back-test-{}.pdf", std::process::id()));
+        assert_eq!(run(&s(&["back-test-pdf", out.to_str().unwrap(), "--paper", "a4"])), 0);
+        assert!(String::from_utf8_lossy(&std::fs::read(&out).unwrap()).contains("/Count 2"));
+        std::fs::remove_file(&out).unwrap();
+        // Readings are checked before anything is saved.
+        assert_eq!(run(&s(&["align-backs", "0.5,0"])), 1);
+        assert_eq!(run(&s(&["align-backs", "0.5,0", "x", "0,0", "0,0"])), 1);
     }
 
     #[test]

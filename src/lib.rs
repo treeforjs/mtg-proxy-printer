@@ -2,6 +2,7 @@
 //! out on a Silhouette Cameo.
 
 pub mod app;
+pub mod backalign;
 pub mod calibration;
 pub mod cli;
 pub mod colorcal;
