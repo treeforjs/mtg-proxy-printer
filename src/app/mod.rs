@@ -347,6 +347,7 @@ impl App {
     fn palette_items(&self) -> Vec<PaletteItem> {
         let has_doc = self.doc().is_some();
         let has_cards = self.doc().is_some_and(|d| !d.project.cards.is_empty());
+        let spots = self.doc().map_or(0, |d| d.project.empty_spots());
         let mut items: Vec<PaletteItem> = COMMANDS
             .iter()
             .map(|c| {
@@ -356,6 +357,9 @@ impl App {
                     "cut.sheet" => has_cards && !self.cutting(),
                     "cut.test" | "cut.calibration_cut" => !self.cutting(),
                     "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
+                    "cards.fill_tokens" => spots > 0 && !self.jobs.is_running("Finding tokens"),
+                    "cards.fill_reprints" => spots > 0 && self.reprints_waiting() > 0,
+                    "cards.fill_copies" => spots > 0 && self.doc().is_some_and(|d| d.selected.is_some()),
                     "cards.export_list" => has_cards,
                     "print.sheet" | "print.range" | "print.color_test" => has_cards,
                     "print.backs" | "print.backs_sheet" | "print.backs_range" => {
@@ -601,7 +605,10 @@ impl App {
             "cut.sheet" => self.cut(ctx, CutKind::Sheet),
             "cut.calibration_cut" => self.cut(ctx, CutKind::Calibration),
             "cut.test" => self.cut(ctx, CutKind::Test),
-            "cards.add_tokens" => self.add_tokens(ctx),
+            "cards.add_tokens" => self.add_tokens(ctx, false),
+            "cards.fill_tokens" => self.add_tokens(ctx, true),
+            "cards.fill_reprints" => self.fill_from_reprints(now),
+            "cards.fill_copies" => self.fill_with_selected(now),
             "cards.export_list" => self.export_open = self.doc().is_some_and(|d| !d.project.cards.is_empty()),
             "cards.reprint" => self.reprint_selected(now),
             "cards.open_reprints" => {
@@ -768,6 +775,103 @@ impl App {
             .push(Toast::success(format!("Added {name} to Reprints ({count} to print again)")).with_action("Open Reprints", "cards.open_reprints"));
     }
 
+    /// How many cards wait in the Reprints project, when there's one besides the project on
+    /// screen.
+    fn reprints_waiting(&self) -> usize {
+        let active = self.doc().map(|d| d.id);
+        self.reprint_doc.filter(|&id| Some(id) != active).and_then(|id| self.docs.iter().find(|d| d.id == id)).map_or(0, |d| d.project.total_cards())
+    }
+
+    /// Fill the empty spots on project `doc`'s last sheet with what's `offered`, as one undo
+    /// step. Returns how many copies of each card went in (by [`Project::groups`]), how many
+    /// spots that filled, and the last sheet's number.
+    fn fill_doc(&mut self, doc: u64, offered: &[CardEntry], now: f64) -> (Vec<u32>, usize, usize) {
+        let Some(d) = self.doc_by_id(doc) else { return (Vec::new(), 0, 0) };
+        let before = d.project.total_cards();
+        let mut used = Vec::new();
+        d.edit_keyed("", now, |p| used = p.fill(offered));
+        (used, d.project.total_cards().saturating_sub(before), d.sheets())
+    }
+
+    /// The names of the cards in `offered` that went in, as a list to show.
+    fn filled_names(offered: &[CardEntry], used: &[u32]) -> String {
+        let groups = Project { cards: offered.to_vec(), ..Project::default() }.groups();
+        let mut names: Vec<String> =
+            groups.iter().zip(used).filter(|(_, n)| **n > 0).filter_map(|(g, _)| offered.get(g.start)).map(|c| c.name.clone()).collect();
+        names.dedup();
+        let more = names.len().saturating_sub(4);
+        names.truncate(4);
+        let list = names.join(", ");
+        if more > 0 { format!("{list} and {more} more") } else { list }
+    }
+
+    /// Fill the last sheet's empty spots with the tokens found, as many as fit.
+    fn fill_with_tokens(&mut self, doc: u64, tokens: &[CardEntry], now: f64) {
+        if tokens.is_empty() {
+            return self.toasts.push(Toast::info("No tokens to add: these cards make none, or the list has them already."));
+        }
+        let (used, filled, sheet) = self.fill_doc(doc, tokens, now);
+        if filled == 0 {
+            return self.toasts.push(Toast::info("There's no room for tokens: the last sheet is full."));
+        }
+        let left = used.iter().filter(|&&n| n == 0).count();
+        let left = match left {
+            0 => String::new(),
+            1 => " One more didn't fit.".to_owned(),
+            n => format!(" {n} more didn't fit."),
+        };
+        let names = Self::filled_names(tokens, &used);
+        self.toasts.push(Toast::undo(format!("Filled {} on sheet {sheet} with tokens: {names}.{left}", spots(filled))));
+    }
+
+    /// Move the cards waiting in Reprints into the empty spots on the last sheet, as many as
+    /// fit, so they print with this project instead.
+    fn fill_from_reprints(&mut self, now: f64) {
+        let (Some(reprints), Some(target)) = (self.reprint_doc, self.doc().map(|d| d.id)) else { return };
+        if reprints == target {
+            return;
+        }
+        let Some(waiting) = self.docs.iter().find(|d| d.id == reprints).map(|d| d.project.cards.clone()) else { return };
+        let (used, filled, sheet) = self.fill_doc(target, &waiting, now);
+        if filled == 0 {
+            return self.toasts.push(Toast::info("Nothing waiting in Reprints fits on the last sheet."));
+        }
+        // Off Reprints, so they print once.
+        let groups = Project { cards: waiting.clone(), ..Project::default() }.groups();
+        if let Some(r) = self.doc_by_id(reprints) {
+            r.edit_keyed("", now, |p| {
+                for (g, &n) in groups.iter().zip(&used).rev() {
+                    for c in p.cards.get_mut(g.clone()).into_iter().flatten() {
+                        c.copies = c.copies.saturating_sub(n);
+                    }
+                    if g.end <= p.cards.len() && p.cards.get(g.start).is_some_and(|c| c.copies == 0) {
+                        p.cards.drain(g.clone());
+                    }
+                }
+            });
+        }
+        let names = Self::filled_names(&waiting, &used);
+        let what = if filled == 1 { "1 card".to_owned() } else { format!("{filled} cards") };
+        self.toasts.push(Toast::success(format!("Moved {what} from Reprints to sheet {sheet}: {names}. Undo in each project puts them back.")));
+    }
+
+    /// Fill the empty spots on the last sheet with copies of the selected card.
+    fn fill_with_selected(&mut self, now: f64) {
+        let Some(d) = self.doc() else { return };
+        let Some(selected) = d.selected else { return };
+        let Some(g) = d.project.groups().into_iter().find(|g| g.contains(&selected)) else { return };
+        let copies = u32::try_from(d.project.empty_spots()).unwrap_or(u32::MAX);
+        let faces: Vec<CardEntry> = d.project.cards.get(g).unwrap_or_default().iter().map(|c| CardEntry { copies, ..c.clone() }).collect();
+        let doc = d.id;
+        let (_, filled, sheet) = self.fill_doc(doc, &faces, now);
+        let name = faces.first().map(|c| c.name.clone()).unwrap_or_default();
+        self.toasts.push(if filled == 0 {
+            Toast::info(format!("{name} doesn't fit on the last sheet."))
+        } else {
+            Toast::undo(format!("Filled {} on sheet {sheet} with {name}.", spots(filled)))
+        });
+    }
+
     fn add_entries(&mut self, doc: u64, entries: Vec<CardEntry>, now: f64) -> usize {
         let added: usize = entries.iter().map(|e| e.copies as usize).sum();
         let Some(d) = self.doc_by_id(doc) else { return 0 };
@@ -824,8 +928,9 @@ impl App {
         });
     }
 
-    /// Look up the tokens, emblems and the like the active project's cards make, and add them.
-    fn add_tokens(&mut self, ctx: &egui::Context) {
+    /// Look up the tokens, emblems and the like the active project's cards make, and add them:
+    /// all of them, or with `fill` as many as fit in the last sheet's empty spots.
+    fn add_tokens(&mut self, ctx: &egui::Context, fill: bool) {
         if self.jobs.is_running("Finding tokens") {
             return;
         }
@@ -834,7 +939,7 @@ impl App {
         self.jobs.spawn(ctx, "Finding tokens", true, move |r| {
             let entries = import::gather_tokens(&cards, &mut scryfall::Client::new(), &mut |line, f| r.progress(line, f), &|| r.cancelled())
                 .map_err(|e| e.to_string())?;
-            r.send(Msg::TokensFound { doc, entries });
+            r.send(Msg::TokensFound { doc, entries, fill });
             Ok(())
         });
     }
@@ -1059,7 +1164,8 @@ impl App {
                         self.toasts.push(Toast::info(text).with_action("Choose printings", "cards.choose_printings"));
                     }
                 }
-                Msg::TokensFound { doc, entries } => {
+                Msg::TokensFound { doc, entries, fill: true } => self.fill_with_tokens(doc, &entries, now),
+                Msg::TokensFound { doc, entries, fill: false } => {
                     if entries.is_empty() {
                         self.toasts.push(Toast::info("No tokens to add: these cards make none, or the list has them already."));
                     } else {
@@ -1433,6 +1539,11 @@ fn format_shortcut(s: &egui::KeyboardShortcut) -> String {
 
 fn file_name(p: &Path) -> String {
     p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// "1 empty spot", "6 empty spots".
+fn spots(n: usize) -> String {
+    if n == 1 { "1 empty spot".to_owned() } else { format!("{n} empty spots") }
 }
 
 fn temp_pdf(title: &str, bytes: &[u8]) -> Result<PathBuf, String> {
@@ -1916,6 +2027,48 @@ mod tests {
         // Opening it, then reprinting from it, adds to the same project rather than a new one.
         app.run(&ctx, "cards.open_reprints");
         assert_eq!(app.docs.get(app.active).map(|d| d.id), app.reprint_doc);
+    }
+
+    #[test]
+    fn the_last_sheet_fills_from_reprints_or_with_copies() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, None);
+        app.settings_changed_at = None;
+        app.new_project();
+        let card = |name: &str, copies| CardEntry { copies, ..CardEntry::from_image(Path::new(&format!("/cache/{name}.png"))) };
+        if let Some(d) = app.docs.first_mut() {
+            d.project.cards = vec![card("bolt", 3), card("opt", 2)];
+            d.relayout();
+        }
+        for e in [0, 0, 1] {
+            app.canvas_action(canvas::Action::Select(Some(e)));
+            app.reprint_selected(0.0);
+        }
+        // Another project, two short of a full sheet.
+        app.new_project();
+        let per = app.doc().and_then(|d| d.layout.as_ref().ok()).map(|l| l.per_page()).unwrap() as u32;
+        if let Some(d) = app.doc_mut() {
+            d.project.cards = vec![card("elf", per - 2)];
+            d.relayout();
+        }
+        assert_eq!(app.reprints_waiting(), 3);
+        app.run(&ctx, "cards.fill_reprints");
+        let names = |d: &Doc| d.project.cards.iter().map(|c| (c.name.clone(), c.copies)).collect::<Vec<_>>();
+        let target = app.doc().unwrap();
+        assert_eq!(names(target), [("elf".to_owned(), per - 2), ("bolt".to_owned(), 2)]);
+        assert_eq!(target.project.empty_spots(), 0);
+        let reprints = app.docs.iter().find(|d| Some(d.id) == app.reprint_doc).unwrap();
+        assert_eq!(names(reprints), [("opt".to_owned(), 1)], "what fit is off Reprints");
+
+        // Copies of the selected card fill what's left, here by adding to the last entry.
+        if let Some(d) = app.doc_mut() {
+            d.edit(|p| p.cards.truncate(1));
+            d.selected = Some(0);
+        }
+        app.run(&ctx, "cards.fill_copies");
+        assert_eq!(app.doc().map(names), Some(vec![("elf".to_owned(), per)]));
+        assert!(app.doc_mut().is_some_and(|d| d.undo()));
+        assert_eq!(app.doc().map(|d| d.project.empty_spots()), Some(2), "one undo step");
     }
 
     #[test]

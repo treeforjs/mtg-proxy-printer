@@ -251,6 +251,70 @@ impl Project {
         compute_layout(&self.layout)
     }
 
+    /// The entries of each card, in order: one entry, or a double-faced card's front and its
+    /// back face.
+    pub fn groups(&self) -> Vec<Range<usize>> {
+        let mut out: Vec<Range<usize>> = Vec::new();
+        for i in 0..self.cards.len() {
+            match out.last_mut() {
+                Some(last) if self.is_back_face(i) => last.end = i + 1,
+                _ => out.push(i..i + 1),
+            }
+        }
+        out
+    }
+
+    /// How many more cards fit on the last sheet without starting another.
+    pub fn empty_spots(&self) -> usize {
+        let per = self.layout().map_or(0, |l| l.per_page());
+        let total = self.total_cards();
+        if per == 0 || total == 0 { 0 } else { (per - total % per) % per }
+    }
+
+    /// Fill the empty spots on the last sheet with copies of the cards `offered` (each card up
+    /// to its copies, in order), after every other card so none already placed moves. Returns
+    /// how many copies of each card in `offered` went in, by [`Project::groups`].
+    pub fn fill(&mut self, offered: &[CardEntry]) -> Vec<u32> {
+        let source = Project { cards: offered.to_vec(), ..Project::default() };
+        let mut used = Vec::new();
+        for g in source.groups() {
+            let faces = source.cards.get(g).unwrap_or_default();
+            let wanted = faces.first().map_or(0, |c| c.copies);
+            let mut n = 0;
+            while n < wanted && self.empty_spots() > 0 && self.append_one(faces) {
+                n += 1;
+            }
+            used.push(n);
+        }
+        used
+    }
+
+    /// One more copy of the card with `faces` after every other card: on the last entries when
+    /// they're the same card, or as new ones. False, and nothing changed, if it would start
+    /// another sheet, or would read as part of the card before it.
+    fn append_one(&mut self, faces: &[CardEntry]) -> bool {
+        let before = (self.cards.clone(), self.layout().map_or(0, |l| l.sheets_needed(self.total_cards())));
+        let same = |cards: &[CardEntry]| cards.len() == faces.len() && cards.iter().zip(faces).all(|(a, b)| a.image == b.image);
+        let last = self.groups().pop().unwrap_or_default();
+        if self.cards.get(last.clone()).is_some_and(same) {
+            for c in self.cards.iter_mut().skip(last.start) {
+                c.copies = c.copies.saturating_add(1);
+            }
+        } else {
+            let start = self.cards.len();
+            self.cards.extend(faces.iter().map(|f| CardEntry { copies: 1, ..f.clone() }));
+            if self.groups().pop() != Some(start..self.cards.len()) {
+                self.cards = before.0;
+                return false;
+            }
+        }
+        if self.layout().map_or(0, |l| l.sheets_needed(self.total_cards())) > before.1 {
+            self.cards = before.0;
+            return false;
+        }
+        true
+    }
+
     /// What's been done to sheet `s`.
     pub fn marks(&self, s: usize) -> SheetMarks {
         self.progress.get(s).copied().unwrap_or_default()
@@ -706,6 +770,45 @@ mod tests {
         assert_eq!(back.marks(1), SheetMarks { back: true, ..Default::default() });
         p.mark(0..2, |m| *m = SheetMarks::default());
         assert!(p.progress.is_empty(), "nothing done is nothing saved");
+    }
+
+    #[test]
+    fn filling_the_last_sheet_adds_after_every_card() {
+        let img = |n: &str| PathBuf::from(format!("/x/{n}.png"));
+        let per = Project::default().layout().unwrap().per_page();
+        let mut p = Project {
+            cards: vec![
+                CardEntry { copies: per as u32, ..CardEntry::from_image(&img("a")) },
+                CardEntry { copies: 2, ..face("Delver of Secrets", "isd", "51", &img("d0")) },
+                CardEntry { copies: 2, ..face("Insectile Aberration", "isd", "51", &img("d1")) },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(p.groups(), vec![0..1, 1..3]);
+        assert_eq!(p.empty_spots(), per - 2);
+        let first_sheet: Vec<usize> = p.flat_cards().into_iter().take(per).collect();
+
+        // A Delver more lands on the end of the Delvers, both faces.
+        let delver = [p.cards[1].clone(), p.cards[2].clone()].map(|c| CardEntry { copies: 1, ..c });
+        assert_eq!(p.fill(&delver), vec![1]);
+        assert_eq!((p.cards.len(), p.cards[1].copies, p.cards[2].copies), (3, 3, 3));
+
+        // Tokens go on as new entries, as many as fit, and the first sheet doesn't change.
+        let tokens: Vec<CardEntry> = (0..per).map(|i| CardEntry { token: true, ..CardEntry::from_image(&img(&format!("t{i}"))) }).collect();
+        let used = p.fill(&tokens);
+        assert_eq!(used.iter().sum::<u32>() as usize, per - 3);
+        assert_eq!(p.empty_spots(), 0);
+        assert_eq!(p.layout().unwrap().sheets_needed(p.total_cards()), 2, "no third sheet");
+        assert_eq!(p.flat_cards().into_iter().take(per).collect::<Vec<_>>(), first_sheet);
+        assert!(p.fill(&delver).iter().all(|&n| n == 0), "full");
+
+        // A card that would read as the back face of the one before it isn't added.
+        let mut q = Project { cards: vec![face("Opt", "xln", "65", &img("opt"))], ..Default::default() };
+        assert_eq!(q.fill(&[face("Not Opt", "xln", "65", &img("other"))]), vec![0]);
+        assert_eq!(q.cards.len(), 1);
+        // The same card again is one entry with another copy.
+        assert_eq!(q.fill(&[CardEntry { copies: 3, ..face("Opt", "xln", "65", &img("opt")) }]), vec![3]);
+        assert_eq!((q.cards.len(), q.cards[0].copies), (1, 4));
     }
 
     #[test]

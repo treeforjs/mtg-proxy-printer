@@ -87,6 +87,9 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("cards.reprint", "Reprint selected card", "Cards", Some("printer")), "again misprint miscut redo"),
     kw(cmd("cards.open_reprints", "Open Reprints", "Cards", Some("printer")), "again misprint miscut redo"),
     kw(cmd("cards.add_tokens", "Add the tokens these cards make", "Cards", Some("plus")), "emblem treasure clue food monarch dungeon"),
+    kw(cmd("cards.fill_tokens", "Fill the last sheet with tokens", "Cards", Some("layout-grid")), "empty spots gaps spare emblem treasure"),
+    kw(cmd("cards.fill_reprints", "Fill the last sheet from Reprints", "Cards", Some("layout-grid")), "empty spots gaps again misprint miscut"),
+    kw(cmd("cards.fill_copies", "Fill the last sheet with the selected card", "Cards", Some("layout-grid")), "empty spots gaps spare copies extra"),
     kw(
         cmd("cards.export_list", "Export card list", "Cards", Some("file-output")),
         "moxfield archidekt mtggoldfish tappedout deckstats aetherhub cube cobra csv copy text deck",

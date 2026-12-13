@@ -74,10 +74,12 @@ pub enum Msg {
         basics: u32,
         title: Option<String>,
     },
-    /// Tokens and the like that a project's cards make.
+    /// Tokens and the like that a project's cards make; `fill` puts only as many as fit in
+    /// the last sheet's empty spots.
     TokensFound {
         doc: u64,
         entries: Vec<CardEntry>,
+        fill: bool,
     },
     /// A page of Scryfall search results; `generation` tells stale answers apart.
     SearchResults {

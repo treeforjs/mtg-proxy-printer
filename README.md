@@ -49,6 +49,9 @@ out with rounded corners. No Silhouette Studio, no Windows.
   sheet adjust colour by eye too.
 - **Reprint** a card that printed or cut badly: it goes on a Reprints sheet of its
   own, to print and cut with the next batch.
+- **Fill the last sheet.** When the last sheet has empty spots, fill them with the
+  tokens your cards make, the cards waiting in Reprints, or spare copies of a card,
+  rather than waste the card stock.
 - **Cut** each printed sheet on the Cameo over USB. The cutter finds the marks, cuts
   each card's rounded rectangle with a little overcut, and parks the blade.
 - **Keep track of a long run.** Each sheet is ticked as its front and back go to the
@@ -215,10 +218,23 @@ Plains, Islands, Swamps, Mountains, Forests and Wastes (snow-covered ones too) w
 you have plenty of the real thing. The setting is remembered, and it applies to
 **Add all** as well.
 
-**Tokens.** Choose **Tokens** above the card list to add the tokens, emblems,
+**Tokens.** Choose **Add tokens** above the card list to add the tokens, emblems,
 dungeons and the like your cards make, one of each, in the printing that goes with
 each card. Tokens the project already has aren't added again. Cards from your own
 images are skipped: there's no telling what they make.
+
+**Empty spots on the last sheet.** When the last sheet isn't full, a note above the
+card list says how many spots are empty, with three ways to fill them:
+
+- **Tokens**: the tokens and emblems your cards make, as many as fit. The message
+  says how many more there were.
+- **Reprints**: the cards waiting in the *Reprints* project (see *Reprints* under
+  Print), as many as fit. They move off Reprints, so they print once; undo in each
+  project puts them back.
+- **Copies**: spares of the selected card, to fill every spot.
+
+They go after every other card, so no card already placed moves and no printed sheet
+changes. The same three are in the command palette as *Fill the last sheet*.
 
 **Exporting the list.** Choose **Export list** above the card list (or *Export card
 list* in the command palette) and pick where it's going:
@@ -375,7 +391,8 @@ so you can come back and scan later.
 
 **Reprints.** If a card prints or cuts badly, select it and choose **Reprint** on
 the bar under it. A copy goes into a project called *Reprints* (the message offers
-to open it), to print and cut with the next batch.
+to open it), to print and cut with the next batch, or to fill the empty spots on
+another project's last sheet with **Reprints** above its card list.
 
 ### 3. Cut
 

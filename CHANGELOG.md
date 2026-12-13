@@ -11,6 +11,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   back of the sheet, instead of as a card of its own. On for new projects, under
   Sheet in the Print panel. Their backs print even with card backs turned off.
   Reprinting one, or removing it, takes both faces.
+- When the last sheet has empty spots, the Cards panel offers to fill them: with the
+  tokens the cards make, the cards waiting in Reprints (moved off it), or copies of
+  the selected card. They go after every other card, so nothing already placed moves.
+- The Cards panel's **Tokens** button is now **Add tokens**.
 
 ### Print
 

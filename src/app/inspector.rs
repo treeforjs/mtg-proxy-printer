@@ -237,6 +237,8 @@ impl App {
             self.search_results(ui, t);
             return;
         }
+        let reprints = self.reprints_waiting();
+        let finding_tokens = self.jobs.is_running("Finding tokens");
         let Some(doc) = self.docs.get_mut(self.active) else { return };
         if doc.project.cards.is_empty() {
             let e = EmptyState {
@@ -271,7 +273,7 @@ impl App {
         }
         // Things to do with the whole list.
         ui.horizontal(|ui| {
-            if craft_ui::button_with_icon(ui, Some("plus"), "Tokens", Variant::Ghost)
+            if craft_ui::button_with_icon(ui, Some("plus"), "Add tokens", Variant::Ghost)
                 .on_hover_text("Add the tokens and emblems these cards make, one of each")
                 .clicked()
             {
@@ -286,6 +288,45 @@ impl App {
         });
         ui.add_space(space::XS);
         let Some(doc) = self.docs.get_mut(self.active) else { return };
+        // Room left on the last sheet: offer what could go there rather than waste it.
+        let spots = doc.project.empty_spots();
+        if spots > 0 {
+            let selected = doc.selected.and_then(|e| doc.project.front_of(e).or(Some(e))).and_then(|e| doc.project.cards.get(e));
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                craft_ui::icons::paint(ui, r, "layout-grid", t.text_muted);
+                let what = if spots == 1 { "1 empty spot".to_owned() } else { format!("{spots} empty spots") };
+                ui.label(RichText::new(format!("Sheet {sheets} has {what}. Fill with:")).size(type_size::SMALL).color(t.text_muted));
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(16.0 + ui.spacing().item_spacing.x);
+                ui.add_enabled_ui(!finding_tokens, |ui| {
+                    if craft_ui::button(ui, "Tokens", Variant::Secondary)
+                        .on_hover_text("The tokens and emblems these cards make, as many as fit")
+                        .clicked()
+                    {
+                        self.pending.push("cards.fill_tokens".into());
+                    }
+                });
+                if reprints > 0
+                    && craft_ui::button(ui, &format!("Reprints ({reprints})"), Variant::Secondary)
+                        .on_hover_text("Move the cards waiting in Reprints here, as many as fit, to print with this project")
+                        .clicked()
+                {
+                    self.pending.push("cards.fill_reprints".into());
+                }
+                let copies = match selected {
+                    Some(c) => format!("Copies of {}", c.name),
+                    None => "Select a card to fill the spots with copies of it".to_owned(),
+                };
+                ui.add_enabled_ui(selected.is_some(), |ui| {
+                    if craft_ui::button(ui, "Copies", Variant::Secondary).on_hover_text(&copies).on_disabled_hover_text(&copies).clicked() {
+                        self.pending.push("cards.fill_copies".into());
+                    }
+                });
+            });
+            ui.add_space(space::XS);
+        }
         let row_h = 48.0;
         let mut select = None;
         let mut copies: Option<(usize, u32)> = None;
