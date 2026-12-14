@@ -32,12 +32,22 @@ Ticked off as each one is done:
 - [x] Warp
 - [x] Pattern fills for printed designs
 - [x] Templates: boxes, envelopes, gift tags, folded cards and cake toppers
+- [ ] Point editing: move, add and delete a shape's points and curves, and split and
+      join outlines
+- [ ] Pen and freehand tools, to draw lines and curves straight on the canvas
+- [ ] Repeats: copies of a shape in a grid or round a circle
+- [ ] Export a design as SVG, DXF, PDF or PNG
+- [ ] A deck box sized for the deck in a project and the sleeves it's in
+- [ ] Card dividers with tabs, by set or colour, printed and cut
+- [ ] Counters and tokens to punch out: +1/+1, poison, life and the like
 
 ### Tools and line types
 
 - [x] Draw with pens, with single-line fonts
 - [x] Score fold lines
 - [x] Perforated and dashed cuts
+- [ ] Fills for pens: a shape's inside shaded with pen lines, for pens and the Heat Pen
+- [ ] Stencil bridges, so the middles of letters like O and A stay on
 - [x] Both tool holders in one job, in the right order
 - [x] The Kraft and rotary blades, the punch tool (rhinestone templates) and the Heat Pen
 - [x] Inner cuts before outer ones
@@ -59,6 +69,7 @@ Ticked off as each one is done:
 - [x] Tiling designs bigger than the mat
 - [x] Cutting from the roll, without a mat
 - [x] Weeding lines and boxes
+- [ ] Registration marks for layered vinyl, so each colour lines up on the one below
 
 ## 0.4.0: publishing
 
