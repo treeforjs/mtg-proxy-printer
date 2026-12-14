@@ -12,6 +12,7 @@ pub mod offset;
 pub mod render;
 pub mod text;
 pub mod tile;
+pub mod warp;
 pub mod weed;
 
 use serde::{Deserialize, Serialize};
@@ -255,6 +256,9 @@ pub struct Shape {
     /// outline draws them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<usize>,
+    /// Bent into an arch, a wave or the like, as a whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warp: Option<warp::Warp>,
 }
 
 fn one() -> f64 {
@@ -283,6 +287,7 @@ impl Shape {
             locked: false,
             parts: Vec::new(),
             left_out: Vec::new(),
+            warp: None,
         }
     }
 
@@ -297,9 +302,9 @@ impl Shape {
         Affine::scale(self.sx, self.sy).then(&Affine::rotate(self.rotation)).then(&Affine::translate(self.x, self.y))
     }
 
-    /// The outline before it's moved, turned or stretched, every piece of it.
+    /// The outline before it's moved, turned or stretched, warped, every piece of it.
     pub fn full_outline(&self) -> Vec<El> {
-        self.kind.outline()
+        warp::warped(self.kind.outline(), self.warp.as_ref())
     }
 
     /// The outline that's drawn and cut, before it's moved, turned or stretched: without the
@@ -327,14 +332,15 @@ impl Shape {
 
     /// The width and height before turning.
     pub fn size(&self) -> (f64, f64) {
-        let (w, h) = self.kind.natural_size();
+        let (w, h) = self.natural_size();
         (w * self.sx.abs(), h * self.sy.abs())
     }
 
     /// Make the shape `w` × `h` before turning, keeping its middle where it is.
     pub fn set_size(&mut self, w: f64, h: f64) {
         let (w, h) = (w.max(MIN_SIZE_MM), h.max(MIN_SIZE_MM));
-        if self.kind.sized_by_itself() {
+        // Warped, its outline isn't its kind's any more, so it's stretched like any outline.
+        if self.kind.sized_by_itself() && !self.warp.is_some_and(|w| w.bends()) {
             match &mut self.kind {
                 Kind::Rect { w: kw, h: kh, corner } => {
                     (*kw, *kh) = (w, h);
@@ -350,7 +356,7 @@ impl Shape {
             self.sx = self.sx.signum();
             self.sy = self.sy.signum();
         } else {
-            let (nw, nh) = self.kind.natural_size();
+            let (nw, nh) = self.natural_size();
             if nw > 1e-9 {
                 self.sx = self.sx.signum() * w / nw;
             }
@@ -365,7 +371,7 @@ impl Shape {
     pub fn hit(&self, p: Point, slop: f64) -> bool {
         // Anywhere in a piece of text's box, so the gaps between letters count.
         if let Kind::Text(_) = self.kind {
-            let (w, h) = self.kind.natural_size();
+            let (w, h) = self.natural_size();
             let m = self.matrix();
             let Some((x, y)) = m.invert().map(|inv| inv.apply(p)) else { return false };
             let slop = slop / m.scale_factor().max(1e-9);
@@ -802,7 +808,7 @@ impl Design {
         let name = (old_label != new_label && named_by_text).then(|| self.fresh_name(&new_label));
         let align = text.align;
         let Some(s) = self.get_mut(id) else { return };
-        let (ow, oh) = s.kind.natural_size();
+        let (ow, oh) = s.natural_size();
         if let Kind::Text(old) = &s.kind
             && !contour::same_pieces(old, &text)
         {
@@ -812,7 +818,7 @@ impl Design {
         if let Some(n) = name {
             s.name = n;
         }
-        let (nw, nh) = s.kind.natural_size();
+        let (nw, nh) = s.natural_size();
         if ow > 0.0 || oh > 0.0 {
             let dx = match align {
                 text::TextAlign::Left => (nw - ow) / 2.0,
@@ -850,21 +856,26 @@ impl Design {
             };
             let m = s.matrix();
             let Some(mut at) = self.shapes.iter().position(|o| o.id == s.id) else { continue };
+            // The letters' outlines as the text draws them, warped with the rest of the word.
+            let full = s.full_outline();
+            let pieces = contour::pieces(&full);
             let mut first = 0;
             for l in letters {
                 // Each letter leaves out the pieces of it the text did.
                 let count = contour::count(&l.outline);
                 let left_out = contour::within(&s.left_out, first, count);
+                let outline = pieces.get(first..first + count).unwrap_or_default().concat();
                 first += count;
                 if left_out.len() == count {
                     continue;
                 }
-                let (d, c) = geom::centred(&l.outline);
+                let (d, c) = geom::centred(&outline);
                 let (x, y) = m.apply(c);
                 let name = self.fresh_name(if l.text.trim().is_empty() { "Letter" } else { l.text.trim() });
                 let id = self.new_id();
                 at += 1;
-                self.shapes.insert(at.min(self.shapes.len()), Shape { id, name, kind: Kind::Path { d }, x, y, group, left_out, ..s.clone() });
+                self.shapes
+                    .insert(at.min(self.shapes.len()), Shape { id, name, kind: Kind::Path { d }, x, y, group, left_out, warp: None, ..s.clone() });
                 out.push(id);
             }
             self.shapes.retain(|o| o.id != s.id);

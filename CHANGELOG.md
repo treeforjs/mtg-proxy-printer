@@ -42,6 +42,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   drawn with, such as the hole in a letter or one piece of an imported drawing, by
   clicking it in a picture of the shape. What's left out isn't drawn or cut, and
   clicking it again, or Show all, brings it back.
+- **Warp**, in the inspector: bend a shape into an arch (up or down), a bulge, a
+  pinch, a wave, a flag or a rise, by as much as you like. The shape stays as it
+  was underneath, so the bend can be changed or taken off at any time, and text
+  stays text you can type in while it's warped.
 - **Cut the design** from its Cut step. The mat shows each cut in the order it's
   made, numbered, with the moves between them dashed. Cuts inside a shape go before
   the shape itself, so a piece never comes loose before its holes are cut; then the

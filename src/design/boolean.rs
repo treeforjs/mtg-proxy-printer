@@ -207,6 +207,7 @@ fn placed(part: &Shape, outer: &Affine) -> Shape {
         let (outline, at) = geom::centred(&outline);
         p.kind = Kind::Path { d: outline };
         p.left_out.clear();
+        p.warp = None;
         (p.x, p.y) = (e + at.0, f + at.1);
         (p.rotation, p.sx, p.sy) = (0.0, 1.0, 1.0);
     }

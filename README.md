@@ -714,6 +714,14 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   the shape keeps its size and place, so nothing moves when a piece comes back.
   Text keeps what's left out through changes of size, spacing and curve, and when
   it's turned into letters or a shape; other words start with every piece shown.
+- **Warp** bends a shape as a whole, from the inspector: **Arch** bows it up in the
+  middle (or down, with a bend below nothing), **Bulge** swells it out top and
+  bottom, **Pinch** draws its sides in, **Wave** sends it up and down from side to
+  side, **Flag** ripples it more and more from the left, and **Rise** lifts it from
+  left to right. Bend sets how far, from -100% to 100%. The shape underneath doesn't
+  change, so the warp can be changed or taken off whenever you like; warped text is
+  still text, bent as a word, and keeps its warp when it's turned into a shape (as
+  letters, each keeps its place in the bend). Straight sides bend smoothly too.
 - **Layers** lists every shape, the topmost first, with groups together. Hide a
   shape to leave it out, or lock it to keep it where it is.
 - **Nesting** fits shapes close together to waste as little material as possible:

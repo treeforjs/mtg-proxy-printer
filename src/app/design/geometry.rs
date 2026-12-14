@@ -1,8 +1,8 @@
-//! New outlines from the selection, in the inspector: weld, slice and the other ways of
-//! combining shapes, offsets, and the pieces of an outline left out; and the commands behind
-//! them.
+//! The selection's outline, in the inspector: warps, the pieces of an outline left out, weld,
+//! slice and the other ways of combining shapes, and offsets; and the commands behind them.
 
 mod contour;
+mod warp;
 
 use egui::{RichText, Ui, vec2};
 
@@ -102,6 +102,7 @@ impl App {
 /// The inspector's sections for changing the selection's outline and making new outlines
 /// from it.
 pub(super) fn sections(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens, pending: &mut Vec<String>) {
+    warp::section(ui, doc, design, sel, now, t);
     contour::section(ui, doc, design, sel, now, t);
     combine_section(ui, design, sel, t, pending);
     offset_section(ui, design, sel, t, pending);
@@ -326,5 +327,39 @@ mod tests {
         assert_eq!(app.doc().unwrap().view.selection, vec![id], "the selection stays");
         run(&ctx, &mut app, size, &mut time, &["edit.undo"]);
         assert_eq!(design(&app).get(id).unwrap().left_out, vec![1], "one step to undo");
+    }
+
+    #[test]
+    fn a_warped_shape_is_drawn_and_shown_in_the_inspector_as_it_is() {
+        use crate::design::text::Text;
+        use crate::design::warp::{Style, Warp};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["file.new_design"]);
+        let bent = Some(Warp { style: Style::Wave, amount: 33.5 });
+        let mut id = 0;
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| {
+                let mut s = Shape::new(Kind::Text(Text::new("Wave")), (100.0, 100.0));
+                s.warp = bent;
+                id = d.add(s);
+            });
+            d.view.selection = vec![id];
+        }
+        for _ in 0..3 {
+            frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+        }
+        assert_eq!(design(&app).get(id).unwrap().warp, bent, "drawing it changes nothing");
+        // Each style, and none, is drawn without a hitch.
+        for style in Style::ALL {
+            if let Some(d) = app.doc_mut() {
+                d.edit_design("", time, |d| d.get_mut(id).unwrap().warp = Some(Warp { style, amount: -60.0 }));
+            }
+            frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+            assert_eq!(design(&app).get(id).unwrap().warp.unwrap().style, style);
+        }
+        run(&ctx, &mut app, size, &mut time, &["edit.undo"]);
+        assert_eq!(design(&app).get(id).unwrap().warp.unwrap().style, Style::Flag, "one step to undo");
     }
 }

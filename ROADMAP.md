@@ -28,7 +28,7 @@ Ticked off as each one is done:
 - [x] Contour: leave out parts of a shape's outline
 - [ ] Attach: keep shapes where they are on the mat
 - [ ] Flatten: print a shape's fill and cut only its outline
-- [ ] Warp
+- [x] Warp
 - [ ] Pattern fills for printed designs
 - [ ] Templates: boxes, envelopes, gift tags, folded cards and cake toppers
 
