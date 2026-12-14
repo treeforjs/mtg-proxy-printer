@@ -68,7 +68,7 @@ out with rounded corners. No Silhouette Studio, no Windows.
   light and dark appearances, and unsaved work kept safe from a crash. A command line covers the same jobs for scripts.
 
 The interface follows the [craft-ui](https://github.com/treeforjs/craftworks)
-design system.
+design system. What's planned next, on the way to 1.0, is in [ROADMAP.md](ROADMAP.md).
 
 ## Hardware
 
