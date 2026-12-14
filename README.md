@@ -140,6 +140,13 @@ has these downloads for 64-bit PCs:
   (see below) to use the cutter. Its settings and images are kept under
   `~/.var/app/io.github.treeforjs.MagicCraft/`.
 
+- **Arch Linux**: `magiccraft-bin-<version>-1-x86_64.pkg.tar.zst` (from 0.2.0 on), the
+  prebuilt program as a pacman package, udev rule included.
+
+  ```sh
+  sudo pacman -U magiccraft-bin-*-x86_64.pkg.tar.zst
+  ```
+
 `SHA256SUMS` lists each download's checksum: `sha256sum -c SHA256SUMS --ignore-missing`.
 
 ### 3. Or build it from source
@@ -182,8 +189,24 @@ from the release tarball, so nothing is compiled and `rust` isn't needed. Instal
 `cups` to print and `sane` to scan, if you haven't already.
 
 **New versions.** The app looks at the releases page once a day and says when a newer
-version is out, with a link to what's new. Turn that off in Settings, under New
-versions.
+version is out. *Check for updates* (in the command palette, or Settings under New
+versions) looks now. It shows what's new, and nothing is downloaded until you click
+**Download and install**. Then it downloads the new version, checks it against the
+release's `SHA256SUMS`, and installs it the same way you installed this one:
+
+| Installed with | The update |
+| --- | --- |
+| `install.sh` from a release | installs over this copy, where it is |
+| The Flatpak | is installed with flatpak |
+| The `.deb` | is installed with apt, which asks for your password |
+| pacman (`magiccraft-bin` or `packaging/arch`) | is installed with pacman as `magiccraft-bin`, which asks for your password |
+| Built from source | shows the steps instead: `git pull`, then `packaging/install.sh` |
+
+**Restart now** opens the new version with the projects you had open (save them
+first). Without `pkexec` to ask for the password, the package is left in your
+Downloads folder with the command that installs it. On the command line,
+`magiccraft upgrade` does the same, asking before it downloads (`--yes` doesn't ask;
+`--check` only looks). Turn off the daily look in Settings, under New versions.
 
 ## How to use it
 
@@ -644,6 +667,9 @@ magiccraft back-test-pdf OUT.pdf [--paper letter|a4|legal]
 magiccraft align-backs X,Y X,Y X,Y X,Y
                                     Enter where the crosses landed on grids 1 to 4
                                     to set the nudge
+magiccraft upgrade [--check] [--yes]
+                                    Look for a new version, show what's new, and
+                                    when you say yes, download and install it
 ```
 
 `--svg` writes the cut paths over the marks, so you can check a job by eye before

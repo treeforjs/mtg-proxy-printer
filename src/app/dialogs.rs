@@ -253,8 +253,10 @@ impl App {
         self.combine_dialog(ctx, t);
         self.deck_changes_dialog(ctx, t);
         self.make_card_dialog(ctx, t);
+        self.updates_dialog(ctx, t);
         self.measure_dialog(ctx, t);
         if self.settings_open {
+            let mut check_now = false;
             let r = egui::Modal::new(egui::Id::new("settings")).frame(modal_frame(t)).show(ctx, |ui| {
                 ui.set_width(420.0);
                 title(ui, "Settings", t);
@@ -280,10 +282,17 @@ impl App {
                         changed = true;
                     }
                     ui.label(
-                        RichText::new("Looks at the releases on GitHub once a day. Nothing about you or your cards is sent.")
-                            .size(type_size::SMALL)
-                            .color(t.text_muted),
+                        RichText::new(
+                            "Looks at the releases on GitHub once a day. Nothing about you or your cards is sent, \
+                             and nothing is downloaded until you say so.",
+                        )
+                        .size(type_size::SMALL)
+                        .color(t.text_muted),
                     );
+                    ui.add_space(space::XS);
+                    if craft_ui::button(ui, "Check for updates", Variant::Secondary).clicked() {
+                        check_now = true;
+                    }
                 });
                 ui.add_space(space::MD);
                 let mut close = false;
@@ -299,6 +308,10 @@ impl App {
             }
             if close || r.should_close() {
                 self.settings_open = false;
+            }
+            if check_now {
+                self.settings_open = false;
+                self.check_for_updates(ctx);
             }
         }
         if self.help_open {

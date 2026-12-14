@@ -81,8 +81,13 @@ pub enum Msg {
         /// Where the cards came from, for a project that had none.
         source: Option<crate::project::DeckSource>,
     },
-    /// The latest release's version, or why it couldn't be found.
-    LatestRelease(Result<String, String>),
+    /// The latest release, or why it couldn't be found.
+    LatestRelease(Result<crate::updates::Release, String>),
+    /// What getting a new version came to.
+    UpdateDone {
+        release: crate::updates::Release,
+        done: Result<crate::updates::Outcome, String>,
+    },
     /// How a project's deck has changed since the cards were found.
     DeckChanged {
         doc: u64,

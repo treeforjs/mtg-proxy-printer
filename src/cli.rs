@@ -98,6 +98,10 @@ Usage:
   magiccraft align-backs X,Y X,Y X,Y X,Y
                                       Enter where the crosses landed on grids 1 to 4
                                       (right and down are positive) to set the nudge
+  magiccraft upgrade [--check] [--yes]
+                                      Look for a new version, show what's new, and when
+                                      you say yes (or with --yes), download and install it
+                                      the way this copy was installed. --check only looks
   magiccraft --help | --version
 
 Blade, printer and calibration settings are shared with the app.";
@@ -129,6 +133,7 @@ pub fn is_command(args: &[String]) -> bool {
                 | "collection"
                 | "back-test-pdf"
                 | "align-backs"
+                | "upgrade"
                 | "--help"
                 | "-h"
                 | "help"
@@ -226,6 +231,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let a = Args::parse(&rest, &["--new"]);
             a.unknown_flags(&["--check"])?;
             update(Path::new(a.arg(0, "the project")?), a.value("--new").map(Path::new), a.flag("--check"))
+        }
+        "upgrade" => {
+            let a = Args::parse(&rest, &[]);
+            a.unknown_flags(&["--check", "--yes", "-y"])?;
+            upgrade(a.flag("--check"), a.flag("--yes") || a.flag("-y"))
         }
         "make-card" => {
             let a = Args::parse(&rest, &["--name", "--cost", "--type", "--text", "--flavor", "--pt", "--art", "--copies"]);
@@ -617,6 +627,78 @@ fn step_progress() -> impl FnMut(String, Option<f32>) {
             last = line;
         }
     }
+}
+
+/// Look for a new version and, when you say so, get it.
+fn upgrade(check: bool, yes: bool) -> Result<(), String> {
+    use crate::updates::{self, Block, Install, Outcome};
+    use std::io::{BufRead, IsTerminal, Write};
+    let install = updates::detect();
+    eprintln!("Looking for a new version...");
+    let release = updates::latest()?;
+    println!("You have MagicCraft {} ({}).", updates::VERSION, install.describe());
+    if !release.is_newer() {
+        println!("It's up to date: the latest release is {}.", release.version);
+        return Ok(());
+    }
+    let date = if release.date.is_empty() { String::new() } else { format!(", released {}", release.date) };
+    println!("MagicCraft {} is out{date}.", release.version);
+    for block in updates::note_blocks(&release.notes) {
+        match block {
+            Block::Heading(h) => println!("\n{h}"),
+            Block::Bullet(b) => println!("  - {b}"),
+            Block::Paragraph(p) => println!("{p}"),
+        }
+    }
+    println!("\n{}", install.how_to_update());
+    if check || install == Install::Source {
+        return Ok(());
+    }
+    if !yes {
+        let question = if install.updates_itself() { "Download and install it?" } else { "Download it?" };
+        print!("{question} [y/N] ");
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        let _ = std::io::stdin().lock().read_line(&mut answer);
+        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+            println!("Left as it is.");
+            return Ok(());
+        }
+    }
+    // Download progress rewrites one line on a terminal; everything else gets its own.
+    let tty = std::io::stderr().is_terminal();
+    let mut last = String::new();
+    let mut on_line = false;
+    let outcome = updates::apply(&release, &install, &mut |line, _| {
+        if line == last {
+            return;
+        }
+        let downloading = line.starts_with("Downloading");
+        if tty && downloading {
+            eprint!("\r\x1b[2K{line}");
+            on_line = true;
+        } else if !downloading || !last.starts_with("Downloading") {
+            if on_line {
+                eprintln!();
+                on_line = false;
+            }
+            eprintln!("{line}");
+        }
+        last = line;
+    });
+    if on_line {
+        eprintln!();
+    }
+    match outcome? {
+        Outcome::Installed => println!("MagicCraft {} is installed. Open it again to use it.", release.version),
+        Outcome::Downloaded(path) => {
+            println!("Downloaded to {}.", path.display());
+            if let Some(command) = install.manual_command(&path) {
+                println!("Install it with:\n  {command}");
+            }
+        }
+    }
+    Ok(())
 }
 
 fn import(source: &str, out: &Path, opts: crate::import::GatherOptions) -> Result<(), String> {

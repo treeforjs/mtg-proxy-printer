@@ -1515,6 +1515,7 @@ dependencies = [
  "nusb",
  "pdf-writer",
  "rfd",
+ "ring",
  "rustls",
  "serde",
  "serde_json",

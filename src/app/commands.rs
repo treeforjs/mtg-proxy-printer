@@ -70,7 +70,10 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("file.combine", "Combine open projects into a new one", "File", Some("layers")), "merge join run together several"),
     kw(cmd("app.show_setup", "Show the setup checklist", "App", Some("circle-check")), "getting started first steps calibrate"),
     kw(cmd("app.hide_setup", "Hide the setup checklist", "App", Some("x")), "getting started first steps"),
-    kw(cmd("app.releases", "See the latest release", "App", Some("file-down")), "update new version download changelog what's new"),
+    kw(
+        cmd("app.check_updates", "Check for updates", "App", Some("file-down")),
+        "update upgrade new version download install release changelog what's new",
+    ),
     with_key(cmd("edit.undo", "Undo", "Edit", Some("undo-2")), Modifiers::COMMAND, Key::Z),
     with_key(cmd("edit.redo", "Redo", "Edit", Some("redo-2")), CMD_SHIFT, Key::Z),
     cmd("mode.cards", "Cards", "Step 1", Some("layout-grid")),

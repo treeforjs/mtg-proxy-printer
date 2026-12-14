@@ -1,7 +1,8 @@
 # Maintainer: treeforjs <68580016+treeforjs@users.noreply.github.com>
 #
 # Installs a release's prebuilt program, from the tarball on the releases page, so nothing
-# is compiled. For a new release: set pkgver (and pkgrel=1), then
+# is compiled. Each release has this package built (by build.sh). For a new release: set
+# pkgver (and pkgrel=1), then
 #   updpkgsums && makepkg --printsrcinfo > .SRCINFO
 
 pkgname=magiccraft-bin

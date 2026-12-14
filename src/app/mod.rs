@@ -14,6 +14,7 @@ mod printings;
 mod search;
 mod setup;
 mod thumbs;
+mod updates;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -109,6 +110,9 @@ pub struct App {
     help_open: bool,
     confirm_quit: bool,
     allow_quit: bool,
+    /// The program as it was started, to start again after an update replaces it.
+    exe: PathBuf,
+    updates_dialog: Option<updates::UpdatesDialog>,
     /// Where unsaved projects are copied in case of a crash (none in tests), and when they
     /// were last looked at.
     recovery_dir: Option<PathBuf>,
@@ -244,6 +248,8 @@ impl App {
             help_open: false,
             confirm_quit: false,
             allow_quit: false,
+            exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("magiccraft")),
+            updates_dialog: None,
             recovery_dir: if cfg!(test) { None } else { crate::recovery::dir() },
             autosave_checked_at: 0.0,
             readings: [(0.0, 0.0); 5],
@@ -857,7 +863,7 @@ impl App {
             "cut.test" => self.cut(ctx, CutKind::Test),
             "cards.add_tokens" => self.add_tokens(ctx, false),
             "cards.check_deck" => self.check_deck(ctx),
-            "app.releases" => ctx.open_url(egui::OpenUrl::new_tab(crate::updates::RELEASES_PAGE)),
+            "app.check_updates" => self.check_for_updates(ctx),
             "cards.make_card" => self.open_make_card(false),
             "cards.edit_card" => self.open_make_card(true),
             "cards.fill_tokens" => self.add_tokens(ctx, true),
@@ -1601,17 +1607,8 @@ impl App {
                         self.toasts.push(Toast::info(text).with_action("Choose printings", "cards.choose_printings"));
                     }
                 }
-                Msg::LatestRelease(Ok(latest)) => {
-                    self.settings.updates.checked = crate::updates::now();
-                    if self.settings.updates.worth_telling(&latest) {
-                        self.settings.updates.told = latest.clone();
-                        let text = format!("MagicCraft {latest} is out. You have {}.", env!("CARGO_PKG_VERSION"));
-                        self.toasts.push(Toast::info(text).with_action("What\u{2019}s new", "app.releases"));
-                    }
-                    self.settings_touched(now);
-                }
-                // Offline, or GitHub didn't answer: look again next time.
-                Msg::LatestRelease(Err(_)) => {}
+                Msg::LatestRelease(found) => self.latest_release(found, now),
+                Msg::UpdateDone { release, done } => self.update_done(release, done),
                 Msg::DeckChanged { doc, changes } => {
                     let title = self.doc_by_id(doc).map(|d| d.title()).unwrap_or_default();
                     if changes.is_empty() {
