@@ -70,6 +70,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   pieces, no further apart than you set. The lines stop just short of every outline,
   so they never cut into the design. They're cut after the design, and the mat shows
   them with it before anything is cut.
+- **Print, then cut** any design: turn on **Print** for a shape in the inspector
+  and it prints in its colour, then cuts out where it printed. The design gets a
+  Print step showing the page as it prints, with the registration marks and the
+  space they need shaded; the material has to be Letter, A4 or Legal. Print it, or
+  save it as a PDF, then the cut finds the marks first. On the command line:
+  `pdf DESIGN.mcdesign OUT.pdf`, `print DESIGN.mcdesign`, then `cut DESIGN.mcdesign`.
 
 ### Cards
 

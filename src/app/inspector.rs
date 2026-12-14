@@ -221,6 +221,7 @@ impl App {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.mode {
             Mode::Cards if self.designing() => self.design_panel(ui, t),
             Mode::Cards => self.cards_panel(ui, t),
+            Mode::Print if self.designing() => self.design_print_panel(ui, t),
             Mode::Print => self.print_panel(ui, t),
             Mode::Cut => self.cut_panel(ui, t),
         });
@@ -1093,6 +1094,8 @@ impl App {
         let mut changed = false;
         let mut refresh = false;
         let designing = self.designing();
+        // Cuts are lined up with registration marks for card sheets and designs that print.
+        let marks = !designing || self.design_prints();
         if designing {
             self.design_cut_section(ui, t);
             self.weeding_section(ui, t);
@@ -1181,8 +1184,8 @@ impl App {
             }
             note(ui, "Test on a spare sheet first. Card stock usually needs more force and two passes.", t);
         });
-        // A design is cut from the mat's corner, with no marks to line up with.
-        if !designing {
+        // A design that doesn't print is cut from the mat's corner, with no marks to line up with.
+        if marks {
             craft_ui::section(ui, "calibration", "Calibration", true, |ui| {
                 note(ui, "Moves every cut to match where your printer puts the marks.", t);
                 changed |=

@@ -9,6 +9,7 @@ pub mod geom;
 pub mod import;
 pub mod nest;
 pub mod offset;
+pub mod print;
 pub mod render;
 pub mod text;
 pub mod tile;
@@ -259,6 +260,9 @@ pub struct Shape {
     /// Bent into an arch, a wave or the like, as a whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warp: Option<warp::Warp>,
+    /// Printed in its colour, then cut out where it printed, rather than only cut.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub print: bool,
 }
 
 fn one() -> f64 {
@@ -288,6 +292,7 @@ impl Shape {
             parts: Vec::new(),
             left_out: Vec::new(),
             warp: None,
+            print: false,
         }
     }
 

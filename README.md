@@ -769,6 +769,21 @@ A design cut in tiles is cut a tile at a time: the Cut step shows the tile to cu
 next, outlined, with what it cuts, and arrows to choose another. Put that tile's
 material in the mat's corner and choose **Cut tile 1**; when it's done, unload, load
 the material for the next tile and cut that. Tiles with nothing on them are left out.
+**Print, then cut.** Select a shape and turn on **Print, then cut out** in the
+inspector: it prints in its colour, and the cutter cuts round it where it printed,
+for stickers, labels and printed card stock. The material has to be a sheet the
+printer takes, Letter, A4 or Legal (set under Mat, or with the buttons in the Print
+step). The design then has a **Print** step showing the page as it will print: the
+black registration marks in three corners, and shaded, the space round them and the
+edge of the page the cutter can't reach once it has found the marks, with a dashed
+line round the part it can. Shapes that print over that space are pointed out before
+anything is printed. The marks' size and place, the printer, its paper type and the
+print quality are in the panel on the right. **Print the design**, or **Save PDF** to
+print it from somewhere else at 100% (actual size). When the ink is dry, put the page
+in the top-left corner of the mat and choose **Cut the design** in the Cut step: the
+cutter finds the marks first, then cuts every outline where it printed, with the same
+calibration the cards use. Shapes that don't print are cut too, so a printed sticker
+can have a plain cut line beside it.
 
 ## Command line
 
@@ -811,10 +826,14 @@ magiccraft export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
 magiccraft pdf PROJECT OUT.pdf [--fronts] [--sheets N|N-M]
                                     Write the print sheets, each followed by its
                                     back when card backs are on
+magiccraft pdf DESIGN.mcdesign OUT.pdf
+                                    Write a design's printed shapes on a page the
+                                    size of its material, with registration marks
 magiccraft print PROJECT [--backs] [--sheets N|N-M]
                                     Print the fronts at 100%, or with --backs the
                                     backs, after turning the printed sheets over.
                                     --sheets 9-15 prints sheets 9 to 15 only
+magiccraft print DESIGN.mcdesign    Print a design's printed shapes, to cut out after
 magiccraft color-test PROJECT OUT.pdf [--card N]
                                     Write a colour test sheet of card N
 magiccraft papers [NAME] [--type [TYPE]]
@@ -841,9 +860,11 @@ magiccraft cut PROJECT --sheet N [--dry-run] [--pause] [--svg OUT.svg]
                                     1). --pause waits after the marks are read,
                                     to peel off a sticky note
 magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
-                                    Cut a design, from the mat's top-left corner;
-                                    one cut in tiles a tile at a time (the first
-                                    with something on it, unless --tile says)
+                                    Cut a design, from the mat's top-left corner,
+                                    or where it printed when it has printed
+                                    shapes; one cut in tiles a tile at a time
+                                    (the first with something on it, unless
+                                    --tile says)
 magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
                                     Cut a drawing's outlines: an SVG where its
                                     page puts them, a DXF in the middle of the mat

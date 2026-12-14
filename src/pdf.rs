@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::calibration;
 use crate::cutpaths;
 use crate::images::PreparedImage;
-use crate::layout::{PageLayout, Rect};
+use crate::layout::{PageLayout, Rect, RegMarks};
 
 /// Points per millimetre.
 const K: f64 = 72.0 / 25.4;
@@ -631,6 +631,65 @@ pub fn back_test_pdf(layout: &PageLayout, flip: Flip, nudge: (f64, f64), printer
         draw_footer(&mut cv, layout, &format!("Back alignment test - back - {paper}"), printer_margin, lowest);
         doc.page(layout.width, layout.height, cv, &[]);
     }
+    doc.finish()
+}
+
+/// A picture as raw RGB pixels, squeezed with zlib: nothing is lost, so the edges of printed
+/// shapes stay sharp where the blade follows them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FlatImage {
+    pub zlib: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl FlatImage {
+    /// From `rgb`: three bytes a pixel, row by row from the top.
+    pub fn rgb(rgb: &[u8], width: u32, height: u32) -> Self {
+        Self { zlib: miniz_oxide::deflate::compress_to_vec_zlib(rgb, 6), width, height }
+    }
+}
+
+/// A design's page, to print and then cut: its picture over `place` (millimetres from the
+/// page's top-left corner), the registration marks round it as on card sheets, and a line in
+/// the bottom margin saying how to print it.
+pub fn design_pdf(
+    title: &str,
+    (width, height): (f64, f64),
+    marks: &RegMarks,
+    picture: Option<(&FlatImage, Rect)>,
+    footer: &str,
+    printer_margin: f64,
+) -> Vec<u8> {
+    let mut doc = Doc::new(title);
+    let mut cv = Canvas::new(height);
+    let mut used: Vec<(String, Ref)> = Vec::new();
+    if let Some((img, place)) = picture {
+        let id = doc.alloc();
+        let mut x = doc.pdf.image_xobject(id, &img.zlib);
+        x.filter(Filter::FlateDecode);
+        x.width(i32::try_from(img.width).unwrap_or(i32::MAX));
+        x.height(i32::try_from(img.height).unwrap_or(i32::MAX));
+        x.color_space().device_rgb();
+        x.bits_per_component(8);
+        x.finish();
+        cv.image(Name(b"Im0"), place, place, false);
+        used.push(("Im0".to_owned(), id));
+    }
+    cv.fill_rects(&marks.rects(), 0.0);
+    // Below the marks, shrunk rather than run into the bottom-left bracket.
+    let size = 6.0;
+    let baseline = height - printer_margin.max(2.0) - 0.6;
+    let right = width - printer_margin.max(2.0) - 1.0;
+    if baseline - size / K > marks.bottom() + 0.5 {
+        let room = right - (marks.x + marks.length + 4.0);
+        let w = text_width_mm(footer, size);
+        let size = if w > room && w > 0.0 { size * room / w } else { size };
+        if size >= 3.5 {
+            cv.text(right, baseline, size, footer, Align::Right, false);
+        }
+    }
+    doc.page(width, height, cv, &used);
     doc.finish()
 }
 

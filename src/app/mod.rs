@@ -1584,6 +1584,8 @@ impl App {
         }
         // The tile being cut, and how many there are, when a design is cut in tiles.
         let mut tile = None;
+        // A design that printed is cut like a sheet: found by its marks.
+        let mut printed = false;
         let (doc, sheet, job): (u64, Option<usize>, Build) = match kind {
             CutKind::Calibration | CutKind::Test => {
                 let l = match self.calibration_layout() {
@@ -1622,6 +1624,7 @@ impl App {
             CutKind::Design => match self.design_job() {
                 Some(Ok((d, j, t))) => {
                     tile = t;
+                    printed = j.marks.is_some();
                     (d, None, ready(j))
                 }
                 Some(Err(e)) => return self.toasts.push(Toast::error(e)),
@@ -1655,7 +1658,7 @@ impl App {
                             "Load the mat with a blank sheet",
                             "Load the mat with blank paper or card stock in the top-left corner, against the guide. Nothing needs to be printed on it.",
                         ),
-                        CutKind::Design => {
+                        CutKind::Design if !printed => {
                             ("Load the mat with the material", "Load the mat with the material in its top-left corner, against the guide.")
                         }
                         CutKind::Texture | CutKind::FoilCards if foil == crate::texture::Foil::Sticker => (
@@ -1950,6 +1953,9 @@ impl App {
                 }
             }
             DialogPurpose::SavePdf { doc } => {
+                if self.docs.iter().any(|d| d.id == doc && d.project.is_design()) {
+                    return self.save_design_pdf(ctx, doc, first);
+                }
                 let Some(d) = self.docs.iter().find(|d| d.id == doc) else { return };
                 let (project, title, print) = (d.project.clone(), d.title(), self.settings.print.clone());
                 let path = if first.extension().is_some() { first } else { first.with_extension("pdf") };
@@ -2140,7 +2146,7 @@ impl App {
 
     /// The steps the active project has: a design is made, then cut.
     fn modes(&self) -> Vec<Mode> {
-        if self.designing() { vec![Mode::Cards, Mode::Cut] } else { Mode::ALL.to_vec() }
+        if self.designing() { self.design_steps() } else { Mode::ALL.to_vec() }
     }
 
     /// The step's main action (right of the top bar), and one secondary beside it.
@@ -2151,7 +2157,9 @@ impl App {
         let Some(d) = self.doc() else { return };
         if d.project.is_design() {
             // The rail and the inspector carry a design's other actions.
-            if self.mode == Mode::Cut {
+            if self.mode == Mode::Print {
+                self.design_print_actions(ui);
+            } else if self.mode == Mode::Cut {
                 if self.cutting() {
                     if craft_ui::button_with_icon(ui, Some("x"), "Stop cutting", Variant::Secondary).clicked() {
                         self.pending.push("cut.stop".into());
@@ -2380,6 +2388,10 @@ impl App {
             let mode = self.mode;
             let cut = self.settings.cut.clone();
             let actions = match self.docs.get_mut(self.active) {
+                Some(doc) if doc.project.is_design() && mode == Mode::Print => {
+                    ui.scope_builder(UiBuilder::new().max_rect(canvas_rect), |ui| design::print::show(ui, doc, &t));
+                    Vec::new()
+                }
                 Some(doc) if doc.project.is_design() => {
                     let cut_step = mode == Mode::Cut;
                     let commands = ui.scope_builder(UiBuilder::new().max_rect(canvas_rect), |ui| design::show(ui, doc, cut_step, &t)).inner;

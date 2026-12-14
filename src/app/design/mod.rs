@@ -4,6 +4,7 @@
 mod geometry;
 mod layout;
 mod panel;
+pub(super) mod print;
 
 use egui::{Align2, Color32, CornerRadius, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -282,6 +283,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         painter.image(tex.id(), draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
     }
     layout::tile_grid(ui, &painter, doc, &design, m, cut_step, t);
+    print::overlay(&painter, &doc.project, &design, m);
     if cut_step {
         let (pieces, start) = layout::cut_preview(ui, doc, &design);
         cut_order(&painter, &pieces, start, m, t);

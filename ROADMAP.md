@@ -49,7 +49,7 @@ Ticked off as each one is done:
       paper too, so choosing textured card stock chooses its blade force and depth)
 - [ ] Mirroring for iron-on and sublimation
 - [ ] Kiss-cut sticker sheets
-- [ ] Print then cut any design
+- [x] Print then cut any design
 - [ ] A mat preview, with designs split across mats by colour and pieces moved between
       mats
 - [x] Nesting

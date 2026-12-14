@@ -1,0 +1,508 @@
+//! Print then cut, in the app: which shapes print, the Print step's page with its
+//! registration marks, printing it or saving it as a PDF, and the marks and the area that
+//! can't be cut shown on the canvas.
+
+use egui::{Align2, Color32, CornerRadius, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+
+use craft_ui::tokens::{space, type_size};
+use craft_ui::{Tip, Toast, Tokens, Variant};
+
+use super::super::App;
+use super::super::commands::Mode;
+use super::super::doc::Doc;
+use super::super::jobs::{DialogPurpose, Msg};
+use super::{MAT, MAT_BORDER_MM, MAT_EDGE, MATERIAL, Mapping, RULER};
+use crate::design::print::{self, Page};
+use crate::design::render::Placement;
+use crate::design::{Design, Shape};
+use crate::printing::{self, Quality};
+use crate::project::Project;
+
+const LABEL_W: f32 = 72.0;
+/// The part of the page that can't be cut, and the space kept clear round the marks:
+/// slate grey at a fifth, premultiplied.
+const SHADE: Color32 = Color32::from_rgba_premultiplied(10, 12, 13, 0x38);
+const DASH: Color32 = Color32::from_rgb(0x5C, 0x6B, 0x73);
+
+fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
+        ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, craft_ui::fonts::regular(type_size::BODY), t.text_muted);
+        add(ui)
+    })
+    .inner
+}
+
+fn note(ui: &mut Ui, text: &str, t: &Tokens) {
+    ui.add(egui::Label::new(RichText::new(text).size(type_size::SMALL).color(t.text_muted)).wrap());
+}
+
+fn mm(v: &mut f64, range: std::ops::RangeInclusive<f64>, speed: f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(v).range(range).speed(speed).max_decimals(2).suffix(" mm")
+}
+
+fn screen_rect(m: Mapping, x0: f64, y0: f64, x1: f64, y1: f64) -> Rect {
+    Rect::from_min_max(m.pos((x0, y0)), m.pos((x1, y1)))
+}
+
+/// The Print checkbox for the selected shapes that have an inside to print.
+pub(super) fn print_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens) {
+    let closed: Vec<u64> = sel.iter().copied().filter(|i| design.get(*i).is_some_and(Shape::is_closed)).collect();
+    if closed.is_empty() {
+        return;
+    }
+    let mut on = closed.iter().all(|i| design.get(*i).is_some_and(|s| s.print));
+    row(ui, "Print", t, |ui| {
+        let r = ui
+            .checkbox(&mut on, "Print, then cut out")
+            .on_hover_text("Print its fill on the printer, then cut its outline where it printed. The design gets a Print step.");
+        if r.changed() {
+            doc.edit_design("", now, |d| {
+                for s in d.shapes.iter_mut().filter(|s| closed.contains(&s.id)) {
+                    s.print = on;
+                }
+            });
+        }
+    });
+}
+
+/// The marks round the page, a dashed line round the area inside them, and the rest of the
+/// page shaded: what's there can't be cut where it printed. Only for designs that print.
+pub(super) fn overlay(painter: &egui::Painter, project: &Project, design: &Design, m: Mapping) {
+    if !print::prints(design) {
+        return;
+    }
+    let Ok(page) = print::page(design, &project.layout) else { return };
+    let a = page.area();
+    let (w, h) = (page.width, page.height);
+    for (x0, y0, x1, y1) in [(0.0, 0.0, w, a.y0), (0.0, a.y1, w, h), (0.0, a.y0, a.x0, a.y1), (a.x1, a.y0, w, a.y1)] {
+        painter.rect_filled(screen_rect(m, x0, y0, x1, y1), 0.0, SHADE);
+    }
+    for z in page.clear_zones() {
+        painter.rect_filled(screen_rect(m, z.x0, z.y0, z.x1, z.y1), 0.0, SHADE);
+    }
+    let corners = [(a.x0, a.y0), (a.x1, a.y0), (a.x1, a.y1), (a.x0, a.y1), (a.x0, a.y0)].map(|p| m.pos(p));
+    painter.extend(egui::Shape::dashed_line(&corners, Stroke::new(1.0, DASH), 6.0, 4.0));
+    for r in page.marks.rects() {
+        painter.rect_filled(screen_rect(m, r.x, r.y, r.x2(), r.y2()), 0.0, Color32::BLACK);
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct PreviewKey {
+    doc: u64,
+    revision: u64,
+    zoom: u32,
+    pan: [u32; 2],
+    size: [usize; 2],
+}
+
+/// The Print step's canvas: the page as it prints, on the mat, with the registration marks,
+/// the outlines that will be cut, and the area that can't be cut shaded.
+pub fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
+    let full = ui.max_rect();
+    ui.painter().rect_filled(full, 0.0, t.bg);
+    let draw = Rect::from_min_max(full.min + vec2(RULER, RULER), full.max);
+    let Some(design) = doc.project.design.clone() else { return };
+    let (mat_w, mat_h) = design.mat_size();
+    if doc.view.zoom <= 0.0 || doc.view.fit_next {
+        super::fit(&mut doc.view, draw, mat_w, mat_h);
+        doc.view.fit_next = false;
+    }
+    let resp = ui.interact(draw, ui.id().with(("design_print", doc.id)), Sense::click_and_drag());
+    super::zoom_and_scroll(ui, &mut doc.view, draw, &resp);
+    let m = Mapping { origin: draw.min + doc.view.pan, zoom: doc.view.zoom };
+    doc.view.origin = m.origin;
+
+    let painter = ui.painter().with_clip_rect(draw);
+    let mat = Rect::from_min_max(m.pos((0.0, 0.0)), m.pos((mat_w, mat_h)));
+    painter.rect(mat.expand(m.len(MAT_BORDER_MM)), CornerRadius::same(6), MAT, Stroke::new(1.0, MAT_EDGE), StrokeKind::Inside);
+    super::grid(&painter, &design, m, mat);
+    painter.rect_filled(screen_rect(m, 0.0, 0.0, design.material.w.min(mat_w), design.material.h.min(mat_h)), 0.0, MATERIAL);
+
+    let page = print::page(&design, &doc.project.layout);
+    if let Ok(page) = &page
+        && let Some(tex) = preview_texture(ui, doc, draw, &design, page)
+    {
+        painter.image(tex.id(), draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    // Where the blade goes, thin, over the print.
+    for piece in crate::design::cut::pieces(&design) {
+        let pts: Vec<egui::Pos2> = piece.poly.cut_points().iter().map(|&q| m.pos(q)).collect();
+        painter.add(egui::Shape::line(pts, Stroke::new(1.0, t.accent)));
+    }
+    overlay(&painter, &doc.project, &design, m);
+    super::rulers(ui, full, draw, m, &design, t);
+    let hint = match &page {
+        Ok(p) => format!("The page as it prints, {}: the cutter finds the black marks, then cuts along the blue lines.", p.label()),
+        Err(e) => e.clone(),
+    };
+    painter.text(
+        pos2(draw.center().x, draw.bottom() - space::XL),
+        Align2::CENTER_BOTTOM,
+        hint,
+        craft_ui::fonts::regular(type_size::BODY),
+        t.text_muted,
+    );
+}
+
+/// What prints, as pixels for the canvas, drawn again only when the design or the view change.
+fn preview_texture(ui: &Ui, doc: &Doc, draw: Rect, design: &Design, page: &Page) -> Option<egui::TextureHandle> {
+    let ppp = ui.ctx().pixels_per_point();
+    let size = [(draw.width() * ppp).round().max(1.0) as usize, (draw.height() * ppp).round().max(1.0) as usize];
+    let key = PreviewKey {
+        doc: doc.id,
+        revision: doc.revision,
+        zoom: (doc.view.zoom * ppp).to_bits(),
+        pan: [doc.view.pan.x.to_bits(), doc.view.pan.y.to_bits()],
+        size,
+    };
+    let id = egui::Id::new(("design_print_preview", doc.id));
+    if let Some((k, tex)) = ui.ctx().data(|d| d.get_temp::<(PreviewKey, egui::TextureHandle)>(id))
+        && k == key
+    {
+        return Some(tex);
+    }
+    let at = Placement { scale: f64::from(doc.view.zoom * ppp), origin: (f64::from(doc.view.pan.x * ppp), f64::from(doc.view.pan.y * ppp)) };
+    let pixmap = print::render(design, page, size[0] as u32, size[1] as u32, &at)?;
+    let image = egui::ColorImage::from_rgba_premultiplied(size, pixmap.data());
+    let tex = ui.ctx().load_texture("design_print", image, egui::TextureOptions::LINEAR);
+    ui.ctx().data_mut(|d| d.insert_temp(id, (key, tex.clone())));
+    Some(tex)
+}
+
+impl App {
+    /// Whether the active project is a design with something to print.
+    pub(in crate::app) fn design_prints(&self) -> bool {
+        self.doc().and_then(Doc::design).is_some_and(print::prints)
+    }
+
+    /// A design's steps: made, printed when something in it prints, then cut.
+    pub(in crate::app) fn design_steps(&self) -> Vec<Mode> {
+        if self.design_prints() { vec![Mode::Cards, Mode::Print, Mode::Cut] } else { vec![Mode::Cards, Mode::Cut] }
+    }
+
+    /// Whether a print-then-cut command can run now; None for other commands.
+    pub(in crate::app) fn print_command_enabled(&self, id: &str) -> Option<bool> {
+        let design = self.doc().and_then(Doc::design);
+        let sel = self.doc().map_or(&[][..], |d| d.view.selection.as_slice());
+        Some(match id {
+            "design.print" | "design.save_pdf" => design.is_some_and(print::prints) && !self.jobs.is_running("Printing"),
+            "design.toggle_print" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(Shape::is_closed))),
+            _ => return None,
+        })
+    }
+
+    /// Run a print-then-cut command. False for other commands.
+    pub(in crate::app) fn run_print_command(&mut self, ctx: &egui::Context, id: &str) -> bool {
+        let now = ctx.input(|i| i.time);
+        match id {
+            "design.print" => self.print_design(ctx),
+            "design.save_pdf" => {
+                let Some(d) = self.doc().filter(|d| d.project.is_design()) else { return true };
+                let (doc, name) = (d.id, format!("{}.pdf", d.title()));
+                self.jobs.dialog(ctx, DialogPurpose::SavePdf { doc }, move || {
+                    rfd::FileDialog::new()
+                        .set_title("Save the design's page as PDF")
+                        .set_file_name(name)
+                        .add_filter("PDF", &["pdf"])
+                        .save_file()
+                        .into_iter()
+                        .collect()
+                });
+            }
+            "design.toggle_print" => {
+                let Some(d) = self.doc_mut() else { return true };
+                let sel = d.view.selection.clone();
+                d.edit_design("", now, |design| {
+                    let closed: Vec<u64> = sel.iter().copied().filter(|i| design.get(*i).is_some_and(Shape::is_closed)).collect();
+                    let on = !closed.iter().all(|i| design.get(*i).is_some_and(|s| s.print));
+                    for s in design.shapes.iter_mut().filter(|s| closed.contains(&s.id)) {
+                        s.print = on;
+                    }
+                });
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Send the design's page to the printer.
+    fn print_design(&mut self, ctx: &egui::Context) {
+        let Some(d) = self.doc().filter(|d| d.project.is_design()) else { return };
+        let (project, title, print) = (d.project.clone(), d.title(), self.settings.print.clone());
+        let Some(design) = project.design.clone() else { return };
+        if let Err(e) = print::check(&design, &project.layout) {
+            return self.toasts.push(Toast::error(e));
+        }
+        self.jobs.spawn(ctx, "Printing", false, move |r| {
+            r.progress("Drawing the design", None);
+            let bytes = print::pdf(&design, &project.layout, &title)?;
+            let page = print::page(&design, &project.layout)?;
+            let path = super::super::temp_pdf(&title, &bytes)?;
+            r.progress("Sending to the printer", None);
+            let job = printing::print_pdf(&path, &print, page.paper.cups_media, &title, 1).map_err(|e| e.to_string())?;
+            r.send(Msg::Sent {
+                message: format!(
+                    "Sent the design to the printer (job {job}). When the ink is dry, put the page on the mat in its top-left corner, and cut it out."
+                ),
+                next: Some(("Cut it out", "mode.cut")),
+                color_test: false,
+            });
+            Ok(())
+        });
+    }
+
+    /// Save the design's page as a PDF, chosen in the save dialog.
+    pub(in crate::app) fn save_design_pdf(&mut self, ctx: &egui::Context, doc: u64, path: std::path::PathBuf) {
+        let Some(d) = self.docs.iter().find(|d| d.id == doc) else { return };
+        let (project, title) = (d.project.clone(), d.title());
+        let Some(design) = project.design.clone() else { return };
+        let path = if path.extension().is_some() { path } else { path.with_extension("pdf") };
+        self.jobs.spawn(ctx, "Saving PDF", false, move |r| {
+            r.progress("Drawing the design", None);
+            let bytes = print::pdf(&design, &project.layout, &title)?;
+            std::fs::write(&path, bytes).map_err(|e| format!("Couldn't save {}: {e}", path.display()))?;
+            r.send(Msg::Saved { message: format!("Saved {}. Print it at 100% (actual size), then cut it out.", super::super::file_name(&path)) });
+            Ok(())
+        });
+    }
+
+    /// The top bar's buttons in a design's Print step.
+    pub(in crate::app) fn design_print_actions(&mut self, ui: &mut Ui) {
+        let ready = self.command_enabled("design.print");
+        ui.add_enabled_ui(ready, |ui| {
+            if craft_ui::button_with_icon(ui, Some("printer"), "Print the design", Variant::Primary).clicked() {
+                self.pending.push("design.print".into());
+            }
+            if craft_ui::button_with_icon(ui, Some("file-down"), "Save PDF", Variant::Secondary).clicked() {
+                self.pending.push("design.save_pdf".into());
+            }
+        });
+    }
+
+    /// The Print step's inspector for a design: the page, how to print it, the registration
+    /// marks and the printer.
+    pub(in crate::app) fn design_print_panel(&mut self, ui: &mut Ui, t: &Tokens) {
+        let now = ui.input(|i| i.time);
+        craft_ui::panel_header(ui, "Print");
+        let Some(doc) = self.docs.get(self.active) else { return };
+        let Some(design) = doc.project.design.clone() else { return };
+        let mut layout = doc.project.layout.clone();
+        let printing = self.jobs.is_running("Printing");
+        let mut run: Vec<&str> = Vec::new();
+        let mut material: Option<(f64, f64)> = None;
+        craft_ui::section(ui, "design_print", "The page", true, |ui| {
+            match print::check(&design, &layout) {
+                Ok(page) => {
+                    let n = print::printed(&design).count();
+                    let shapes = if n == 1 { "1 printed shape".to_owned() } else { format!("{n} printed shapes") };
+                    note(ui, &format!("{shapes} on {}, with the cutter's registration marks round them.", page.label()), t);
+                }
+                Err(e) => {
+                    super::super::inspector::warning(ui, &e, t);
+                    if print::page(&design, &layout).is_err() {
+                        ui.horizontal(|ui| {
+                            for (name, w, h) in crate::design::MATERIAL_SIZES.iter().filter(|(n, ..)| ["Letter", "A4"].contains(n)) {
+                                if craft_ui::button(ui, &format!("Use {name}"), Variant::Secondary).clicked() {
+                                    material = Some((*w, *h));
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+            note(
+                ui,
+                "Print it at 100%, on the paper in the printer. When the ink is dry, put the page on the mat in its top-left corner, \
+                 and cut it out in the Cut step: the cutter finds the marks, then cuts each outline where it printed.",
+                t,
+            );
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!printing && print::prints(&design), |ui| {
+                    if craft_ui::button_with_icon(ui, Some("printer"), "Print", Variant::Primary).clicked() {
+                        run.push("design.print");
+                    }
+                    if craft_ui::icon_button(ui, "file-down", &Tip::new("Save the page as PDF"), false).clicked() {
+                        run.push("design.save_pdf");
+                    }
+                });
+            });
+        });
+        craft_ui::section(ui, "design_marks", "Registration marks", false, |ui| {
+            note(ui, "The cutter's sensor finds these marks to line its cuts up with the print. Keep the design inside the dashed line.", t);
+            row(ui, "Inset", t, |ui| ui.add(mm(&mut layout.reg_inset_mm, 3.0..=30.0, 0.1))).on_hover_text("Distance from the paper edge.");
+            row(ui, "Thickness", t, |ui| ui.add(mm(&mut layout.reg_thickness_mm, 0.3..=2.0, 0.01)));
+            row(ui, "Arm length", t, |ui| {
+                let mut auto = layout.reg_length_mm <= 0.0;
+                if ui.checkbox(&mut auto, "Longest").changed() {
+                    layout.reg_length_mm = if auto { 0.0 } else { crate::layout::REG_LENGTH_MAX_MM };
+                }
+                if !auto {
+                    ui.add(mm(&mut layout.reg_length_mm, 5.0..=20.0, 0.1));
+                }
+            });
+            row(ui, "Clear space", t, |ui| ui.add(mm(&mut layout.reg_clearance_mm, 0.0..=5.0, 0.05)))
+                .on_hover_text("White space kept round each mark.");
+            row(ui, "Printer margin", t, |ui| ui.add(mm(&mut layout.printer_margin_mm, 0.0..=10.0, 0.05)))
+                .on_hover_text("The edge your printer can't print on.");
+            if layout.reg_inset_mm < layout.printer_margin_mm {
+                super::super::inspector::warning(ui, "The marks sit in the printer's margin, where it can't print. Move them in.", t);
+            }
+        });
+        let mut changed = false;
+        let print = &mut self.settings.print;
+        let printer_before = print.printer.clone();
+        craft_ui::section(ui, "design_printer", "Printer", true, |ui| {
+            if let Some(Ok(p)) = &self.printers {
+                row(ui, "Printer", t, |ui| {
+                    let default = p.default.as_deref().map_or("System default".to_owned(), |d| format!("System default ({d})"));
+                    let current = if print.printer.is_empty() { default.clone() } else { print.printer.clone() };
+                    egui::ComboBox::from_id_salt("design_printer").selected_text(current).width(170.0).show_ui(ui, |ui| {
+                        changed |= ui.selectable_value(&mut print.printer, String::new(), default).changed();
+                        for n in &p.names {
+                            changed |= ui.selectable_value(&mut print.printer, n.clone(), n).changed();
+                        }
+                    });
+                });
+            }
+            let names = print.paper_names();
+            let mut switch_to = None;
+            row(ui, "Paper", t, |ui| {
+                egui::ComboBox::from_id_salt("design_paper").selected_text(print.paper.name.as_str()).width(170.0).show_ui(ui, |ui| {
+                    for n in &names {
+                        if ui.selectable_label(*n == print.paper.name, n).clicked() && *n != print.paper.name {
+                            switch_to = Some(n.clone());
+                        }
+                    }
+                });
+            });
+            if let Some(n) = switch_to {
+                changed |= print.switch_paper(&n);
+            }
+            row(ui, "Quality", t, |ui| {
+                let mut i = Quality::ALL.iter().position(|q| *q == print.quality).unwrap_or(0);
+                let labels: Vec<&str> = Quality::ALL.iter().map(|q| q.label()).collect();
+                if craft_ui::segmented(ui, &mut i, &labels).changed() {
+                    print.quality = Quality::ALL.get(i).copied().unwrap_or_default();
+                    changed = true;
+                }
+            });
+            note(ui, &format!("Prints on {}, as set for it in a card project's Print step.", print.paper.media_label()), t);
+        });
+        if changed {
+            self.settings_touched(now);
+        }
+        if self.settings.print.printer != printer_before {
+            self.pending.push("print.refresh_info".into());
+        }
+        if let Some(d) = self.docs.get_mut(self.active) {
+            if layout != d.project.layout {
+                d.edit_keyed("layout", now, |p| p.layout = layout);
+            }
+            if let Some((w, h)) = material {
+                d.edit_design("", now, |d| (d.material.w, d.material.h) = (w, h));
+            }
+        }
+        self.pending.extend(run.into_iter().map(Into::into));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::Material;
+    use egui::{Pos2, Vec2};
+
+    fn frame(ctx: &egui::Context, app: &mut App, size: Vec2, time: &mut f64) {
+        *time += 0.05;
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(*time), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+        out.textures_delta.clear();
+    }
+
+    fn run(ctx: &egui::Context, app: &mut App, size: Vec2, time: &mut f64, commands: &[&str]) {
+        for c in commands {
+            app.pending.push((*c).into());
+            frame(ctx, app, size, time);
+        }
+    }
+
+    /// Draw frames until no job with this label is running.
+    fn wait(ctx: &egui::Context, app: &mut App, size: Vec2, time: &mut f64, label: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app.jobs.is_running(label) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            frame(ctx, app, size, time);
+        }
+        frame(ctx, app, size, time);
+    }
+
+    fn toasts(app: &App) -> Vec<String> {
+        app.toasts.items().iter().map(|t| t.message.clone()).collect()
+    }
+
+    #[test]
+    fn printed_shapes_add_a_print_step_and_cut_where_they_printed() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["design.add_heart", "design.add_circle"]);
+        assert_eq!(app.modes(), vec![Mode::Cards, Mode::Cut], "nothing prints yet");
+        assert!(!app.command_enabled("design.print"));
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| d.material = Material { w: 215.9, h: 279.4 });
+        }
+        // The circle was added last, so it's the one selected.
+        run(&ctx, &mut app, size, &mut time, &["design.toggle_print"]);
+        let design = app.doc().and_then(Doc::design).unwrap().clone();
+        assert!(!design.shapes[0].print && design.shapes[1].print);
+        assert_eq!(app.modes(), vec![Mode::Cards, Mode::Print, Mode::Cut]);
+        assert!(app.command_enabled("design.print") && app.command_enabled("design.save_pdf"));
+        run(&ctx, &mut app, size, &mut time, &["mode.print", "view.zoom_in"]);
+        assert_eq!(app.mode, Mode::Print);
+        // Saving the page as a PDF.
+        let dir = std::env::temp_dir().join(format!("design-print-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let doc = app.doc().unwrap().id;
+        app.save_design_pdf(&ctx, doc, dir.join("page"));
+        wait(&ctx, &mut app, size, &mut time, "Saving PDF");
+        let text = String::from_utf8_lossy(&std::fs::read(dir.join("page.pdf")).unwrap()).into_owned();
+        assert!(text.contains("/Subtype /Image") && text.contains("/MediaBox [0 0 612 792]"), "{:?}", toasts(&app));
+        let _ = std::fs::remove_dir_all(dir);
+        // Cutting it: in a dry run, by its marks.
+        run(&ctx, &mut app, size, &mut time, &["mode.cut", "cut.design"]);
+        wait(&ctx, &mut app, size, &mut time, "Cutting");
+        assert!(toasts(&app).iter().any(|m| m.starts_with("Design cut.")), "{:?}", toasts(&app));
+        // On material that isn't printer paper it can't print, and says so.
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| d.material = Material::default());
+        }
+        run(&ctx, &mut app, size, &mut time, &["mode.print", "design.print"]);
+        assert!(toasts(&app).iter().any(|m| m.contains("Letter, A4 or Legal")), "{:?}", toasts(&app));
+        // With nothing printed, the Print step goes again.
+        run(&ctx, &mut app, size, &mut time, &["edit.select_all", "design.toggle_print", "design.toggle_print"]);
+        assert!(app.doc().and_then(Doc::design).unwrap().shapes.iter().all(|s| !s.print), "all on, then all off");
+        frame(&ctx, &mut app, size, &mut time);
+        assert_eq!(app.mode, Mode::Cards);
+    }
+
+    #[test]
+    fn the_print_step_draws_in_every_size() {
+        for size in [vec2(1280.0, 800.0), vec2(0.0, 0.0), vec2(300.0, 200.0)] {
+            let ctx = egui::Context::default();
+            let mut app = App::new(&ctx, Vec::new());
+            let mut time = 0.0;
+            run(&ctx, &mut app, size, &mut time, &["design.add_star"]);
+            if let Some(d) = app.doc_mut() {
+                d.edit_design("", 0.0, |d| {
+                    d.material = Material { w: 297.0, h: 210.0 };
+                    d.shapes.iter_mut().for_each(|s| s.print = true);
+                });
+            }
+            run(&ctx, &mut app, size, &mut time, &["mode.print", "view.fit", "mode.cards", "mode.cut"]);
+            assert_eq!(app.mode, Mode::Cut);
+        }
+    }
+}

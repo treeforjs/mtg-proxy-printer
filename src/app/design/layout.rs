@@ -163,7 +163,8 @@ type TileOf = Option<(usize, usize)>;
 fn design_job(doc: &Doc, settings: &CutSettings) -> Result<(CutJob, TileOf), String> {
     let design = doc.design().ok_or_else(|| "There's no design open.".to_owned())?;
     if !design.tiling.on {
-        return cut::job(design, settings).map(|j| (j, None));
+        // Found by its marks when some of it printed.
+        return crate::design::print::job(design, &doc.project.layout, settings).map(|j| (j, None));
     }
     tile::check(design)?;
     let l = tile::layout(design);

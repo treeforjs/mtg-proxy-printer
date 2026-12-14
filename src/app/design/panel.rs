@@ -76,6 +76,9 @@ impl App {
         if let Some(enabled) = self.geometry_command_enabled(id) {
             return Some(enabled);
         }
+        if let Some(on) = self.print_command_enabled(id) {
+            return Some(on);
+        }
         let doc = self.doc().filter(|d| d.project.is_design());
         let design = doc.and_then(Doc::design);
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
@@ -105,6 +108,9 @@ impl App {
     /// Delete, mean something else when a card project is open).
     pub(in crate::app) fn run_design(&mut self, ctx: &egui::Context, id: &str) -> bool {
         let now = ctx.input(|i| i.time);
+        if self.run_print_command(ctx, id) {
+            return true;
+        }
         if id == "file.new_design" {
             self.new_design();
             return true;
@@ -230,10 +236,12 @@ impl App {
             return self.tiled_cut_section(ui, t);
         }
         let Some(design) = self.doc().and_then(Doc::design).cloned() else { return };
+        let layout = self.doc().map(|d| d.project.layout.clone()).unwrap_or_default();
+        let printed = crate::design::print::prints(&design);
         let passes = self.settings.cut.passes.max(1);
         let cutting = self.cutting();
         craft_ui::section(ui, "design_cut", "The design", true, |ui| {
-            match crate::design::cut::check(&design) {
+            match crate::design::print::check_cut(&design, &layout) {
                 Err(e) => super::super::inspector::warning(ui, &e, t),
                 Ok(()) => {
                     let pieces = crate::design::cut::plan(&design);
@@ -244,13 +252,13 @@ impl App {
                     note(ui, &format!("{cuts}{times}, {} in all.", crate::design::distance_text(length * f64::from(passes), design.inches)), t);
                     let (w, h) = design.mat_size();
                     let mat = format!("{} × {}", crate::design::length_text(w, design.inches), crate::design::length_text(h, design.inches));
-                    note(
-                        ui,
-                        &format!(
-                            "On the {mat} mat, measured from its top-left corner. Cuts inside a shape go before the shape itself, so nothing comes loose early."
-                        ),
-                        t,
-                    );
+                    let place = if printed {
+                        "Print the design first. Put the printed page on the mat in its top-left corner: the cutter finds the registration marks, then cuts each outline where it printed."
+                            .to_owned()
+                    } else {
+                        format!("On the {mat} mat, measured from its top-left corner.")
+                    };
+                    note(ui, &format!("{place} Cuts inside a shape go before the shape itself, so nothing comes loose early."), t);
                     let off = crate::design::cut::off_material(&design);
                     if !off.is_empty() {
                         let names: Vec<String> = off.iter().filter_map(|id| design.get(*id).map(|s| s.name.clone())).collect();
@@ -397,6 +405,7 @@ fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
                 });
             }
         });
+        super::print::print_row(ui, doc, design, sel, now, t);
     });
 }
 

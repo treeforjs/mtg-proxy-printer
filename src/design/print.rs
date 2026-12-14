@@ -1,0 +1,417 @@
+//! Print then cut: a design's printed shapes go on a sheet of printer paper the size of the
+//! material, with the cutter's registration marks round them, as card sheets have. The sheet
+//! goes on the mat, the cutter finds the marks, and cuts each outline where it printed.
+//!
+//! The page is the material, so a point on the page is the same point on the mat: the design
+//! needs no moving to print. The marks follow the project's registration mark settings.
+
+use tiny_skia::{BlendMode, Paint, Pixmap, Transform};
+
+use super::geom::{self, Bounds, Point, Poly};
+use super::render::{self, Placement};
+use super::{Design, MM_PER_INCH, Shape, cut};
+use crate::cutpaths;
+use crate::cutter::CutJob;
+use crate::cutter::gpgl::CutSettings;
+use crate::layout::{CUTTER_MAX_WIDTH_MM, LayoutSettings, PAPER_SIZES, PaperSize, REG_LENGTH_MAX_MM, REG_SQUARE_MM, Rect, RegMarks};
+use crate::pdf;
+
+/// How finely printed shapes are drawn for the printer: plenty for an inkjet, with edges
+/// sharp where the blade follows them.
+pub const DPI: f64 = 300.0;
+
+/// The sheet a design prints on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    pub paper: PaperSize,
+    pub landscape: bool,
+    pub width: f64,
+    pub height: f64,
+    pub marks: RegMarks,
+    /// White space kept round each mark, so the cutter's sensor can find it.
+    pub clearance: f64,
+    pub printer_margin: f64,
+}
+
+impl Page {
+    /// The area the marks span: everything printed and cut has to be inside it.
+    pub fn area(&self) -> Bounds {
+        bounds_of(&self.marks.area())
+    }
+
+    /// Where nothing may print: each mark and the white space round it.
+    pub fn clear_zones(&self) -> Vec<Bounds> {
+        self.marks.keepout_zones(self.clearance).iter().map(bounds_of).collect()
+    }
+
+    /// "Letter portrait".
+    pub fn label(&self) -> String {
+        format!("{} {}", self.paper.cups_media, if self.landscape { "landscape" } else { "portrait" })
+    }
+}
+
+fn bounds_of(r: &Rect) -> Bounds {
+    Bounds::new(r.x, r.y, r.x2(), r.y2())
+}
+
+/// The shapes that print: shown, with an inside to fill, and set to print.
+pub fn printed(design: &Design) -> impl Iterator<Item = &Shape> {
+    design.shapes.iter().filter(|s| s.print && !s.hidden && s.is_closed())
+}
+
+/// Whether anything in the design prints, so it's printed before it's cut.
+pub fn prints(design: &Design) -> bool {
+    printed(design).next().is_some()
+}
+
+/// The sheet of paper the material is, with the registration marks round its edge.
+pub fn page(design: &Design, layout: &LayoutSettings) -> Result<Page, String> {
+    let (w, h) = (design.material.w, design.material.h);
+    let near = |a: f64, b: f64| (a - b).abs() < 0.6;
+    let found = PAPER_SIZES.iter().find_map(|p| {
+        if near(p.width, w) && near(p.height, h) {
+            Some((*p, false))
+        } else if near(p.height, w) && near(p.width, h) {
+            Some((*p, true))
+        } else {
+            None
+        }
+    });
+    let Some((paper, landscape)) = found else {
+        return Err("To print, the material has to be a sheet the printer takes: Letter, A4 or Legal. Choose one under Mat.".into());
+    };
+    if w > CUTTER_MAX_WIDTH_MM + 1e-6 {
+        return Err(format!("{} is too wide for the cutter this way round. Turn it the other way under Mat.", paper.cups_media));
+    }
+    let inset = layout.reg_inset_mm.max(0.0);
+    let length = if layout.reg_length_mm > 0.0 { layout.reg_length_mm } else { REG_LENGTH_MAX_MM };
+    let marks = RegMarks { x: inset, y: inset, width: w - 2.0 * inset, height: h - 2.0 * inset, thickness: layout.reg_thickness_mm.max(0.1), length };
+    if marks.width < 2.0 * length.max(REG_SQUARE_MM) || marks.height < 2.0 * length.max(REG_SQUARE_MM) {
+        return Err("The registration marks are too far in to leave room for the design. Bring them out under Registration marks.".into());
+    }
+    Ok(Page { paper, landscape, width: w, height: h, marks, clearance: layout.reg_clearance_mm.max(0.0), printer_margin: layout.printer_margin_mm })
+}
+
+/// Whether the segment from `a` to `b` meets the box.
+fn segment_meets(a: Point, b: Point, z: &Bounds) -> bool {
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    for (p, q) in [(-dx, a.0 - z.x0), (dx, z.x1 - a.0), (-dy, a.1 - z.y0), (dy, z.y1 - a.1)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+            if t0 > t1 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Whether a filled outline reaches into the box: an edge through it, or the box inside it.
+fn meets(polys: &[Poly], z: &Bounds) -> bool {
+    polys.iter().any(|p| p.cut_points().windows(2).any(|w| matches!(w, [a, b] if segment_meets(*a, *b, z)))) || geom::inside(polys, z.center())
+}
+
+/// What stops the design printing and then being cut where it printed: the page, a printed
+/// shape outside the marks or over the space they need, or a cut the cutter can't reach once
+/// it has found them. The page when there's nothing.
+pub fn check(design: &Design, layout: &LayoutSettings) -> Result<Page, String> {
+    let page = page(design, layout)?;
+    let area = page.area().expand(1e-6);
+    let zones = page.clear_zones();
+    for s in printed(design) {
+        let polys = s.polys();
+        let Some(b) = Bounds::of_polys(&polys) else { continue };
+        if !area.contains_bounds(&b) {
+            return Err(format!("{} prints outside the registration marks, where it can't be cut out. Move it inside the dashed line.", s.name));
+        }
+        if zones.iter().any(|z| b.intersects(z) && meets(&polys, z)) {
+            return Err(format!("{} prints over a registration mark or the space it needs. Move it away from the corner.", s.name));
+        }
+    }
+    for p in cut::pieces(design) {
+        if p.poly.pts.iter().any(|&q| !area.contains(q)) {
+            let name = design.get(p.shape).map_or("A shape", |s| s.name.as_str());
+            return Err(format!(
+                "{name} is outside the registration marks, where the cutter can't reach once it has found them. Move it inside the dashed line."
+            ));
+        }
+    }
+    Ok(page)
+}
+
+/// What stands in the way of cutting the design: anything that stops a design being cut,
+/// and for one that prints, anything outside the marks.
+pub fn check_cut(design: &Design, layout: &LayoutSettings) -> Result<(), String> {
+    cut::check(design)?;
+    if prints(design) {
+        check(design, layout)?;
+    }
+    Ok(())
+}
+
+/// What prints of the design, `width` × `height` pixels placed by `at`, on a clear
+/// background: its printed shapes in drawing order. Nothing prints outside the marks or in
+/// the space kept clear round them.
+pub fn render(design: &Design, page: &Page, width: u32, height: u32, at: &Placement) -> Option<Pixmap> {
+    let mut pixmap = Pixmap::new(width.max(1), height.max(1))?;
+    for s in printed(design) {
+        render::draw_shape(&mut pixmap, s, at, 1.0);
+    }
+    let m = at.matrix();
+    let (w, h) = (pixmap.width() as f32, pixmap.height() as f32);
+    let (ax0, ay0) = m.apply((page.area().x0, page.area().y0));
+    let (ax1, ay1) = m.apply((page.area().x1, page.area().y1));
+    let (ax0, ay0, ax1, ay1) = (ax0 as f32, ay0 as f32, ax1 as f32, ay1 as f32);
+    let mut clear: Vec<(f32, f32, f32, f32)> = vec![(0.0, 0.0, w, ay0), (0.0, ay1, w, h), (0.0, ay0, ax0, ay1), (ax1, ay0, w, ay1)];
+    for z in page.clear_zones() {
+        let ((x0, y0), (x1, y1)) = (m.apply((z.x0, z.y0)), m.apply((z.x1, z.y1)));
+        clear.push((x0 as f32, y0 as f32, x1 as f32, y1 as f32));
+    }
+    let paint = Paint { blend_mode: BlendMode::Clear, ..Paint::default() };
+    for (l, t, r, b) in clear {
+        if let Some(rect) = tiny_skia::Rect::from_ltrb(l.max(0.0), t.max(0.0), r.min(w), b.min(h)) {
+            pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+        }
+    }
+    Some(pixmap)
+}
+
+/// The printed shapes as a picture for the page, at `dpi`, and the box it covers on the page
+/// (in millimetres, its corner on a whole pixel). None when nothing prints inside the marks.
+pub fn image(design: &Design, page: &Page, dpi: f64) -> Option<(Pixmap, Bounds)> {
+    let b = geom::union_all(printed(design).filter_map(Shape::bounds))?;
+    let a = page.area();
+    let b = Bounds::new(b.x0.max(a.x0), b.y0.max(a.y0), b.x1.min(a.x1), b.y1.min(a.y1));
+    if b.x0 >= a.x1 || b.y0 >= a.y1 || b.w() <= 0.0 || b.h() <= 0.0 {
+        return None;
+    }
+    let scale = dpi / MM_PER_INCH;
+    let (x0, y0) = ((b.x0 * scale).floor() / scale, (b.y0 * scale).floor() / scale);
+    let (w, h) = (((b.x1 - x0) * scale).ceil().max(1.0), ((b.y1 - y0) * scale).ceil().max(1.0));
+    let at = Placement { scale, origin: (-x0 * scale, -y0 * scale) };
+    let pixmap = render(design, page, w as u32, h as u32, &at)?;
+    Some((pixmap, Bounds::new(x0, y0, x0 + w / scale, y0 + h / scale)))
+}
+
+/// The pixels as RGB on white paper, where nothing prints.
+fn on_white(pixmap: &Pixmap) -> Vec<u8> {
+    pixmap
+        .pixels()
+        .iter()
+        .flat_map(|p| {
+            let paper = 255 - p.alpha();
+            [p.red().saturating_add(paper), p.green().saturating_add(paper), p.blue().saturating_add(paper)]
+        })
+        .collect()
+}
+
+/// The design's page as a PDF: what prints, at [`DPI`], with the registration marks round it.
+/// Print it at 100%.
+pub fn pdf(design: &Design, layout: &LayoutSettings, title: &str) -> Result<Vec<u8>, String> {
+    if !prints(design) {
+        return Err("Nothing in this design prints. Select the shapes to print and turn on Print in the inspector.".into());
+    }
+    let page = check(design, layout)?;
+    let picture =
+        image(design, &page, DPI).map(|(px, b)| (pdf::FlatImage::rgb(&on_white(&px), px.width(), px.height()), Rect::new(b.x0, b.y0, b.w(), b.h())));
+    let footer = format!("{title} - {} - print at 100% (actual size), then cut it out", page.label());
+    Ok(pdf::design_pdf(title, (page.width, page.height), &page.marks, picture.as_ref().map(|(i, r)| (i, *r)), &footer, page.printer_margin))
+}
+
+/// The cut job for a design. One that prints is cut where it printed: the cutter finds the
+/// marks first, and the calibration is applied, as for card sheets. One that doesn't is cut
+/// from the mat's corner.
+pub fn job(design: &Design, layout: &LayoutSettings, settings: &CutSettings) -> Result<CutJob, String> {
+    if !prints(design) {
+        return cut::job(design, settings);
+    }
+    let page = check(design, layout)?;
+    let mut job = cut::job(design, settings)?;
+    cutpaths::to_cutter_coords(&job.paths, &page.marks, &settings.correction()).map_err(|e| e.to_string())?;
+    job.marks = Some(page.marks);
+    Ok(job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cutter::{self, DryRunTransport};
+    use crate::design::{Kind, Material, Shape};
+
+    fn letter() -> Design {
+        Design { material: Material { w: 215.9, h: 279.4 }, ..Design::default() }
+    }
+
+    fn add(d: &mut Design, kind: Kind, at: Point, print: bool) -> u64 {
+        d.add(Shape { print, ..Shape::new(kind, at) })
+    }
+
+    fn square(size: f64) -> Kind {
+        Kind::Rect { w: size, h: size, corner: 0.0 }
+    }
+
+    #[test]
+    fn the_page_is_the_material_with_marks_round_it() {
+        let layout = LayoutSettings::default();
+        let p = page(&letter(), &layout).unwrap();
+        assert_eq!((p.paper.key, p.landscape), ("letter", false));
+        assert_eq!((p.marks.x, p.marks.y), (8.0, 8.0));
+        assert!((p.marks.right() - (215.9 - 8.0)).abs() < 1e-9 && (p.marks.bottom() - (279.4 - 8.0)).abs() < 1e-9);
+        assert_eq!(p.marks.length, REG_LENGTH_MAX_MM);
+        let a4 = Design { material: Material { w: 297.0, h: 210.0 }, ..Design::default() };
+        let p = page(&a4, &layout).unwrap();
+        assert_eq!((p.paper.key, p.landscape, p.label().as_str()), ("a4", true, "A4 landscape"));
+        let err = page(&Design::default(), &layout).unwrap_err();
+        assert!(err.contains("Letter, A4 or Legal"), "the 12 × 12 in material isn't printer paper: {err}");
+        let legal_across = Design { material: Material { w: 355.6, h: 215.9 }, ..Design::default() };
+        assert!(page(&legal_across, &layout).unwrap_err().contains("too wide"));
+    }
+
+    #[test]
+    fn printed_shapes_stay_inside_the_marks_and_clear_of_them() {
+        let layout = LayoutSettings::default();
+        let mut d = letter();
+        let id = add(&mut d, square(40.0), (100.0, 100.0), true);
+        add(&mut d, Kind::Ellipse { w: 10.0, h: 10.0 }, (100.0, 150.0), false);
+        assert!(check(&d, &layout).is_ok());
+        // Past the marks.
+        d.get_mut(id).unwrap().x = 20.0;
+        assert!(check(&d, &layout).unwrap_err().contains("prints outside the registration marks"));
+        // Inside the marks, but over the square in the top-left corner and its clear space.
+        let s = d.get_mut(id).unwrap();
+        (s.x, s.y) = (30.0, 30.0);
+        assert!(check(&d, &layout).unwrap_err().contains("over a registration mark"));
+        // A circle whose box reaches the clear space but whose outline stays out of it.
+        let s = d.get_mut(id).unwrap();
+        s.kind = Kind::Ellipse { w: 40.0, h: 40.0 };
+        (s.x, s.y) = (8.0 + 5.0 + 2.0 + 15.0, 8.0 + 5.0 + 2.0 + 15.0);
+        assert!(check(&d, &layout).is_ok(), "{:?}", check(&d, &layout));
+        // Shapes that are only cut still have to be inside the marks.
+        let cut_only = add(&mut d, square(10.0), (4.0, 140.0), false);
+        assert!(check(&d, &layout).unwrap_err().contains("where the cutter can't reach"));
+        d.get_mut(cut_only).unwrap().hidden = true;
+        assert!(check_cut(&d, &layout).is_ok());
+    }
+
+    #[test]
+    fn only_printed_shapes_are_drawn_and_never_over_the_marks() {
+        let layout = LayoutSettings::default();
+        let mut d = letter();
+        add(&mut d, square(40.0), (60.0, 60.0), true);
+        add(&mut d, square(40.0), (150.0, 60.0), false);
+        let line = add(&mut d, Kind::Line { length: 40.0 }, (100.0, 200.0), true);
+        assert!(!printed(&d).any(|s| s.id == line), "a line has no inside to print");
+        let p = page(&d, &layout).unwrap();
+        let at = Placement { scale: 1.0, origin: (0.0, 0.0) };
+        let px = render(&d, &p, 216, 280, &at).unwrap();
+        let alpha = |x: u32, y: u32| px.pixel(x, y).map_or(0, |c| c.alpha());
+        assert_eq!(alpha(60, 60), 255, "the printed square");
+        assert_eq!(alpha(150, 60), 0, "the square that's only cut");
+        // A printed shape over the whole page still leaves the marks' corner clear.
+        let mut d = letter();
+        add(&mut d, square(400.0), (100.0, 100.0), true);
+        let px = render(&d, &p, 216, 280, &at).unwrap();
+        let alpha = |x: u32, y: u32| px.pixel(x, y).map_or(0, |c| c.alpha());
+        assert_eq!(alpha(100, 100), 255);
+        assert_eq!(alpha(10, 10), 0, "the top-left mark");
+        assert_eq!(alpha(4, 100), 0, "outside the marks");
+    }
+
+    #[test]
+    fn the_print_image_is_at_print_resolution_where_the_shapes_are() {
+        let layout = LayoutSettings::default();
+        let mut d = letter();
+        add(&mut d, square(25.4), (50.0, 60.0), true);
+        let p = page(&d, &layout).unwrap();
+        let (px, place) = image(&d, &p, DPI).unwrap();
+        assert!((300..=302).contains(&px.width()) && (300..=302).contains(&px.height()), "{} × {}", px.width(), px.height());
+        assert!(place.x0 <= 37.3 && place.x0 > 37.2 && place.y0 <= 47.3 && place.y0 > 47.2, "{place:?}");
+        let middle = px.pixel(px.width() / 2, px.height() / 2).unwrap();
+        assert_eq!(middle.alpha(), 255);
+        let rgb = on_white(&px);
+        assert_eq!(rgb.len() as u32, px.width() * px.height() * 3);
+        assert!(image(&letter(), &p, DPI).is_none(), "nothing prints");
+    }
+
+    #[test]
+    fn the_pdf_has_the_page_the_picture_and_the_marks() {
+        let layout = LayoutSettings::default();
+        let mut d = letter();
+        add(&mut d, Kind::Heart { w: 50.0, h: 45.0 }, (100.0, 120.0), true);
+        let bytes = pdf(&d, &layout, "Hearts").unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.starts_with("%PDF-"));
+        assert!(text.contains("/Count 1"));
+        assert!(text.contains("/MediaBox [0 0 612 792]"), "Letter portrait");
+        assert_eq!(text.matches("/Subtype /Image").count(), 1);
+        let (px, _) = image(&d, &page(&d, &layout).unwrap(), DPI).unwrap();
+        assert!((590..=592).contains(&px.width()), "50 mm at 300 dpi: {}", px.width());
+        assert!(text.contains("/FlateDecode") && text.contains(&format!("/Width {}", px.width())));
+        // The five filled rectangles of the marks: the square and two arms of each bracket.
+        let marks = page(&d, &layout).unwrap().marks;
+        let k = 72.0 / 25.4;
+        let rects: Vec<Vec<f64>> =
+            text.lines().filter_map(|l| l.strip_suffix(" re")).map(|l| l.split(' ').filter_map(|n| n.parse().ok()).collect()).collect();
+        assert_eq!(rects.len(), 6, "the picture's edge and the five pieces of the marks: {rects:?}");
+        let near = |a: &[f64], b: [f64; 4]| a.len() == 4 && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.01);
+        let square = [marks.x * k, (279.4 - marks.y - 5.0) * k, 5.0 * k, 5.0 * k];
+        assert!(rects.iter().any(|r| near(r, square)), "the square in the top-left corner: {rects:?}");
+        let (_, place) = image(&d, &page(&d, &layout).unwrap(), DPI).unwrap();
+        let picture = [place.x0 * k, (279.4 - place.y1) * k, place.w() * k, place.h() * k];
+        assert!(rects.iter().any(|r| near(r, picture)), "the picture where the heart is: {rects:?}");
+        assert!(text.contains("Hearts - Letter portrait - print at 100%"));
+        // Nothing to print, or the wrong paper: refused.
+        assert!(pdf(&letter(), &layout, "x").unwrap_err().contains("Nothing in this design prints"));
+        let mut wrong = d.clone();
+        wrong.material = Material::default();
+        assert!(pdf(&wrong, &layout, "x").is_err());
+    }
+
+    #[test]
+    fn a_printed_design_is_cut_where_it_printed() {
+        let layout = LayoutSettings::default();
+        let mut d = letter();
+        add(&mut d, square(20.0), (60.0, 70.0), true);
+        let settings = CutSettings { passes: 1, overcut_mm: 0.0, offset_x_mm: 0.5, offset_y_mm: -0.25, ..CutSettings::default() };
+        let job = job(&d, &layout, &settings).unwrap();
+        let marks = job.marks.unwrap();
+        assert_eq!((marks.x, marks.y), (8.0, 8.0));
+        // On the page, the outline starts at the middle of the square's top edge.
+        assert_eq!(job.paths[0].first(), Some(&(60.0, 60.0)));
+        // In the cutter's coordinates, from the square mark, with the calibration on.
+        let c = cutpaths::to_cutter_coords(&job.paths, &marks, &settings.correction()).unwrap();
+        assert_eq!(c[0][0], (60.0 - 8.0 + 0.5, 60.0 - 8.0 - 0.25));
+        let mut t = DryRunTransport::new();
+        cutter::run_job(&mut t, &job, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap();
+        let sent = String::from_utf8_lossy(&t.sent).into_owned();
+        assert!(sent.contains("TB123,") && sent.contains("TB52,2"), "the marks are read");
+        let start = format!("\x03M{},{}\x03", crate::cutter::gpgl::units(51.75), crate::cutter::gpgl::units(52.5));
+        assert!(sent.contains(&start), "{start:?} in {sent}");
+        // A design that doesn't print is cut from the mat's corner, as before.
+        let mut plain = d.clone();
+        plain.shapes[0].print = false;
+        assert!(super::job(&plain, &layout, &settings).unwrap().marks.is_none());
+    }
+
+    #[test]
+    fn the_print_setting_saves_only_when_its_on() {
+        let mut d = letter();
+        add(&mut d, square(20.0), (60.0, 70.0), true);
+        add(&mut d, square(20.0), (90.0, 70.0), false);
+        let json = serde_json::to_string(&d).unwrap();
+        assert_eq!(json.matches("\"print\":true").count(), 1);
+        assert!(!json.contains("\"print\":false"));
+        let back: Design = serde_json::from_str(&json).unwrap();
+        assert!(back.shapes[0].print && !back.shapes[1].print);
+    }
+}
