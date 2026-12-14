@@ -3,16 +3,57 @@
 What's planned on the way to 1.0. MagicCraft is for Linux. A release is done when its
 list is: the dates follow the work. What's already out is in [CHANGELOG.md](CHANGELOG.md).
 
-## 0.3.0: on real hardware
+## 0.3.0: design and cut anything, tried on real hardware
 
 After the first runs on a Silhouette Cameo 5 and an Epson ET-2980:
 
 - Fixes from those runs: the test cut, reading the registration marks, calibration,
   margins, lining up the backs and measuring the colour.
 - Default blade settings for card stock, from real cuts.
-- Cut settings for each paper, so choosing a paper (textured card stock, say) chooses
-  its blade force and depth too.
 - Troubleshooting written from what actually goes wrong.
+
+And designs of your own, not only cards: paper crafts, vinyl, iron-on and stickers.
+Ticked off as each one is done:
+
+### Designing
+
+- [ ] A design canvas the size of the mat: rulers, snapping, align and distribute,
+      group, layers
+- [ ] Shapes, and a starter library of them
+- [ ] Text in any installed font, with letter and line spacing, and curved text
+- [ ] SVG and DXF import
+- [ ] Pictures (PNG and JPG), with background removal and image trace
+- [ ] Weld, slice, unite, subtract, intersect and exclude
+- [ ] Offset
+- [ ] Contour: leave out parts of a shape's outline
+- [ ] Attach: keep shapes where they are on the mat
+- [ ] Flatten: print a shape's fill and cut only its outline
+- [ ] Warp
+- [ ] Pattern fills for printed designs
+- [ ] Templates: boxes, envelopes, gift tags, folded cards and cake toppers
+
+### Tools and line types
+
+- [ ] Draw with pens, with single-line fonts
+- [ ] Score fold lines
+- [ ] Perforated and dashed cuts
+- [ ] Both tool holders in one job, in the right order
+- [ ] The Kraft and rotary blades, the punch tool (rhinestone templates) and the Heat Pen
+- [ ] Inner cuts before outer ones
+
+### Materials and cutting
+
+- [ ] A material library, and your own materials, each with its cut settings (each
+      paper too, so choosing textured card stock chooses its blade force and depth)
+- [ ] Mirroring for iron-on and sublimation
+- [ ] Kiss-cut sticker sheets
+- [ ] Print then cut any design
+- [ ] A mat preview, with designs split across mats by colour and pieces moved between
+      mats
+- [ ] Nesting
+- [ ] Tiling designs bigger than the mat
+- [ ] Cutting from the roll, without a mat
+- [ ] Weeding lines and boxes
 
 ## 0.4.0: publishing
 
@@ -22,21 +63,7 @@ After the first runs on a Silhouette Cameo 5 and an Epson ET-2980:
 - `magiccraft` and `magiccraft-bin` on the AUR, updated with each release.
 - An easier way to install the cutter's udev rule alongside the Flatpak.
 
-## 0.5.0: print and cut anything
-
-- Stickers and labels from any image: lay images out on a sheet, outline each one at a
-  set distance, print, and cut along the outline.
-
-## 0.6.0: designs that are only cut
-
-For vinyl, iron-on and paper crafts:
-
-- SVG import, text and basic shapes.
-- Weld and slice overlapping shapes.
-- Mirroring for iron-on.
-- Mats and material presets.
-
-## 0.7.0: ready for 1.0
+## 0.5.0: ready for 1.0
 
 - The project file format settled.
 - Large decks and cubes stay quick.
