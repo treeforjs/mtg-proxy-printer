@@ -248,12 +248,49 @@ impl App {
         if self.doc().and_then(Doc::design).is_some_and(|d| d.tiling.on) {
             return self.tiled_cut_section(ui, t);
         }
-        let Some(design) = self.doc().and_then(Doc::design).cloned() else { return };
-        let layout = self.doc().map(|d| d.project.layout.clone()).unwrap_or_default();
-        let printed = crate::design::print::prints(&design);
+        let now = ui.input(|i| i.time);
+        let Some(doc) = self.doc() else { return };
+        let Some(whole) = doc.design().cloned() else { return };
+        let layout = doc.project.layout.clone();
+        let printed = crate::design::print::prints(&whole);
+        let split = crate::design::mats::split(&whole);
+        let plans = if split { doc.mat_plans() } else { Vec::new() };
+        let (k, n) = if split { doc.mat_to_cut() } else { (0, 1) };
+        let label = if split { doc.cut_label() } else { "Cut the design".to_owned() };
+        // What's cut on a mat for each colour is the mat's: its shapes, where they are on it.
+        let design = if split {
+            crate::design::mats::on_mat(&whole, &plans, k).unwrap_or_else(|| Design { shapes: Vec::new(), ..whole.clone() })
+        } else {
+            whole.clone()
+        };
+        let what = crate::design::mats::material_text(&whole, &plans, k, &self.settings.materials);
         let passes = self.settings.cut.passes.max(1);
         let cutting = self.cutting();
+        let (mut show, mut again, mut by_colour) = (None, false, None);
         craft_ui::section(ui, "design_cut", "The design", true, |ui| {
+            if let Some(plan) = plans.get(k).filter(|_| n > 1) {
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                    let [red, green, blue] = plan.colour;
+                    ui.painter().circle(r.center(), 6.0, Color32::from_rgb(red, green, blue), Stroke::new(1.0, t.border));
+                    ui.label(RichText::new(format!("Mat {} of {n}", k + 1)).size(type_size::BODY).color(t.text).strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_enabled_ui(k + 1 < n, |ui| {
+                            if craft_ui::icon_button(ui, "chevron-right", &Tip::new("Next mat"), false).clicked() {
+                                show = Some(k + 1);
+                            }
+                        });
+                        ui.add_enabled_ui(k > 0, |ui| {
+                            if craft_ui::icon_button(ui, "chevron-left", &Tip::new("Previous mat"), false).clicked() {
+                                show = k.checked_sub(1);
+                            }
+                        });
+                    });
+                });
+            }
+            if split && n > 0 {
+                note(ui, &format!("Load the {what}."), t);
+            }
             let job =
                 crate::design::print::check_cut(&design, &layout).and_then(|()| crate::design::sticker::jobs(&design, &layout, &self.settings.cut));
             match job {
@@ -291,12 +328,45 @@ impl App {
                 }
             }
             self.design_cut_options(ui, &design, t);
+            // Colours as materials, for a design cut from several: not for one that prints.
+            if !printed {
+                let mut on = whole.by_colour;
+                if ui
+                    .checkbox(&mut on, "A mat for each colour")
+                    .on_hover_text("For a design cut from several materials: each colour goes on a mat of its own, packed into its corner, and the mats are cut one after another")
+                    .changed()
+                {
+                    by_colour = Some(on);
+                }
+            }
             ui.add_enabled_ui(!cutting, |ui| {
-                if craft_ui::button_with_icon(ui, Some("scissors"), "Cut the design", Variant::Primary).clicked() {
+                if craft_ui::button_with_icon(ui, Some("scissors"), &label, Variant::Primary).clicked() {
                     self.pending.push("cut.design".into());
                 }
             });
+            if n > 1 {
+                note(ui, "Each colour has a mat of its own. Drag a piece about its mat, or onto another mat on the left.", t);
+            }
+            if split
+                && !whole.mats.is_empty()
+                && craft_ui::button(ui, "Lay the mats out again", Variant::Ghost)
+                    .on_hover_text("A mat for each colour, with its pieces packed from the corner")
+                    .clicked()
+            {
+                again = true;
+            }
         });
+        if let Some(d) = self.doc_mut() {
+            if let Some(k) = show {
+                d.show_mat(k);
+            }
+            if again {
+                d.mats_again(now);
+            }
+            if let Some(on) = by_colour {
+                d.edit_design("design.by_colour", now, |d| d.by_colour = on);
+            }
+        }
     }
 
     /// The inspector for a design: the selection's properties, then the layers, then the mat.

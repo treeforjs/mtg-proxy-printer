@@ -143,7 +143,7 @@ pub enum Msg {
     },
     CutterConnected(CutterInfo),
     /// The cutter wants the mat: what to say about loading it.
-    LoadMedia(&'static str),
+    LoadMedia(String),
     /// The cutter found the marks and waits to go on.
     MarksFound,
     SheetCut {
@@ -151,6 +151,11 @@ pub enum Msg {
         sheet: Option<usize>,
     },
     TestCut,
+    /// A mat of the design in `doc` is cut.
+    MatCut {
+        doc: u64,
+        cut: Box<super::design::MatCut>,
+    },
     Cutters(Result<Vec<FoundCutter>, String>),
     Printers(Result<Printers, String>),
     PrinterInfo {

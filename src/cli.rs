@@ -102,6 +102,10 @@ Usage:
                                       cut in tiles a tile at a time (the first with
                                       something on it, unless --tile says). It says
                                       first what goes in each tool holder
+  magiccraft cut DESIGN.mcdesign --mat N [--dry-run] [--svg OUT.svg] [--material NAME]
+                                      Cut one mat of a design cut on a mat for each
+                                      colour, laid out as the Cut step shows them (mats
+                                      count from 1)
   magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg] [--material NAME]
                                       Cut a drawing's outlines: an SVG where its page
                                       puts them (in the middle when they're off the mat),
@@ -401,10 +405,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             measure_color(chart, a.positional.get(1).map(Path::new), a.flag("--dry-run"), a.flag("--even-any"))
         }
         "cut" => {
-            let a = Args::parse(&rest, &["--sheet", "--svg", "--tile", "--material"]);
+            let a = Args::parse(&rest, &["--sheet", "--svg", "--tile", "--material", "--mat"]);
             a.unknown_flags(&["--dry-run", "--pause"])?;
             let path = Path::new(a.arg(0, "the project")?);
-            let p = if crate::design::import::can_import(path) {
+            let drawing = crate::design::import::can_import(path);
+            let p = if drawing {
                 let imported = crate::design::import::file(path)?;
                 let mut p = Project::new_design();
                 if let Some(d) = &mut p.design {
@@ -415,18 +420,27 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 Project::load(path).map_err(|e| e.to_string())?
             };
             let mut settings = Settings::load();
+            // A design cut on a mat for each colour is cut a mat at a time; others as they are.
+            let mut mat = None;
             let own = match &p.design {
+                Some(d) if !drawing && crate::design::mats::split(d) => {
+                    let plans = crate::design::mats::layout(d);
+                    let k = mat_number(a.value("--mat").unwrap_or("1"), plans.len())?;
+                    let own = crate::design::mats::mat_material(d, &plans, k);
+                    mat = Some((plans, k));
+                    own
+                }
                 Some(d) => d.cut_material.clone(),
                 None => settings.print.paper.material.clone(),
             };
             use_material(&mut settings, a.value("--material"), own.as_deref())?;
-            if let Some(design) = &p.design {
-                if design.tiling.on {
+            if let Some(whole) = &p.design {
+                if whole.tiling.on {
                     let tile = a.value("--tile").map(|v| v.parse().map_err(|_| format!("{v} isn't a tile number."))).transpose()?;
-                    let (stages, said) = crate::design::tile::cli_job(design, &settings.cut, tile)?;
+                    let (stages, said) = crate::design::tile::cli_job(whole, &settings.cut, tile)?;
                     if let Some(svg) = a.value("--svg") {
                         let paths: Vec<cutpaths::Path> = stages.iter().flat_map(|s| s.job.paths.iter().cloned()).collect();
-                        std::fs::write(svg, cutpaths::paths_to_svg(&paths, design.material.w, design.material.h, None)).map_err(|e| e.to_string())?;
+                        std::fs::write(svg, cutpaths::paths_to_svg(&paths, whole.material.w, whole.material.h, None)).map_err(|e| e.to_string())?;
                         println!("Wrote {svg}");
                     }
                     eprintln!("{said}");
@@ -438,6 +452,18 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 if a.value("--tile").is_some() {
                     return Err("This design isn't cut in tiles. Turn on Cut in tiles under Mat first.".into());
                 }
+                if a.value("--mat").is_some() && mat.is_none() {
+                    return Err("This design isn't cut on a mat for each colour. Turn that on in the Cut step first.".into());
+                }
+                let on_mat = match &mat {
+                    Some((plans, k)) if !plans.is_empty() => {
+                        let what = crate::design::mats::material_text(whole, plans, *k, &settings.materials);
+                        eprintln!("Mat {} of {}: load the {what}.", k + 1, plans.len());
+                        crate::design::mats::on_mat(whole, plans, *k)
+                    }
+                    _ => None,
+                };
+                let design = on_mat.as_ref().unwrap_or(whole);
                 let stages = crate::design::sticker::jobs(design, &p.layout, &settings.cut)?;
                 let marks = stages.first().and_then(|s| s.job.marks);
                 if let Some(svg) = a.value("--svg") {
@@ -1240,6 +1266,15 @@ fn paper_line(p: &crate::printing::Paper) -> String {
     format!("{} ({}; colour: {}{when})", p.name, p.media_label(), p.color.describe())
 }
 
+/// Mat `n` of `count` (counting from 1), as an index from 0.
+fn mat_number(n: &str, count: usize) -> Result<usize, String> {
+    match n.parse::<usize>() {
+        Ok(k) if (1..=count.max(1)).contains(&k) => Ok(k - 1),
+        _ if count == 1 => Err(format!("There's no mat {n}: the design is cut on one mat.")),
+        _ => Err(format!("There's no mat {n}: the design is cut on mats 1 to {count}.")),
+    }
+}
+
 /// Fill in the blade settings from the material named on the command line, or else from the
 /// job's own (its design's, or the paper's), and say which it is.
 fn use_material(settings: &mut Settings, named: Option<&str>, own: Option<&str>) -> Result<(), String> {
@@ -1508,10 +1543,43 @@ mod tests {
         p.save(&file).unwrap();
         let svg = dir.join("heart.svg");
         assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run", "--svg", svg.to_str().unwrap()])), 0);
-        assert!(std::fs::read_to_string(&svg).unwrap().contains("<path d=\"M"));
-        // Off the mat: refused.
+        let heart = std::fs::read_to_string(&svg).unwrap();
+        assert!(heart.contains("<path d=\"M"));
+        // A star off the mat, in a colour of its own: not cut, and no mats to pick from.
         if let Some(d) = &mut p.design {
+            let id = d.add(crate::design::Shape::new(crate::design::Basic::Star.kind(), (500.0, 60.0)));
+            d.get_mut(id).unwrap().colour = [0xE0, 0x5A, 0x47];
+        }
+        p.save(&file).unwrap();
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run"])), 1);
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run", "--mat", "2"])), 1);
+        // A mat for each colour, cut one at a time.
+        if let Some(d) = &mut p.design {
+            d.by_colour = true;
+        }
+        p.save(&file).unwrap();
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run", "--svg", svg.to_str().unwrap()])), 0);
+        // Laid out from the mat's corner, not where the heart is on the canvas.
+        let mat1 = std::fs::read_to_string(&svg).unwrap();
+        assert!(mat1.contains("<path d=\"M") && mat1 != heart, "mat 1 is the heart's");
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run", "--mat", "2", "--svg", svg.to_str().unwrap()])), 0);
+        let star = std::fs::read_to_string(&svg).unwrap();
+        assert!(star.contains("<path d=\"M") && star != mat1, "mat 2 is the star's");
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run", "--mat", "3"])), 1);
+        assert_eq!(mat_number("2", 3), Ok(1));
+        assert!(mat_number("0", 3).is_err() && mat_number("two", 3).is_err() && mat_number("2", 1).is_err());
+        // Too big for its mat: refused.
+        let heart = p.design.as_ref().unwrap().shapes[0].clone();
+        if let Some(d) = &mut p.design {
+            d.shapes[0].set_size(400.0, 400.0);
+        }
+        p.save(&file).unwrap();
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run"])), 1);
+        // Both off the mat, and not a mat for each colour: refused.
+        if let Some(d) = &mut p.design {
+            d.shapes[0] = heart;
             d.shapes[0].x = 500.0;
+            d.by_colour = false;
         }
         p.save(&file).unwrap();
         assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run"])), 1);

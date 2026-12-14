@@ -1,0 +1,627 @@
+//! Splitting a design across mats to cut, as the mat preview shows it: each colour on a mat
+//! of its own, its pieces packed from the top-left corner of the material. Pieces moved by
+//! hand, to another mat or about their mat, stay where they're put, and the layout saves
+//! with the design.
+//!
+//! [`pack`] is the one place pieces are arranged, so better nesting can take its place.
+
+use serde::{Deserialize, Serialize};
+
+use super::geom::{self, Bounds, Point, Poly};
+use super::{Design, Shape};
+use crate::materials::{self, Material};
+
+/// The room left between pieces, and between a piece and the edge of the material: a
+/// quarter of an inch.
+pub const GAP_MM: f64 = 6.35;
+
+/// One mat to cut, and what goes on it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MatPlan {
+    /// The colour of the material to load: its shapes' colour.
+    pub colour: [u8; 3],
+    /// The library material it's cut from (see [`crate::materials`]), by id, when it isn't
+    /// the design's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    pub pieces: Vec<Placed>,
+}
+
+/// A piece on a mat: the shapes it's made of, and where the top-left corner of the box
+/// around them goes on the mat, in millimetres.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Placed {
+    pub shapes: Vec<u64>,
+    pub x: f64,
+    pub y: f64,
+    /// The colour it was when placed: one changed since goes on a mat of its new colour.
+    pub colour: [u8; 3],
+}
+
+/// Shapes cut together: they keep their places relative to each other on the mat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    /// In drawing order.
+    pub shapes: Vec<u64>,
+    /// The colour of its topmost shape.
+    pub colour: [u8; 3],
+    /// Where it is on the canvas.
+    pub bounds: Bounds,
+}
+
+/// Whether the design is cut on a mat for each colour: when that's turned on, and it's
+/// neither printed (its colours are ink then, all on one page) nor cut in tiles.
+pub fn split(design: &Design) -> bool {
+    design.by_colour && !design.tiling.on && !super::print::prints(design)
+}
+
+/// Whether two shapes are one piece: shapes of the same colour that overlap (a hole in a
+/// shape, or a detail on it) or are grouped. A line drawn or a fold scored goes with what it's
+/// on, whatever its colour: it isn't a material of its own.
+fn together(a: &Shape, ab: &Bounds, b: &Shape, bb: &Bounds) -> bool {
+    let colours = a.colour == b.colour || !a.op.cuts() || !b.op.cuts();
+    colours && ((a.group.is_some() && a.group == b.group) || ab.intersects(bb))
+}
+
+/// The pieces of the shapes shown, in drawing order.
+pub fn pieces(design: &Design) -> Vec<Piece> {
+    let shown: Vec<(&Shape, Bounds)> = design.shapes.iter().filter(|s| !s.hidden).filter_map(|s| Some((s, s.bounds()?))).collect();
+    // Join each shape to the pieces it belongs with, merging them when it joins several.
+    let mut clusters: Vec<Vec<usize>> = Vec::new();
+    for (i, (s, b)) in shown.iter().enumerate() {
+        let (joined, rest): (Vec<Vec<usize>>, Vec<Vec<usize>>) =
+            clusters.into_iter().partition(|c| c.iter().any(|&j| shown.get(j).is_some_and(|(o, ob)| together(s, b, o, ob))));
+        let mut merged: Vec<usize> = joined.into_iter().flatten().chain([i]).collect();
+        merged.sort_unstable();
+        clusters = rest;
+        clusters.push(merged);
+    }
+    clusters.sort_by_key(|c| c.first().copied());
+    clusters
+        .into_iter()
+        .filter_map(|c| {
+            let members: Vec<&(&Shape, Bounds)> = c.iter().filter_map(|&i| shown.get(i)).collect();
+            let bounds = geom::union_all(members.iter().map(|(_, b)| *b))?;
+            // The colour of the material: its topmost shape that's cut.
+            let colour = members.iter().rev().find(|(s, _)| s.op.cuts()).or(members.last()).map(|(s, _)| s.colour)?;
+            Some(Piece { shapes: members.iter().map(|(s, _)| s.id).collect(), colour, bounds })
+        })
+        .collect()
+}
+
+/// The outlines of the shapes, where they are on the canvas.
+fn outlines(design: &Design, ids: &[u64]) -> Vec<Poly> {
+    design.shapes.iter().filter(|s| ids.contains(&s.id)).flat_map(Shape::polys).collect()
+}
+
+/// Whether two boxes come closer than `gap`.
+fn crowds(a: &Bounds, b: &Bounds, gap: f64) -> bool {
+    let g = gap - 1e-6;
+    a.x0 < b.x1 + g && b.x0 < a.x1 + g && a.y0 < b.y1 + g && b.y0 < a.y1 + g
+}
+
+/// Where to put each item on the material `area`, around what's already `taken`: how far to
+/// move each one (its outlines as they are now), or None for one that doesn't fit. Items
+/// stay `gap` from each other and from the material's edges.
+///
+/// This first fit puts each item's box, the tallest first, at the first place where it fits
+/// going along from the top-left corner, row by row. Nesting the outlines themselves would
+/// fit more on a mat; it can take this function's place.
+pub fn pack(area: Bounds, taken: &[Vec<Poly>], items: &[Vec<Poly>], gap: f64) -> Vec<Option<Point>> {
+    let inner = Bounds::new(area.x0 + gap, area.y0 + gap, area.x1 - gap, area.y1 - gap);
+    let mut boxes: Vec<Bounds> = taken.iter().filter_map(|t| Bounds::of_polys(t)).collect();
+    let item_boxes: Vec<Option<Bounds>> = items.iter().map(|i| Bounds::of_polys(i)).collect();
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    let height = |i: &usize| item_boxes.get(*i).copied().flatten().map_or(0.0, |b| b.h());
+    order.sort_by(|a, b| height(b).total_cmp(&height(a)).then(a.cmp(b)));
+    let mut out = vec![None; items.len()];
+    for i in order {
+        let Some(b) = item_boxes.get(i).copied().flatten() else { continue };
+        let mut xs: Vec<f64> = std::iter::once(inner.x0).chain(boxes.iter().map(|o| o.x1 + gap)).collect();
+        let mut ys: Vec<f64> = std::iter::once(inner.y0).chain(boxes.iter().map(|o| o.y1 + gap)).collect();
+        for v in [&mut xs, &mut ys] {
+            v.sort_by(f64::total_cmp);
+            v.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+        }
+        let spot = ys.iter().flat_map(|&y| xs.iter().map(move |&x| (x, y))).find(|&(x, y)| {
+            let at = Bounds::new(x, y, x + b.w(), y + b.h());
+            inner.expand(1e-6).contains_bounds(&at) && !boxes.iter().any(|o| crowds(&at, o, gap))
+        });
+        if let Some((x, y)) = spot {
+            boxes.push(Bounds::new(x, y, x + b.w(), y + b.h()));
+            if let Some(slot) = out.get_mut(i) {
+                *slot = Some((x - b.x0, y - b.y0));
+            }
+        }
+    }
+    out
+}
+
+/// The material on a mat, where pieces go.
+fn material_area(design: &Design) -> Bounds {
+    let (mw, mh) = design.mat_size();
+    Bounds::new(0.0, 0.0, design.material.w.min(mw), design.material.h.min(mh))
+}
+
+/// A piece's box where it's placed.
+fn placed_box(p: &Piece, x: f64, y: f64) -> Bounds {
+    Bounds::new(x, y, x + p.bounds.w(), y + p.bounds.h())
+}
+
+/// A box as an outline, for what's already on a mat.
+fn box_outline(b: &Bounds) -> Vec<Poly> {
+    vec![Poly::closed(vec![(b.x0, b.y0), (b.x1, b.y0), (b.x1, b.y1), (b.x0, b.y1)])]
+}
+
+/// Where a placed piece's box is on its mat.
+fn placed_bounds(design: &Design, p: &Placed) -> Option<Bounds> {
+    let b = design.bounds(&p.shapes)?;
+    Some(Bounds::new(p.x, p.y, p.x + b.w(), p.y + b.h()))
+}
+
+/// The mats to cut the design on: as they were laid out by hand, if they were, with anything
+/// new or changed since put where there's room on a mat of its colour (or on a mat of its
+/// own). Mats left empty are dropped.
+pub fn layout(design: &Design) -> Vec<MatPlan> {
+    let area = material_area(design);
+    let all = pieces(design);
+    let mut mats: Vec<MatPlan> = design.mats.iter().map(|m| MatPlan { pieces: Vec::new(), ..m.clone() }).collect();
+    let mut boxes: Vec<Vec<Bounds>> = vec![Vec::new(); mats.len()];
+    let mut claimed: Vec<(usize, usize)> = Vec::new();
+    let mut left: Vec<&Piece> = Vec::new();
+    for piece in &all {
+        // The placement it was given: the one sharing the most of its shapes.
+        let best = design
+            .mats
+            .iter()
+            .enumerate()
+            .flat_map(|(m, plan)| plan.pieces.iter().enumerate().map(move |(i, p)| (m, i, p)))
+            .filter(|(m, i, p)| !claimed.contains(&(*m, *i)) && p.colour == piece.colour)
+            .map(|(m, i, p)| (m, i, p, p.shapes.iter().filter(|s| piece.shapes.contains(s)).count()))
+            .filter(|(.., shared)| *shared > 0)
+            .fold(None::<(usize, usize, &Placed, usize)>, |best, c| if best.is_some_and(|b| b.3 >= c.3) { best } else { Some(c) });
+        let kept = best.and_then(|(m, i, p, _)| {
+            let at = placed_box(piece, p.x, p.y);
+            let room = area.expand(1e-6).contains_bounds(&at) && boxes.get(m).is_some_and(|b| !b.iter().any(|o| crowds(&at, o, 0.0)));
+            room.then_some((m, i, p, at))
+        });
+        match kept {
+            Some((m, i, p, at)) => {
+                claimed.push((m, i));
+                if let (Some(plan), Some(b)) = (mats.get_mut(m), boxes.get_mut(m)) {
+                    plan.pieces.push(Placed { shapes: piece.shapes.clone(), x: p.x, y: p.y, colour: piece.colour });
+                    b.push(at);
+                }
+            }
+            None => left.push(piece),
+        }
+    }
+    // One too big for the material goes on a mat of its own, in the corner, where the check
+    // before cutting will point it out.
+    let fits = |p: &Piece| p.bounds.w() <= area.w() - 2.0 * GAP_MM + 1e-6 && p.bounds.h() <= area.h() - 2.0 * GAP_MM + 1e-6;
+    let (fitting, too_big): (Vec<&Piece>, Vec<&Piece>) = left.into_iter().partition(|p| fits(p));
+    left = fitting;
+    for piece in too_big {
+        mats.push(MatPlan {
+            colour: piece.colour,
+            material: None,
+            pieces: vec![Placed { shapes: piece.shapes.clone(), x: GAP_MM, y: GAP_MM, colour: piece.colour }],
+        });
+        boxes.push(vec![placed_box(piece, GAP_MM, GAP_MM)]);
+    }
+    // The rest go on a mat of their colour where there's room, or onto new mats. Each new
+    // mat takes at least the first of them, so this comes to an end.
+    while let Some(colour) = left.first().map(|p| p.colour) {
+        let (mut todo, rest): (Vec<&Piece>, Vec<&Piece>) = left.into_iter().partition(|p| p.colour == colour);
+        left = rest;
+        let mut m = 0;
+        while !todo.is_empty() {
+            if m == mats.len() {
+                mats.push(MatPlan { colour, material: None, pieces: Vec::new() });
+                boxes.push(Vec::new());
+            }
+            let (Some(plan), Some(b)) = (mats.get_mut(m), boxes.get_mut(m)) else { break };
+            m += 1;
+            if plan.colour != colour {
+                continue;
+            }
+            let taken: Vec<Vec<Poly>> = b.iter().map(box_outline).collect();
+            let items: Vec<Vec<Poly>> = todo.iter().map(|p| outlines(design, &p.shapes)).collect();
+            let spots = pack(area, &taken, &items, GAP_MM);
+            let mut unplaced = Vec::new();
+            for (piece, spot) in todo.into_iter().zip(spots) {
+                match spot {
+                    Some((dx, dy)) => {
+                        let (x, y) = (piece.bounds.x0 + dx, piece.bounds.y0 + dy);
+                        plan.pieces.push(Placed { shapes: piece.shapes.clone(), x, y, colour });
+                        b.push(placed_box(piece, x, y));
+                    }
+                    None => unplaced.push(piece),
+                }
+            }
+            todo = unplaced;
+        }
+    }
+    mats.retain(|m| !m.pieces.is_empty());
+    mats
+}
+
+/// The design as it's cut on mat `k` of `mats`: only that mat's shapes, each moved to its
+/// place on the mat, and the mat's material.
+pub fn on_mat(design: &Design, mats: &[MatPlan], k: usize) -> Option<Design> {
+    let plan = mats.get(k)?;
+    let mut moves: Vec<(u64, f64, f64)> = Vec::new();
+    for p in &plan.pieces {
+        let Some(b) = design.bounds(&p.shapes) else { continue };
+        moves.extend(p.shapes.iter().map(|&id| (id, p.x - b.x0, p.y - b.y0)));
+    }
+    let shapes = design
+        .shapes
+        .iter()
+        .filter_map(|s| {
+            let &(_, dx, dy) = moves.iter().find(|(id, ..)| *id == s.id)?;
+            Some(Shape { x: s.x + dx, y: s.y + dy, ..s.clone() })
+        })
+        .collect();
+    let cut_material = plan.material.clone().or_else(|| design.cut_material.clone());
+    Some(Design { shapes, mats: Vec::new(), cut_material, ..design.clone() })
+}
+
+/// The mats with the piece holding `shape` moved to mat `to`, or to a mat of its own when
+/// `to` is past the last: placed where there's room, or where it is when there's none.
+pub fn move_piece(design: &Design, mats: &[MatPlan], shape: u64, to: usize) -> Vec<MatPlan> {
+    let mut mats = mats.to_vec();
+    let Some((from, i)) = find(&mats, shape) else { return mats };
+    let Some(placed) = mats.get_mut(from).filter(|_| from != to).map(|m| m.pieces.remove(i)) else { return mats };
+    if to >= mats.len() {
+        mats.push(MatPlan { colour: placed.colour, material: None, pieces: Vec::new() });
+    }
+    let area = material_area(design);
+    let to = to.min(mats.len() - 1);
+    let Some(plan) = mats.get_mut(to) else { return mats };
+    let taken: Vec<Vec<Poly>> = plan.pieces.iter().filter_map(|p| placed_bounds(design, p)).map(|b| box_outline(&b)).collect();
+    let item = outlines(design, &placed.shapes);
+    let (x, y) = match (pack(area, &taken, std::slice::from_ref(&item), GAP_MM).first().copied().flatten(), Bounds::of_polys(&item)) {
+        (Some((dx, dy)), Some(b)) => (b.x0 + dx, b.y0 + dy),
+        _ => (placed.x, placed.y),
+    };
+    plan.pieces.push(Placed { x, y, ..placed });
+    mats.retain(|m| !m.pieces.is_empty());
+    mats
+}
+
+/// The mats with the piece holding `shape` moved by `(dx, dy)` on its mat.
+pub fn nudge_piece(mats: &[MatPlan], shape: u64, dx: f64, dy: f64) -> Vec<MatPlan> {
+    let mut mats = mats.to_vec();
+    if let Some((m, i)) = find(&mats, shape)
+        && let Some(p) = mats.get_mut(m).and_then(|m| m.pieces.get_mut(i))
+    {
+        p.x += dx;
+        p.y += dy;
+    }
+    mats
+}
+
+/// Whether the piece holding `shape`, moved by `(dx, dy)` on its mat, stays clear of the
+/// other pieces there, so none is cut through.
+pub fn clear_of_others(design: &Design, mats: &[MatPlan], shape: u64, dx: f64, dy: f64) -> bool {
+    let Some((m, i)) = find(mats, shape) else { return false };
+    let Some(plan) = mats.get(m) else { return false };
+    let Some(b) = plan.pieces.get(i).and_then(|p| placed_bounds(design, p)) else { return false };
+    let moved = Bounds::new(b.x0 + dx, b.y0 + dy, b.x1 + dx, b.y1 + dy);
+    plan.pieces.iter().enumerate().filter(|(j, _)| *j != i).filter_map(|(_, p)| placed_bounds(design, p)).all(|o| !crowds(&moved, &o, 0.0))
+}
+
+/// Which mat, and which piece on it, holds `shape`.
+pub fn find(mats: &[MatPlan], shape: u64) -> Option<(usize, usize)> {
+    mats.iter().enumerate().find_map(|(m, plan)| plan.pieces.iter().position(|p| p.shapes.contains(&shape)).map(|i| (m, i)))
+}
+
+/// The library material mat `k` is cut from: its own, or else the design's.
+pub fn mat_material(design: &Design, mats: &[MatPlan], k: usize) -> Option<String> {
+    mats.get(k).and_then(|p| p.material.clone()).or_else(|| design.cut_material.clone())
+}
+
+/// What to load on mat `k`, by colour and material: "red card stock (65–80 lb)".
+pub fn material_text(design: &Design, mats: &[MatPlan], k: usize, own: &[Material]) -> String {
+    let colour = mats.get(k).map_or("", |p| colour_name(p.colour));
+    let name = match mat_material(design, mats, k).and_then(|id| materials::find(own, &id)) {
+        // The library's names are everyday words, so they go in lower case in a sentence;
+        // your own may be names.
+        Some(m) if materials::is_built_in(&m.id) => {
+            let mut c = m.name.chars();
+            c.next().map(|f| f.to_lowercase().chain(c).collect()).unwrap_or_default()
+        }
+        Some(m) => m.name,
+        None => "material".to_owned(),
+    };
+    format!("{colour} {name}").trim_start().to_owned()
+}
+
+/// A colour's everyday name, to say which material to load: "red", "light blue".
+pub fn colour_name([r, g, b]: [u8; 3]) -> &'static str {
+    let (r, g, b) = (f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0);
+    let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+    let l = (max + min) / 2.0;
+    let d = max - min;
+    let s = if d < 1e-9 { 0.0 } else { d / (1.0 - (2.0 * l - 1.0).abs()) };
+    if s < 0.18 || d < 0.08 {
+        return match l {
+            l if l < 0.18 => "black",
+            l if l > 0.88 => "white",
+            _ => "grey",
+        };
+    }
+    let h = if (max - r).abs() < 1e-9 {
+        60.0 * ((g - b) / d).rem_euclid(6.0)
+    } else if (max - g).abs() < 1e-9 {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    match h {
+        h if !(15.0..345.0).contains(&h) => "red",
+        h if h < 42.0 && l < 0.4 => "brown",
+        h if h < 42.0 => "orange",
+        h if h < 70.0 => "yellow",
+        h if h < 165.0 => "green",
+        h if h < 185.0 => "teal",
+        h if h < 210.0 => "light blue",
+        h if h < 255.0 => "blue",
+        h if h < 290.0 => "purple",
+        _ => "pink",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::{COLOURS, Kind, Material};
+
+    const RED: [u8; 3] = [0xE0, 0x5A, 0x47];
+    const BLUE: [u8; 3] = [0x4F, 0x5B, 0xD5];
+    const GREEN: [u8; 3] = [0x2E, 0x9E, 0x6B];
+
+    fn square(d: &mut Design, x: f64, y: f64, size: f64, colour: [u8; 3]) -> u64 {
+        let id = d.add(Shape::new(Kind::Rect { w: size, h: size, corner: 0.0 }, (x, y)));
+        d.get_mut(id).unwrap().colour = colour;
+        id
+    }
+
+    fn circle(d: &mut Design, x: f64, y: f64, size: f64, colour: [u8; 3]) -> u64 {
+        let id = d.add(Shape::new(Kind::Ellipse { w: size, h: size }, (x, y)));
+        d.get_mut(id).unwrap().colour = colour;
+        id
+    }
+
+    /// Every piece on every mat is on the material, and no two overlap.
+    fn tidy(d: &Design, mats: &[MatPlan]) {
+        let area = Bounds::new(0.0, 0.0, d.material.w, d.material.h);
+        for (k, m) in mats.iter().enumerate() {
+            let on = on_mat(d, mats, k).unwrap();
+            let boxes: Vec<Bounds> = m.pieces.iter().map(|p| on.bounds(&p.shapes).unwrap()).collect();
+            for (i, b) in boxes.iter().enumerate() {
+                assert!(area.expand(1e-6).contains_bounds(b), "mat {k}: {b:?} is off the material");
+                for o in boxes.iter().skip(i + 1) {
+                    assert!(!b.intersects(o), "mat {k}: {b:?} and {o:?} overlap");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_colour_goes_on_a_mat_of_its_own() {
+        let mut d = Design::default();
+        let r1 = square(&mut d, 100.0, 100.0, 20.0, RED);
+        let b1 = square(&mut d, 150.0, 100.0, 30.0, BLUE);
+        let r2 = circle(&mut d, 200.0, 200.0, 40.0, RED);
+        let g1 = square(&mut d, 250.0, 250.0, 10.0, GREEN);
+        let mats = layout(&d);
+        assert_eq!(mats.iter().map(|m| m.colour).collect::<Vec<_>>(), [RED, BLUE, GREEN], "in the order the colours come");
+        let ids = |m: &MatPlan| m.pieces.iter().flat_map(|p| p.shapes.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&mats[0]), [r1, r2]);
+        assert_eq!((ids(&mats[1]), ids(&mats[2])), (vec![b1], vec![g1]));
+        // Packed from the corner, the tallest first, a quarter inch apart.
+        let red = on_mat(&d, &mats, 0).unwrap();
+        let (c, s) = (red.get(r2).unwrap().bounds().unwrap(), red.get(r1).unwrap().bounds().unwrap());
+        assert!((c.x0 - GAP_MM).abs() < 1e-6 && (c.y0 - GAP_MM).abs() < 1e-6, "{c:?}");
+        assert!((s.x0 - (c.x1 + GAP_MM)).abs() < 1e-6 && (s.y0 - GAP_MM).abs() < 1e-6, "beside it: {s:?}");
+        tidy(&d, &mats);
+        // A design of one colour is one mat.
+        let mut one = Design::default();
+        for i in 0..5 {
+            square(&mut one, 30.0 + 40.0 * f64::from(i), 50.0, 25.0, BLUE);
+        }
+        assert_eq!(layout(&one).len(), 1);
+    }
+
+    #[test]
+    fn holes_details_and_groups_stay_with_their_shape() {
+        let mut d = Design::default();
+        let outer = square(&mut d, 200.0, 200.0, 60.0, RED);
+        let hole = circle(&mut d, 200.0, 200.0, 20.0, RED);
+        let detail = circle(&mut d, 230.0, 230.0, 10.0, BLUE);
+        let a = square(&mut d, 50.0, 250.0, 10.0, RED);
+        let b = square(&mut d, 100.0, 280.0, 10.0, RED);
+        let other = square(&mut d, 150.0, 150.0, 5.0, GREEN);
+        d.group(&[a, b, other]);
+        let p = pieces(&d);
+        let shapes: Vec<Vec<u64>> = p.iter().map(|p| p.shapes.clone()).collect();
+        assert!(shapes.contains(&vec![outer, hole]), "the hole stays in its shape: {shapes:?}");
+        assert!(shapes.contains(&vec![detail]), "a detail of another colour goes on its own mat");
+        assert!(shapes.contains(&vec![a, b]) && shapes.contains(&vec![other]), "a group keeps each colour together");
+        let mats = layout(&d);
+        let red = on_mat(&d, &mats, 0).unwrap();
+        let (o, h) = (red.get(outer).unwrap(), red.get(hole).unwrap());
+        assert!((o.x - h.x).abs() < 1e-9 && (o.y - h.y).abs() < 1e-9, "still in the middle");
+        let (sa, sb) = (red.get(a).unwrap(), red.get(b).unwrap());
+        assert!((sb.x - sa.x - 50.0).abs() < 1e-9 && (sb.y - sa.y - 30.0).abs() < 1e-9, "the group keeps its shape");
+        // Inner cuts still go first on the mat.
+        let order: Vec<u64> = crate::design::cut::order(crate::design::cut::pieces(&red)).iter().map(|p| p.shape).collect();
+        assert!(order.iter().position(|&s| s == hole) < order.iter().position(|&s| s == outer));
+        tidy(&d, &mats);
+    }
+
+    #[test]
+    fn pieces_that_dont_fit_go_onto_another_mat() {
+        let mut d = Design { material: Material { w: 100.0, h: 100.0 }, ..Design::default() };
+        let ids: Vec<u64> = (0..5).map(|i| square(&mut d, 30.0 + 50.0 * f64::from(i), 30.0, 40.0, BLUE)).collect();
+        let mats = layout(&d);
+        // Two 40 mm squares fit across and down 100 mm with the gaps: four to a mat.
+        assert_eq!(mats.iter().map(|m| m.pieces.len()).collect::<Vec<_>>(), [4, 1]);
+        assert!(mats.iter().all(|m| m.colour == BLUE));
+        tidy(&d, &mats);
+        // One too big for the material is on a mat of its own, and pointed out before cutting.
+        let big = square(&mut d, 50.0, 50.0, 150.0, RED);
+        let mats = layout(&d);
+        let k = mats.iter().position(|m| m.pieces.iter().any(|p| p.shapes == [big])).unwrap();
+        assert_eq!(mats[k].pieces.len(), 1);
+        assert!(crate::design::cut::off_material(&on_mat(&d, &mats, k).unwrap()) == [big]);
+        assert!(ids.iter().all(|id| find(&mats, *id).is_some()));
+    }
+
+    #[test]
+    fn pieces_move_between_mats_and_about_their_mat() {
+        let mut d = Design::default();
+        let r = square(&mut d, 100.0, 100.0, 20.0, RED);
+        let b = square(&mut d, 150.0, 100.0, 30.0, BLUE);
+        let r2 = square(&mut d, 200.0, 200.0, 20.0, RED);
+        let mats = layout(&d);
+        assert_eq!(mats.len(), 2);
+        // Onto the blue mat, beside what's there.
+        d.mats = move_piece(&d, &mats, r2, 1);
+        let mats = layout(&d);
+        assert_eq!(find(&mats, r2).map(|f| f.0), Some(1));
+        assert_eq!(mats[1].pieces.len(), 2);
+        tidy(&d, &mats);
+        // Onto a mat of its own; the mat it leaves empty goes.
+        d.mats = move_piece(&d, &mats, b, 9);
+        let mats = layout(&d);
+        assert_eq!(mats.len(), 3);
+        assert_eq!(find(&mats, b), Some((2, 0)));
+        d.mats = move_piece(&d, &mats, r2, 0);
+        d.mats = move_piece(&d, &d.mats.clone(), b, 0);
+        let mats = layout(&d);
+        assert_eq!(mats.len(), 1, "{mats:?}");
+        tidy(&d, &mats);
+        // Dragged about its mat, it stays put, wherever the shape goes on the canvas.
+        let (m, i) = find(&mats, r).unwrap();
+        let before = (mats[m].pieces[i].x, mats[m].pieces[i].y);
+        d.mats = nudge_piece(&mats, r, 100.0, 150.0);
+        d.move_by(&[r], -40.0, 7.0);
+        let mats = layout(&d);
+        let (m, i) = find(&mats, r).unwrap();
+        assert_eq!((mats[m].pieces[i].x, mats[m].pieces[i].y), (before.0 + 100.0, before.1 + 150.0));
+        // Something new goes where there's room, around what's been placed by hand.
+        let new = square(&mut d, 20.0, 20.0, 25.0, RED);
+        let mats = layout(&d);
+        assert_eq!(find(&mats, new).map(|f| f.0), Some(0));
+        tidy(&d, &mats);
+        // A shape recoloured goes onto a mat of its new colour.
+        d.get_mut(new).unwrap().colour = GREEN;
+        let mats = layout(&d);
+        assert_eq!(mats.last().map(|m| (m.colour, m.pieces.len())), Some((GREEN, 1)));
+        // Dragged off the material, it's packed back on.
+        d.mats = nudge_piece(&mats, r, 900.0, 0.0);
+        tidy(&d, &layout(&d));
+        // Deleted shapes leave their mats.
+        d.delete(&[r, r2, b]);
+        assert_eq!(layout(&d).len(), 1);
+    }
+
+    #[test]
+    fn hidden_shapes_stay_off_the_mats() {
+        let mut d = Design::default();
+        let a = square(&mut d, 50.0, 50.0, 20.0, RED);
+        let b = square(&mut d, 100.0, 50.0, 20.0, BLUE);
+        d.get_mut(b).unwrap().hidden = true;
+        let mats = layout(&d);
+        assert_eq!(mats.len(), 1);
+        assert_eq!(on_mat(&d, &mats, 0).unwrap().shapes.iter().map(|s| s.id).collect::<Vec<_>>(), [a]);
+        assert!(on_mat(&d, &mats, 1).is_none());
+    }
+
+    #[test]
+    fn the_layout_saves_with_the_design() {
+        let mut d = Design::default();
+        square(&mut d, 100.0, 100.0, 20.0, RED);
+        let b = square(&mut d, 150.0, 100.0, 30.0, BLUE);
+        let plain = serde_json::to_string(&d).unwrap();
+        assert!(!plain.contains("mats"), "nothing saved until the mats are changed: {plain}");
+        let mut mats = move_piece(&d, &layout(&d), b, 0);
+        mats[0].material = Some("vinyl".into());
+        d.mats = mats;
+        let json = serde_json::to_string(&d).unwrap();
+        let back: Design = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, d);
+        assert_eq!(layout(&back), layout(&d));
+        assert_eq!(on_mat(&back, &layout(&back), 0).unwrap().cut_material.as_deref(), Some("vinyl"));
+    }
+
+    #[test]
+    fn a_mat_cuts_as_a_design_of_its_own() {
+        let mut d = Design::default();
+        square(&mut d, 280.0, 280.0, 20.0, RED);
+        circle(&mut d, 10.0, 290.0, 30.0, BLUE); // partly off the mat on the canvas
+        let mats = layout(&d);
+        for k in 0..mats.len() {
+            let on = on_mat(&d, &mats, k).unwrap();
+            let job = crate::design::cut::job(&on, &crate::cutter::gpgl::CutSettings::default()).unwrap();
+            for p in job.iter().flat_map(|s| s.job.paths.iter()).flatten() {
+                assert!(p.0 >= GAP_MM - 1.5 && p.1 >= GAP_MM - 1.5, "in the corner: {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn packing_fills_rows_around_what_is_there() {
+        let sq = |x: f64, y: f64, w: f64, h: f64| vec![Poly::closed(vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)])];
+        let area = Bounds::new(0.0, 0.0, 100.0, 100.0);
+        let spots = pack(area, &[sq(0.0, 0.0, 50.0, 50.0)], &[sq(10.0, 10.0, 20.0, 20.0), sq(0.0, 0.0, 60.0, 30.0), sq(0.0, 0.0, 200.0, 5.0)], 5.0);
+        assert_eq!(spots[0], Some((45.0, -5.0)), "beside what's there");
+        assert_eq!(spots[1], Some((5.0, 55.0)), "the wide one below it");
+        assert_eq!(spots[2], None, "too wide for the material");
+    }
+
+    #[test]
+    fn a_dragged_piece_keeps_clear_of_the_others() {
+        let mut d = Design::default();
+        let a = square(&mut d, 100.0, 100.0, 20.0, RED);
+        let b = square(&mut d, 150.0, 100.0, 30.0, RED);
+        let mats = layout(&d);
+        let (m, i) = find(&mats, a).unwrap();
+        let (j, k) = find(&mats, b).unwrap();
+        assert_eq!(m, j);
+        let (pa, pb) = (&mats[m].pieces[i], &mats[m].pieces[k]);
+        assert!(clear_of_others(&d, &mats, a, 0.0, 100.0), "down onto empty material");
+        assert!(!clear_of_others(&d, &mats, a, pb.x - pa.x, pb.y - pa.y), "onto the other piece");
+        assert!(!clear_of_others(&d, &mats, 999, 0.0, 0.0), "no such piece");
+    }
+
+    #[test]
+    fn a_mat_says_what_to_load_on_it() {
+        let mut d = Design { cut_material: Some("card-stock".into()), ..Design::default() };
+        square(&mut d, 100.0, 100.0, 20.0, RED);
+        let b = square(&mut d, 150.0, 100.0, 30.0, BLUE);
+        let mut mats = layout(&d);
+        assert_eq!(material_text(&d, &mats, 0, &[]), "red card stock (65–80 lb)");
+        mats[1].material = Some("own-1".into());
+        let own = [crate::materials::Material { id: "own-1".into(), name: "Shimmer Vinyl".into(), ..Default::default() }];
+        assert_eq!(material_text(&d, &mats, 1, &own), "blue Shimmer Vinyl", "your own names as you wrote them");
+        assert_eq!(mat_material(&d, &mats, 1).as_deref(), Some("own-1"));
+        d.cut_material = None;
+        assert_eq!(material_text(&d, &mats, 0, &own), "red material");
+        assert_eq!(material_text(&d, &mats, 7, &own), "material");
+        assert_eq!(find(&mats, b).map(|f| f.0), Some(1));
+    }
+
+    #[test]
+    fn colours_have_everyday_names() {
+        let names: Vec<&str> = COLOURS.iter().map(|c| colour_name(*c)).collect();
+        assert_eq!(names, ["blue", "red", "green", "orange", "purple", "light blue", "pink", "grey"]);
+        assert_eq!(colour_name([0, 0, 0]), "black");
+        assert_eq!(colour_name([255, 255, 255]), "white");
+        assert_eq!(colour_name([250, 230, 40]), "yellow");
+        assert_eq!(colour_name([120, 70, 30]), "brown");
+    }
+}

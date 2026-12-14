@@ -50,7 +50,7 @@ Ticked off as each one is done:
 - [x] Mirroring for iron-on and sublimation
 - [x] Kiss-cut sticker sheets
 - [x] Print then cut any design
-- [ ] A mat preview, with designs split across mats by colour and pieces moved between
+- [x] A mat preview, with designs split across mats by colour and pieces moved between
       mats
 - [x] Nesting
 - [x] Tiling designs bigger than the mat

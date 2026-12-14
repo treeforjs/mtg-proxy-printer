@@ -10,6 +10,7 @@ pub mod flatten;
 pub mod geom;
 pub mod import;
 pub mod library;
+pub mod mats;
 pub mod mirror;
 pub mod nest;
 pub mod offset;
@@ -562,6 +563,12 @@ pub struct Design {
     /// The library material it's cut from (see [`crate::materials`]), by id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cut_material: Option<String>,
+    /// How it's split across mats to cut, once that's been changed by hand (see [`mats`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mats: Vec<mats::MatPlan>,
+    /// Cut on a mat for each colour, as the material to load, rather than as it's laid out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub by_colour: bool,
 }
 
 impl Default for Design {
@@ -580,6 +587,8 @@ impl Default for Design {
             mirror_print: false,
             stickers: None,
             cut_material: None,
+            mats: Vec::new(),
+            by_colour: false,
         }
     }
 }

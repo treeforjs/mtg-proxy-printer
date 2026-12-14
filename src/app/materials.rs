@@ -54,11 +54,11 @@ pub(super) fn cut_as_row(ui: &mut Ui, paper: &mut Paper, own: &[Material], t: &T
 }
 
 impl App {
-    /// The material the job in front of you is cut from: the design's, or that of the paper in
-    /// the printer for cards.
+    /// The material the job in front of you is cut from: that of the design's mat to cut, or
+    /// of the paper in the printer for cards.
     pub(super) fn job_material(&self) -> Option<String> {
-        match self.doc().and_then(|d| d.design()) {
-            Some(design) => design.cut_material.clone(),
+        match self.doc().and_then(|d| Some((d, d.design()?))) {
+            Some((d, design)) => crate::design::mats::mat_material(design, &d.mat_plans(), d.mat_to_cut().0),
             None => self.settings.print.paper.material.clone(),
         }
     }
@@ -83,7 +83,10 @@ impl App {
         }
         self.settings.cut_material.clone_from(&id);
         if self.designing() {
-            if let Some(d) = self.doc_mut() {
+            // A design on several mats has a material for each.
+            if !self.choose_mat_material(id.clone(), now)
+                && let Some(d) = self.doc_mut()
+            {
                 d.edit_design("", now, |design| design.cut_material = id);
             }
         } else {
@@ -108,6 +111,7 @@ impl App {
         let all = materials::library(&self.settings.materials);
         let current = self.settings.cut_material.as_deref().and_then(|id| all.iter().find(|m| m.id == id)).cloned();
         let designing = self.designing();
+        let (mat, mats) = self.doc().map_or((0, 0), |d| d.mat_to_cut());
         let paper = self.settings.print.paper.name.clone();
         let mut chosen: Choice = None;
         let (mut add, mut forget, mut reset) = (false, false, false);
@@ -160,7 +164,11 @@ impl App {
             } else if materials::is_built_in(&m.id) {
                 note(ui, "Starting settings: try them on a spare piece first. Changes below are kept with the material.", t);
             }
-            let whose = if designing { "Kept with the design.".to_owned() } else { format!("Kept with {paper}, the paper in the printer.") };
+            let whose = match (designing, mats) {
+                (true, 2..) => format!("For mat {} of {mats}, kept with the design.", mat + 1),
+                (true, _) => "Kept with the design.".to_owned(),
+                (false, _) => format!("Kept with {paper}, the paper in the printer."),
+            };
             note(ui, &whose, t);
             if new != *m {
                 edited = Some(new);

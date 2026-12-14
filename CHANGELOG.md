@@ -151,6 +151,17 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   can be cut as one (**Cut as**, in the Print panel), so choosing textured card stock
   to print cards on also chooses its force and depth to cut them. On the command
   line: `materials`, and `--material` for `cut` and `test-cut`.
+- **A mat for each colour**, turned on in the Cut step, for a design cut from
+  several materials: each colour goes on a mat of its own, and every mat shows down
+  the side. Pieces are packed from the top-left corner of the material a quarter
+  inch apart, with holes and details kept in their shape. Drag a piece about its
+  mat, or onto another mat or a mat of its own, and it stays where it's put; the
+  layout saves with the design, and **Lay the mats out again** starts afresh. The
+  mats are cut one at a time: after each, the app says which mat is next and what to
+  load on it ("Load mat 2 of 3 with the red card stock"), and ticks off the mats
+  cut. Each mat can have a material of its own. Lines drawn and folds scored stay
+  with what they're on; a design printed first, or cut in tiles, stays on one mat.
+  On the command line: `cut DESIGN.mcdesign --mat N`.
 
 ### Cards
 

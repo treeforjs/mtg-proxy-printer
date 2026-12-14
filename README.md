@@ -808,6 +808,19 @@ never comes loose before its holes are cut, and the nearest cut is always next.
 Choose **Cut the design** and load the mat when asked. A shape off the mat is
 caught before anything is sent.
 
+**A mat for each colour.** For a design cut from several materials, turn on **A mat
+for each colour** in the Cut step: the colours are the materials to load, and each
+goes on a mat of its own. Every mat is down the left; on the one shown, its pieces
+are packed from the top-left corner of the material, a quarter inch apart. Holes and
+details stay in their shape, grouped shapes of a colour stay together, and a line
+drawn or a fold scored stays with what it's on, whatever its colour. Drag a piece to
+move it about its mat, or onto another mat on the left (or onto **A mat of its
+own**, at the bottom while you drag). It stays where you put it, and the layout
+saves with the design; **Lay the mats out again** starts afresh. Choose **Cut mat
+1** and load the mat when asked. When a mat is done the app says which is next and
+what to load on it ("Load mat 2 of 3 with the red card stock"), and ticks off each
+mat cut. A design that prints, or is cut in tiles, is cut as it's laid out.
+
 **Materials.** Choose what the design is cut from under **Material** in the Cut
 panel: copy paper, card stock (light, 65–80 lb and heavy), textured, glitter and foil
 card stock, photo paper, vellum, kraft board, chipboard (Kraft blade), thin
@@ -816,7 +829,8 @@ bonded fabric, or felt (rotary blade). It fills in the blade settings, says whic
 blade to put in which holder, and the design keeps it. The settings are starting
 points to try on a spare piece first; changes you make under Blade are kept with the
 material. Add your own materials with **+**: each takes the blade settings as they
-are, and can be named, changed and forgotten.
+are, and can be named, changed and forgotten. When a design has several mats, each
+mat can have a material of its own: choose it with that mat shown.
 
 **Weeding**, in the Cut step, is for vinyl and the like. **Weeding box** cuts a box
 round the design, as far out as the margin, to lift it from the rest of the sheet.
@@ -1015,6 +1029,11 @@ magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
                                     (the first with something on it, unless
                                     --tile says). It says first what goes in
                                     each tool holder
+magiccraft cut DESIGN.mcdesign --mat N [--dry-run] [--svg OUT.svg]
+                  [--material NAME]
+                                    Cut one mat of a design cut on a mat for
+                                    each colour, laid out as the Cut step shows
+                                    them (mats count from 1)
 magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg] [--material NAME]
                                     Cut a drawing's outlines: an SVG where its
                                     page puts them, a DXF in the middle of the mat

@@ -4,12 +4,15 @@
 mod geometry;
 mod layout;
 mod library;
+mod mats;
 mod ops;
 mod panel;
 pub(super) mod print;
 
 pub(in crate::app) use ops::tools_section;
 mod picture;
+
+pub use mats::MatCut;
 
 use egui::{Align2, Color32, CornerRadius, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -65,6 +68,8 @@ pub struct View {
     /// The selected picture's Trace section is open, so its trace is shown on the mat.
     trace_open: bool,
     trace: Option<picture::TracePreview>,
+    /// The mats of the Cut step.
+    pub mats: mats::MatsView,
 }
 
 impl View {
@@ -236,9 +241,18 @@ fn ruler_step(zoom: f32, inches: bool) -> (f64, u32) {
 pub type Commands = Vec<String>;
 
 /// Draw the design canvas and handle the mouse and keys on it. Returns commands to run.
-/// In the Cut step it shows what will be cut, in the order it's cut, and changes nothing.
+/// In the Cut step it shows what will be cut, in the order it's cut, and changes nothing; or,
+/// for a design cut on a mat for each colour, the mats.
 pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands {
     let mut commands = Vec::new();
+    if cut_step {
+        doc.view.drag = None;
+        doc.view.preview = None;
+        if doc.design().is_some_and(crate::design::mats::split) {
+            mats::show(ui, doc, t);
+            return commands;
+        }
+    }
     let full = ui.max_rect();
     ui.painter().rect_filled(full, 0.0, t.bg);
     let rail_w = if cut_step { 0.0 } else { RAIL_W };
@@ -265,10 +279,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     doc.view.origin = m.origin;
     let slop = f64::from(4.0 / m.zoom);
 
-    if cut_step {
-        doc.view.drag = None;
-        doc.view.preview = None;
-    } else {
+    if !cut_step {
         pointer(ui, doc, &design, &resp, m, slop);
         keys(ui, doc, &design);
     }

@@ -186,6 +186,9 @@ impl App {
     /// The Cut step's main button: the tile to cut next, when the design is cut in tiles.
     pub(in crate::app) fn design_cut_label(&self, ui: &Ui) -> String {
         let Some((d, design)) = self.doc().and_then(|d| Some((d, d.design()?))) else { return "Cut the design".into() };
+        if crate::design::mats::split(design) {
+            return d.cut_label();
+        }
         if !design.tiling.on {
             return "Cut the design".into();
         }
