@@ -699,6 +699,7 @@ impl App {
                     .kind(craft_ui::PaletteItemKind::File),
             );
         }
+        items.extend(self.library_items());
         items
     }
 

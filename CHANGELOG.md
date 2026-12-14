@@ -34,6 +34,14 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   colour or its shape, with detail, smoothing and outer edge only, previewed in pink
   on the mat before the outline is made. Pictures print rather than cut; the Cut
   step shows them dashed.
+- **A shape library** of a hundred shapes, from the shapes button on the rail or
+  **Find a shape** in the command palette: basic shapes the rail hasn't room for
+  (rounded rectangles, semicircles, arches, rings, crescents, crosses, teardrops),
+  arrows, hearts, stars and bursts, badges and labels, banners and ribbons, speech
+  bubbles, frames, flowers and leaves, and holiday shapes. Search by name or pick a
+  category. Arrows, rings, frames, scalloped circles, flowers, cogs, banners and
+  speech bubbles keep their settings, so their thickness, width, petals or teeth can
+  still be changed in the inspector.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

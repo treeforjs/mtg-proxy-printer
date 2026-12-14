@@ -3,6 +3,7 @@
 
 mod geometry;
 mod layout;
+mod library;
 mod ops;
 mod panel;
 pub(super) mod print;
@@ -913,14 +914,7 @@ fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, commands: &mut Commands) {
             if craft_ui::icon_button(ui, "type", &Tip::new("Add text"), false).clicked() {
                 commands.push("design.add_text".into());
             }
-            let more = craft_ui::icon_button(ui, "shapes", &Tip::new("More shapes"), false);
-            egui::Popup::menu(&more).show(|ui| {
-                for b in Basic::ALL {
-                    if ui.button(b.label()).clicked() {
-                        commands.push(b.command().into());
-                    }
-                }
-            });
+            library::rail_button(ui, t, commands);
             if craft_ui::icon_button(ui, "file-up", &Tip::new("Import an SVG, DXF or picture"), false).clicked() {
                 commands.push("design.import".into());
             }

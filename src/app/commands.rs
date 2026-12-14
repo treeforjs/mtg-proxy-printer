@@ -103,6 +103,10 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.add_line", "Add a line", "Design › Shapes", Some("minus")), "score fold straight"),
     kw(cmd("design.add_text", "Add text", "Design", Some("type")), "words letters font type write"),
     kw(
+        cmd("design.shapes", "Find a shape…", "Design › Shapes", Some("shapes")),
+        "library more arrow speech bubble frame banner ribbon badge label flower leaf holiday christmas halloween",
+    ),
+    kw(
         cmd("design.import", "Import a drawing or picture…", "Design", Some("file-up")),
         "open outline vector cut file svg dxf inkscape illustrator cad png jpg jpeg photo image picture",
     ),

@@ -5,9 +5,11 @@
 pub mod boolean;
 pub mod contour;
 pub mod cut;
+pub mod figure;
 pub mod flatten;
 pub mod geom;
 pub mod import;
+pub mod library;
 pub mod mirror;
 pub mod nest;
 pub mod offset;
@@ -27,6 +29,7 @@ pub mod weed;
 use serde::{Deserialize, Serialize};
 
 use crate::cutter::gpgl::Mat;
+use figure::Figure;
 use geom::{Affine, Bounds, El, Point, Poly};
 use picture::Picture;
 use text::Text;
@@ -107,6 +110,8 @@ pub enum Kind {
     Text(Text),
     /// A photo or drawing, to print rather than cut.
     Image(Picture),
+    /// A shape from the library that keeps its settings.
+    Figure(Figure),
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -130,6 +135,7 @@ impl Kind {
             Kind::Path { d } => d.clone(),
             Kind::Text(t) => t.laid().outline(),
             Kind::Image(p) => geom::rect(p.w, p.h, 0.0),
+            Kind::Figure(f) => f.outline(),
         }
     }
 
@@ -143,6 +149,7 @@ impl Kind {
             Kind::Path { d } => Bounds::of_polys(&geom::flatten(d, geom::TOLERANCE_MM)).map_or((0.0, 0.0), |b| (b.w(), b.h())),
             Kind::Text(t) => t.laid().size,
             Kind::Image(p) => (p.w, p.h),
+            Kind::Figure(f) => (f.w, f.h),
         }
     }
 
@@ -170,6 +177,7 @@ impl Kind {
             Kind::Path { .. } => "Shape",
             Kind::Text(_) => "Text",
             Kind::Image(_) => "Picture",
+            Kind::Figure(f) => f.form.label(),
         }
     }
 }
@@ -388,6 +396,7 @@ impl Shape {
                 | Kind::Heart { w: kw, h: kh } => (*kw, *kh) = (w, h),
                 Kind::Line { length } => *length = w,
                 Kind::Image(p) => (p.w, p.h) = (w, h),
+                Kind::Figure(f) => (f.w, f.h) = (w, h),
                 Kind::Path { .. } | Kind::Text(_) => {}
             }
             self.sx = self.sx.signum();

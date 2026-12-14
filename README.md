@@ -652,8 +652,17 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
 ![A design on the 12 × 12 in mat, with the star selected](docs/images/design-light.jpg)
 
 - **Add shapes** from the rail on the left: squares, circles, triangles, stars,
-  hearts and lines, and pentagons, hexagons and octagons under the shapes button.
-  Each comes in a colour of its own, in the middle of the material.
+  hearts and lines. Each comes in a colour of its own, in the middle of the material.
+- **The shape library**, under the shapes button on the rail, has a hundred more:
+  basic shapes (rounded rectangles, semicircles, arches, rings, crescents, crosses,
+  teardrops and more), arrows, hearts, stars and bursts, badges and labels, banners
+  and ribbons, speech bubbles, frames, flowers and leaves, and holiday shapes.
+  Search them by name, or pick a category, and click one to add it. While a design
+  is open each is in the command palette too, and **Find a shape** opens the
+  library. Arrows, rings, frames, crescents, crosses, scalloped circles, flowers,
+  cogs, banners and speech bubbles keep their settings, so an arrow's thickness, a
+  ring's width or a flower's petals can still be changed in the inspector, and
+  sizing them draws them again rather than stretching them.
 - **Add text** with the T on the rail, and type straight away. Any font installed
   on your computer can be used (search for it by name), in bold or italic where the
   font has them, with its own kerning and ligatures. Set the font size, the space
@@ -702,7 +711,7 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   place freely, or turn snapping off under Mat.
 - **The inspector** shows the selection's position, size (with its proportions kept
   or not), turn and colour, and what its kind of shape has: a rectangle's corners, a
-  polygon's sides, a star's points.
+  polygon's sides, a star's points, an arrow's thickness, a flower's petals.
 - **Arrange**: line shapes up by their edges or middles, space three or more evenly,
   and put them in front or behind. A single shape or group lines up with the
   material.

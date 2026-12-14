@@ -84,7 +84,7 @@ impl App {
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
         let units = design.map_or(0, |d| d.units(sel).len());
         Some(match id {
-            "file.new_design" | "design.import" => true,
+            "file.new_design" | "design.import" | "design.shapes" => true,
             "edit.delete" if doc.is_none() => return None,
             "edit.delete" => !sel.is_empty(),
             "edit.select_all" => design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked)),
@@ -137,6 +137,9 @@ impl App {
         }
         if id == "design.trace" {
             self.trace_selected(now);
+            return true;
+        }
+        if self.run_library(ctx, id) {
             return true;
         }
         let new_kind = match id {
@@ -453,6 +456,7 @@ fn kind_settings(ui: &mut Ui, doc: &mut Doc, s: &Shape, inches: bool, now: f64, 
             *inner = depth / 100.0;
             a || b
         }
+        Kind::Figure(f) => super::library::figure_settings(ui, f, t),
         _ => false,
     };
     if changed {
