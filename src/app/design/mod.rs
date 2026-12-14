@@ -11,6 +11,7 @@ pub(super) mod print;
 
 pub(in crate::app) use ops::tools_section;
 mod picture;
+mod templates;
 
 pub use mats::MatCut;
 
@@ -70,6 +71,8 @@ pub struct View {
     trace: Option<picture::TracePreview>,
     /// The mats of the Cut step.
     pub mats: mats::MatsView,
+    /// Open the Templates section, and scroll to it, on the next frame.
+    pub open_templates: bool,
 }
 
 impl View {
@@ -945,6 +948,9 @@ fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, commands: &mut Commands) {
                 commands.push("design.add_text".into());
             }
             library::rail_button(ui, t, commands);
+            if craft_ui::icon_button(ui, "package", &Tip::new("Templates: boxes, envelopes, cards, tags and cake toppers"), false).clicked() {
+                commands.push("design.templates".into());
+            }
             if craft_ui::icon_button(ui, "file-up", &Tip::new("Import an SVG, DXF or picture"), false).clicked() {
                 commands.push("design.import".into());
             }

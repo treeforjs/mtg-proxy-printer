@@ -106,6 +106,7 @@ pub const COMMANDS: &[Command] = &[
         cmd("design.shapes", "Find a shape…", "Design › Shapes", Some("shapes")),
         "library more arrow speech bubble frame banner ribbon badge label flower leaf holiday christmas halloween",
     ),
+    kw(cmd("design.templates", "Templates…", "Design", Some("package")), "box tuck lid envelope folded card gift tag cake topper net"),
     kw(
         cmd("design.import", "Import a drawing or picture…", "Design", Some("file-up")),
         "open outline vector cut file svg dxf inkscape illustrator cad png jpg jpeg photo image picture",
@@ -331,6 +332,7 @@ pub const ICONS_USED: &[&str] = &[
     "square-square",
     "link",
     "unlink",
+    "package",
 ];
 
 #[cfg(test)]

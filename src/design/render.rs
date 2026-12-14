@@ -71,6 +71,16 @@ fn paint(colour: [u8; 3]) -> Paint<'static> {
     paint
 }
 
+/// A fold is drawn a darker shade of its colour (a lighter one when the colour is dark), so it
+/// shows over the piece it folds, which is usually the same colour.
+fn fold_colour(c: [u8; 3]) -> [u8; 3] {
+    let luma = 0.299 * f64::from(c[0]) + 0.587 * f64::from(c[1]) + 0.114 * f64::from(c[2]);
+    c.map(|v| {
+        let v = f64::from(v);
+        (if luma > 90.0 { v * 0.4 } else { v + (255.0 - v) * 0.6 }).round() as u8
+    })
+}
+
 /// Draw one shape: filled when it's cut out and has an inside, as a line of `line_px` when
 /// it hasn't. A fold to score is dashed, a pen line thin, and a perforation dotted.
 pub fn draw_shape(pixmap: &mut Pixmap, shape: &Shape, at: &Placement, line_px: f32) {
@@ -93,7 +103,7 @@ pub fn draw_through(pixmap: &mut Pixmap, shape: &Shape, m: &Affine, line_px: f32
         return;
     }
     let Some(path) = skia_path(&shape.world(), m) else { return };
-    let paint = paint(shape.colour);
+    let paint = paint(if shape.op == Op::Score { fold_colour(shape.colour) } else { shape.colour });
     if shape.op.fills() && shape.is_closed() {
         // Fonts mark their holes by the way round they go, so letters fill by winding.
         let rule = if matches!(shape.kind, Kind::Text(_)) { FillRule::Winding } else { FillRule::EvenOdd };
@@ -166,6 +176,16 @@ mod tests {
         // Along the fold, some of the line is drawn and some left out.
         let along: Vec<u8> = (12..88).map(|x| alpha(&px, x, 90)).collect();
         assert!(along.contains(&255) && along.contains(&0), "{along:?}");
+        // A fold over the piece it folds still shows, in a darker shade of the same colour.
+        let mut over = Design::default();
+        let card = over.add(Shape::new(Kind::Rect { w: 80.0, h: 80.0, corner: 0.0 }, (50.0, 50.0)));
+        let crease = over.add(Shape { op: Op::Score, ..Shape::new(Kind::Line { length: 80.0 }, (50.0, 50.0)) });
+        over.get_mut(crease).unwrap().colour = over.get(card).unwrap().colour;
+        let px = render(&over, 100, 100, &at, 2.0).unwrap();
+        let rgb = |x: u32, y: u32| px.pixel(x, y).map(|p| (p.red(), p.green(), p.blue())).unwrap();
+        assert!((12..88).any(|x| rgb(x, 50) != rgb(x, 30)), "the fold shows over the card");
+        assert_eq!(fold_colour([255, 255, 255]), [102, 102, 102]);
+        assert_eq!(fold_colour([0, 0, 0]), [153, 153, 153]);
         d.get_mut(square).unwrap().op = Op::Score;
         d.get_mut(fold).unwrap().op = Op::Draw;
         let px = render(&d, 100, 100, &at, 2.0).unwrap();

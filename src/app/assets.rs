@@ -67,6 +67,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("merge", include_bytes!("../../assets/icons/merge.svg")),
     ("minus", include_bytes!("../../assets/icons/minus.svg")),
     ("octagon", include_bytes!("../../assets/icons/octagon.svg")),
+    ("package", include_bytes!("../../assets/icons/package.svg")),
     ("pencil", include_bytes!("../../assets/icons/pencil.svg")),
     ("pentagon", include_bytes!("../../assets/icons/pentagon.svg")),
     ("plus", include_bytes!("../../assets/icons/plus.svg")),

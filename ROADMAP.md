@@ -30,7 +30,7 @@ Ticked off as each one is done:
 - [x] Flatten: print a shape's fill and cut only its outline
 - [x] Warp
 - [x] Pattern fills for printed designs
-- [ ] Templates: boxes, envelopes, gift tags, folded cards and cake toppers
+- [x] Templates: boxes, envelopes, gift tags, folded cards and cake toppers
 
 ### Tools and line types
 

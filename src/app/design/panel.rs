@@ -84,7 +84,7 @@ impl App {
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
         let units = design.map_or(0, |d| d.units(sel).len());
         Some(match id {
-            "file.new_design" | "design.import" | "design.shapes" => true,
+            "file.new_design" | "design.import" | "design.shapes" | "design.templates" => true,
             "edit.delete" if doc.is_none() => return None,
             "edit.delete" => !sel.is_empty(),
             "edit.select_all" => design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked)),
@@ -116,6 +116,19 @@ impl App {
         }
         if id == "file.new_design" {
             self.new_design();
+            return true;
+        }
+        if id == "design.templates" {
+            if !self.designing() {
+                self.new_design();
+            }
+            self.home = false;
+            self.mode = Mode::Cards;
+            // Nothing selected, so the Templates section is near the top of the inspector.
+            if let Some(d) = self.doc_mut() {
+                d.view.selection.clear();
+                d.view.open_templates = true;
+            }
             return true;
         }
         if id == "design.import" {
@@ -407,6 +420,7 @@ impl App {
             arrange_section(ui, &design, &sel, t, &mut self.pending);
             super::ops::rhinestone_section(ui, doc, &design, &sel, now, t);
         }
+        super::templates::section(ui, doc, &design, now, t);
         if !design.shapes.is_empty() {
             super::layout::nest_section(ui, doc, &design, nesting, now, t, &mut self.pending);
         }
@@ -571,7 +585,7 @@ fn text_settings(ui: &mut Ui, doc: &mut Doc, id: u64, text: &Text, inches: bool,
     }
     ui.add_space(space::XS);
     let laid = text.laid();
-    if row(ui, "Font", t, |ui| font_picker(ui, &mut new.font)) {
+    if row(ui, "Font", t, |ui| font_picker(ui, "design_font", &mut new.font)) {
         key = "design.font";
     }
     if laid.missing {
@@ -659,10 +673,10 @@ fn text_settings(ui: &mut Ui, doc: &mut Doc, id: u64, text: &Text, inches: bool,
     });
 }
 
-/// Every installed font family, to search through.
-fn font_picker(ui: &mut Ui, font: &mut String) -> bool {
+/// Every installed font family, to search through. `salt` tells pickers apart.
+pub(super) fn font_picker(ui: &mut Ui, salt: &str, font: &mut String) -> bool {
     let mut changed = false;
-    egui::ComboBox::from_id_salt("design_font").selected_text(font.as_str()).width(ui.available_width()).height(360.0).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(salt).selected_text(font.as_str()).width(ui.available_width()).height(360.0).show_ui(ui, |ui| {
         let filter_id = ui.make_persistent_id("design_font_filter");
         let mut filter: String = ui.data_mut(|d| d.get_temp(filter_id)).unwrap_or_default();
         let r = ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Search fonts").desired_width(f32::INFINITY));

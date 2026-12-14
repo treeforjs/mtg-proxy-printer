@@ -672,6 +672,29 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   cogs, banners and speech bubbles keep their settings, so an arrow's thickness, a
   ring's width or a flower's petals can still be changed in the inspector, and
   sizing them draws them again rather than stretching them.
+- **Templates**, under the box button on the rail (or **Templates…** in the command
+  palette), make things to fold and glue at the size you type in:
+  - a **tuck box**, measured inside, with a tab to glue down the side and a lid that
+    tucks in at each end;
+  - a **box with a lid**: a tray, and a lid a little bigger that slips over it, as
+    deep as you like, each with corner tabs to glue inside the walls;
+  - an **envelope** for a card of a given size (A2, A6, A7, a 5½ in square, 3 × 4 in,
+    or your own), with room to slide the card in, closing with a pointed, rounded or
+    straight flap;
+  - a **folded card**, its size folded, folding at the side like a book or at the
+    top like a tent, with square or rounded corners;
+  - **gift tags** with clipped or rounded corners and a hole for the string, as many
+    as you like, in rows across the material;
+  - a **cake topper**: your words in any font, welded to a bar along the line they
+    sit on, with stakes to push into the cake (one on a small topper, two on a wider
+    one). A font with heavy letters holds up best; dots that don't touch the rest
+    (like an i's) are pointed out, as they'd come away as loose pieces.
+
+  The section says how big it comes out and warns when that's bigger than the
+  material. **Add** puts it in the middle of the material in one colour, each piece
+  grouped with its folds, which are scored; folds show on the mat as dashed lines a
+  shade darker than the piece. Once added it's shapes like any other: to change the
+  size, add it again.
 - **Add text** with the T on the rail, and type straight away. Any font installed
   on your computer can be used (search for it by name), in bold or italic where the
   font has them, with its own kerning and ligatures. Set the font size, the space
