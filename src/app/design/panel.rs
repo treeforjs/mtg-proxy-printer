@@ -17,7 +17,7 @@ use crate::project::Project;
 
 const LABEL_W: f32 = 72.0;
 
-fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, craft_ui::fonts::regular(type_size::BODY), t.text_muted);
@@ -27,7 +27,7 @@ fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) 
 }
 
 /// A length in the design's units; the new length in millimetres when it's changed.
-fn length(ui: &mut Ui, mm: f64, inches: bool, min: f64) -> Option<f64> {
+pub(super) fn length(ui: &mut Ui, mm: f64, inches: bool, min: f64) -> Option<f64> {
     let unit = if inches { MM_PER_INCH } else { 1.0 };
     let mut v = mm / unit;
     let drag = egui::DragValue::new(&mut v)
@@ -38,7 +38,7 @@ fn length(ui: &mut Ui, mm: f64, inches: bool, min: f64) -> Option<f64> {
     ui.add_sized(vec2(96.0, ui.spacing().interact_size.y), drag).changed().then_some(v * unit)
 }
 
-fn note(ui: &mut Ui, text: &str, t: &Tokens) {
+pub(super) fn note(ui: &mut Ui, text: &str, t: &Tokens) {
     ui.add(egui::Label::new(RichText::new(text).size(type_size::SMALL).color(t.text_muted)).wrap());
 }
 
@@ -88,6 +88,9 @@ impl App {
                 design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(|s| matches!(s.kind, Kind::Text(_)))))
             }
             "design.distribute_across" | "design.distribute_down" => units >= 3,
+            "design.nest" => {
+                !self.jobs.is_running(super::layout::NEST_JOB) && design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked))
+            }
             "view.fit" | "view.zoom_in" | "view.zoom_out" | "design.snap" | "design.units" => design.is_some(),
             _ if id.starts_with("design.add_") => true,
             _ if id.starts_with("design.") => !sel.is_empty(),
@@ -143,6 +146,10 @@ impl App {
         }
         if !self.designing() {
             return false;
+        }
+        if id == "design.nest" {
+            self.start_nesting(ctx);
+            return true;
         }
         let Some(d) = self.doc_mut() else { return false };
         let sel = d.view.selection.clone();
@@ -257,6 +264,7 @@ impl App {
     /// The inspector for a design: the selection's properties, then the layers, then the mat.
     pub(in crate::app) fn design_panel(&mut self, ui: &mut Ui, t: &Tokens) {
         let now = ui.input(|i| i.time);
+        let nesting = self.jobs.is_running(super::layout::NEST_JOB);
         let Some(doc) = self.docs.get_mut(self.active) else { return };
         let Some(design) = doc.project.design.clone() else { return };
         let sel = doc.view.selection.clone();
@@ -272,6 +280,9 @@ impl App {
         if !sel.is_empty() {
             selection_section(ui, doc, &design, &sel, now, t, &mut self.pending);
             arrange_section(ui, &design, &sel, t, &mut self.pending);
+        }
+        if !design.shapes.is_empty() {
+            super::layout::nest_section(ui, doc, &design, nesting, now, t, &mut self.pending);
         }
         layers_section(ui, doc, &design, now, t);
         mat_section(ui, doc, &design, now, t);

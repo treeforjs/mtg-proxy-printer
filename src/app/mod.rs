@@ -1840,6 +1840,7 @@ impl App {
                         None => toast,
                     });
                 }
+                Msg::Nested { doc, before, after, report } => self.nested(doc, *before, *after, &report),
                 Msg::CutterConnected(info) => self.cutter_info = Some(info),
                 Msg::LoadMedia(text) => self.toasts.push(Toast::info(text)),
                 Msg::MarksFound => {

@@ -180,6 +180,13 @@ pub enum Msg {
         purpose: DialogPurpose,
         paths: Vec<PathBuf>,
     },
+    /// A design nested on a worker: what it was, and what it became.
+    Nested {
+        doc: u64,
+        before: Box<crate::design::Design>,
+        after: Box<crate::design::Design>,
+        report: crate::design::nest::Report,
+    },
 }
 
 #[derive(Clone, Debug)]

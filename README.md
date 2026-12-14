@@ -690,6 +690,15 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   shapes can go from one design to another.
 - **Layers** lists every shape, the topmost first, with groups together. Hide a
   shape to leave it out, or lock it to keep it where it is.
+- **Nesting** fits shapes close together to waste as little material as possible:
+  **Nest the selection** under Nesting, or **Nest all shapes** with nothing selected.
+  Shapes are fitted by their own outlines, not their boxes, so a triangle nests
+  against another turned round, and small shapes can go inside the holes of big
+  ones. Groups move as one, and locked shapes stay where they are. Set the spacing
+  to keep between pieces and from the edges of the material, and whether pieces may
+  be turned: not at all, in quarter turns or in eighth turns. Nesting shows how much
+  of the material the design takes from its corner, and one undo puts everything
+  back.
 - **Mat**: 12 × 12 or 12 × 24 in, the size of the material on it (Letter, A4,
   12 × 12 in and others, or your own), and millimetres or inches.
 

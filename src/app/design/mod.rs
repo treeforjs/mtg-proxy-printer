@@ -1,6 +1,7 @@
 //! The design canvas: the mat and its shapes, with a rail of shapes to add, rulers along the
 //! top and left, and selecting, moving, sizing and turning shapes with the mouse.
 
+mod layout;
 mod panel;
 
 use egui::{Align2, Color32, CornerRadius, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};

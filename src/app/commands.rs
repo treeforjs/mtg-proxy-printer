@@ -130,6 +130,7 @@ pub const COMMANDS: &[Command] = &[
         Key::OpenBracket,
     ),
     kw(cmd("design.back", "Send to back", "Design › Arrange", Some("send-to-back")), "bottom order layer lower"),
+    kw(cmd("design.nest", "Nest shapes to save material", "Design", Some("layout-dashboard")), "pack fit close together waste arrange"),
     kw(cmd("design.snap", "Snap on or off", "Design", Some("magnet")), "grid guides align"),
     kw(cmd("design.units", "Measure in inches or millimetres", "Design", Some("ruler")), "units mm in imperial metric"),
     with_key(cmd("view.fit", "Fit the mat in the window", "View", Some("maximize")), Modifiers::COMMAND, Key::Num0),
@@ -289,6 +290,7 @@ pub const ICONS_USED: &[&str] = &[
     "spline",
     "file-up",
     "stamp",
+    "layout-dashboard",
 ];
 
 #[cfg(test)]

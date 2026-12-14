@@ -5,6 +5,7 @@
 pub mod cut;
 pub mod geom;
 pub mod import;
+pub mod nest;
 pub mod render;
 pub mod text;
 
@@ -458,11 +459,22 @@ pub struct Design {
     /// Moving and sizing snap to the grid and to other shapes.
     pub snap: bool,
     pub next_id: u64,
+    /// How shapes are nested to save material.
+    #[serde(skip_serializing_if = "nest::Settings::is_default")]
+    pub nest: nest::Settings,
 }
 
 impl Default for Design {
     fn default() -> Self {
-        Self { shapes: Vec::new(), mat: Mat::Mat12x12, material: Material::default(), inches: false, snap: true, next_id: 1 }
+        Self {
+            shapes: Vec::new(),
+            mat: Mat::Mat12x12,
+            material: Material::default(),
+            inches: false,
+            snap: true,
+            next_id: 1,
+            nest: nest::Settings::default(),
+        }
     }
 }
 

@@ -32,6 +32,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   nearest cut is next, and lines are cut from their nearer end. A shape off the mat
   is caught before anything is sent, and one past the edge of the material is
   pointed out. On the command line: `cut DESIGN.mcdesign`.
+- **Nesting** fits shapes close together on the material, to use as little of it
+  as possible: the selection, or every shape. Shapes fit by their own outlines rather
+  than their boxes, so a triangle nests against one turned round, and small shapes
+  go inside the holes of big ones. Groups move as one, locked shapes stay put, and
+  pieces keep the spacing you choose from each other and from the edges of the
+  material. They may be turned in quarter or eighth turns, or not at all. Afterwards
+  it says how much of the material the design takes.
 
 ### Cards
 
