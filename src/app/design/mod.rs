@@ -960,8 +960,15 @@ fn action_bar(ui: &mut Ui, doc: &Doc, design: &Design, f: &Frame, m: Mapping, bo
     else {
         return;
     };
+    // Attaching only matters with a mat for each colour; what's attached can always be let go.
+    let attached = sel.iter().any(|id| design.get(*id).is_some_and(|s| s.attach.is_some()));
+    let link = if design.by_colour && design.can_attach(sel) {
+        Some(("link", "Attach: cut where they are on the mat", "design.attach"))
+    } else {
+        attached.then_some(("unlink", "Detach", "design.detach"))
+    };
     let h = t.density.tool_size();
-    let buttons = 5.0;
+    let buttons = if link.is_some() { 6.0 } else { 5.0 };
     let size = vec2(buttons * (h + space::XS) + 12.0, h + 12.0);
     let mut y = r.bottom() + space::LG;
     if y + size.y > bounds.bottom() - space::SM {
@@ -987,6 +994,11 @@ fn action_bar(ui: &mut Ui, doc: &Doc, design: &Design, f: &Frame, m: Mapping, bo
                         commands.push("design.group".into());
                     }
                 });
+            }
+            if let Some((icon, tip, command)) = link
+                && craft_ui::icon_button(ui, icon, &Tip::new(tip), false).clicked()
+            {
+                commands.push(command.into());
             }
             if craft_ui::icon_button(ui, "flip-horizontal-2", &Tip::new("Flip across"), false).clicked() {
                 commands.push("design.flip_across".into());

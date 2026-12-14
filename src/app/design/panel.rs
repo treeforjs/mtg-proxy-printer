@@ -90,6 +90,8 @@ impl App {
             "edit.select_all" => design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked)),
             "design.group" => units >= 2,
             "design.ungroup" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(|s| s.group.is_some()))),
+            "design.attach" => design.is_some_and(|d| d.by_colour && d.can_attach(sel)),
+            "design.detach" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(|s| s.attach.is_some()))),
             "design.text_to_letters" | "design.text_to_shape" => {
                 design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(|s| matches!(s.kind, Kind::Text(_)))))
             }
@@ -194,6 +196,10 @@ impl App {
                 design.group(&sel);
             }),
             "design.ungroup" => d.edit_design("", now, |design| design.ungroup(&sel)),
+            "design.attach" => d.edit_design("", now, |design| {
+                design.attach(&sel);
+            }),
+            "design.detach" => d.edit_design("", now, |design| design.detach(&sel)),
             "design.text_to_shape" => d.edit_design("", now, |design| design.text_to_shapes(&sel)),
             "design.rhinestones" => super::ops::make_template(d, &sel, &super::ops::stones(ctx), now),
             "design.text_to_letters" => {
@@ -769,6 +775,11 @@ fn layer_shape(ui: &mut Ui, doc: &mut Doc, s: &Shape, design: &Design, indent: f
     let id = s.id;
     ui.horizontal(|ui| {
         let resp = layer_row(ui, Some(s.colour), &s.name, indent, selected, t);
+        if s.attach.is_some() {
+            let r = Rect::from_min_size(egui::pos2(resp.rect.right() - 20.0, resp.rect.center().y - 7.0), vec2(14.0, 14.0));
+            craft_ui::icons::paint(ui, r, "link", t.text_muted);
+        }
+        let resp = if s.attach.is_some() { resp.on_hover_text("Attached: cut where it is on the mat") } else { resp };
         if resp.clicked() && !s.hidden && !s.locked {
             select(doc, &design.with_groups(&[id]), shift);
         }

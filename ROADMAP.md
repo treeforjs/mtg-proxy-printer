@@ -26,7 +26,7 @@ Ticked off as each one is done:
 - [x] Weld, slice, unite, subtract, intersect and exclude
 - [x] Offset
 - [x] Contour: leave out parts of a shape's outline
-- [ ] Attach: keep shapes where they are on the mat
+- [x] Attach: keep shapes where they are on the mat
 - [x] Flatten: print a shape's fill and cut only its outline
 - [x] Warp
 - [x] Pattern fills for printed designs

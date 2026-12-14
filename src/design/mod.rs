@@ -274,6 +274,10 @@ pub struct Shape {
     /// Shapes with the same group move and change together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<u64>,
+    /// Shapes attached together are cut on one mat, where they are on the canvas (see
+    /// [`mats`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -323,6 +327,7 @@ impl Shape {
             colour: COLOURS[0],
             op: Op::Cut,
             group: None,
+            attach: None,
             hidden: false,
             locked: false,
             made_from: Vec::new(),
@@ -705,6 +710,7 @@ impl Design {
     /// Add shapes copied from somewhere, `offset` down and right. Returns their new ids.
     pub fn paste(&mut self, shapes: Vec<Shape>, offset: f64) -> Vec<u64> {
         let mut groups: Vec<(u64, u64)> = Vec::new();
+        let mut attached: Vec<(u64, u64)> = Vec::new();
         let mut out = Vec::new();
         for mut s in shapes {
             s.x += offset;
@@ -719,6 +725,18 @@ impl Design {
                     }
                 };
                 s.group = Some(new);
+            }
+            // Copies are attached to each other, not to what they were copied from.
+            if let Some(a) = s.attach {
+                let new = match attached.iter().find(|(old, _)| *old == a) {
+                    Some((_, n)) => *n,
+                    None => {
+                        let n = self.new_id();
+                        attached.push((a, n));
+                        n
+                    }
+                };
+                s.attach = Some(new);
             }
             s.id = self.new_id();
             s.name = self.fresh_name(&s.name);

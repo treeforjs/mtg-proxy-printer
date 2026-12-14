@@ -762,7 +762,8 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   still text, bent as a word, and keeps its warp when it's turned into a shape (as
   letters, each keeps its place in the bend). Straight sides bend smoothly too.
 - **Layers** lists every shape, the topmost first, with groups together. Hide a
-  shape to leave it out, or lock it to keep it where it is.
+  shape to leave it out, or lock it to keep it where it is. Attached shapes (see
+  below) have a link beside them.
 - **Nesting** fits shapes close together to waste as little material as possible:
   **Nest the selection** under Nesting, or **Nest all shapes** with nothing selected.
   Shapes are fitted by their own outlines, not their boxes, so a triangle nests
@@ -820,6 +821,12 @@ saves with the design; **Lay the mats out again** starts afresh. Choose **Cut ma
 1** and load the mat when asked. When a mat is done the app says which is next and
 what to load on it ("Load mat 2 of 3 with the red card stock"), and ticks off each
 mat cut. A design that prints, or is cut in tiles, is cut as it's laid out.
+
+**Attach** shapes (the link on the bar under the selection, with **A mat for each
+colour** on) to keep them where they are. Attached shapes are cut on one mat
+together, the colour of the topmost, exactly where they are on the canvas and to
+each other, and the other pieces are arranged around them. They can go onto another
+mat, but not move about it. **Detach** lets them be arranged again.
 
 **Materials.** Choose what the design is cut from under **Material** in the Cut
 panel: copy paper, card stock (light, 65–80 lb and heavy), textured, glitter and foil

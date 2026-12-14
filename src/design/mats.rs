@@ -1,7 +1,8 @@
 //! Splitting a design across mats to cut, as the mat preview shows it: each colour on a mat
 //! of its own, its pieces packed from the top-left corner of the material. Pieces moved by
 //! hand, to another mat or about their mat, stay where they're put, and the layout saves
-//! with the design.
+//! with the design. Shapes attached together are one piece whatever their colours, cut
+//! where they are on the canvas; the others are arranged around them.
 //!
 //! [`pack`] is the one place pieces are arranged, so better nesting can take its place.
 
@@ -47,6 +48,8 @@ pub struct Piece {
     pub colour: [u8; 3],
     /// Where it is on the canvas.
     pub bounds: Bounds,
+    /// Some of its shapes are attached, so it's cut where it is on the canvas.
+    pub attached: bool,
 }
 
 /// Whether the design is cut on a mat for each colour: when that's turned on, and it's
@@ -55,12 +58,12 @@ pub fn split(design: &Design) -> bool {
     design.by_colour && !design.tiling.on && !super::print::prints(design)
 }
 
-/// Whether two shapes are one piece: shapes of the same colour that overlap (a hole in a
-/// shape, or a detail on it) or are grouped. A line drawn or a fold scored goes with what it's
-/// on, whatever its colour: it isn't a material of its own.
+/// Whether two shapes are one piece: shapes attached together, or shapes of the same colour
+/// that overlap (a hole in a shape, or a detail on it) or are grouped. A line drawn or a fold
+/// scored goes with what it's on, whatever its colour: it isn't a material of its own.
 fn together(a: &Shape, ab: &Bounds, b: &Shape, bb: &Bounds) -> bool {
     let colours = a.colour == b.colour || !a.op.cuts() || !b.op.cuts();
-    colours && ((a.group.is_some() && a.group == b.group) || ab.intersects(bb))
+    (a.attach.is_some() && a.attach == b.attach) || (colours && ((a.group.is_some() && a.group == b.group) || ab.intersects(bb)))
 }
 
 /// The pieces of the shapes shown, in drawing order.
@@ -84,7 +87,8 @@ pub fn pieces(design: &Design) -> Vec<Piece> {
             let bounds = geom::union_all(members.iter().map(|(_, b)| *b))?;
             // The colour of the material: its topmost shape that's cut.
             let colour = members.iter().rev().find(|(s, _)| s.op.cuts()).or(members.last()).map(|(s, _)| s.colour)?;
-            Some(Piece { shapes: members.iter().map(|(s, _)| s.id).collect(), colour, bounds })
+            let attached = members.iter().any(|(s, _)| s.attach.is_some());
+            Some(Piece { shapes: members.iter().map(|(s, _)| s.id).collect(), colour, bounds, attached })
         })
         .collect()
 }
@@ -161,7 +165,8 @@ fn placed_bounds(design: &Design, p: &Placed) -> Option<Bounds> {
 
 /// The mats to cut the design on: as they were laid out by hand, if they were, with anything
 /// new or changed since put where there's room on a mat of its colour (or on a mat of its
-/// own). Mats left empty are dropped.
+/// own). Attached pieces go where they are on the canvas, first, and the others around
+/// them. Mats left empty are dropped.
 pub fn layout(design: &Design) -> Vec<MatPlan> {
     let area = material_area(design);
     let all = pieces(design);
@@ -169,7 +174,8 @@ pub fn layout(design: &Design) -> Vec<MatPlan> {
     let mut boxes: Vec<Vec<Bounds>> = vec![Vec::new(); mats.len()];
     let mut claimed: Vec<(usize, usize)> = Vec::new();
     let mut left: Vec<&Piece> = Vec::new();
-    for piece in &all {
+    let (fixed, loose): (Vec<&Piece>, Vec<&Piece>) = all.iter().partition(|p| p.attached);
+    for piece in fixed.into_iter().chain(loose) {
         // The placement it was given: the one sharing the most of its shapes.
         let best = design
             .mats
@@ -180,6 +186,31 @@ pub fn layout(design: &Design) -> Vec<MatPlan> {
             .map(|(m, i, p)| (m, i, p, p.shapes.iter().filter(|s| piece.shapes.contains(s)).count()))
             .filter(|(.., shared)| *shared > 0)
             .fold(None::<(usize, usize, &Placed, usize)>, |best, c| if best.is_some_and(|b| b.3 >= c.3) { best } else { Some(c) });
+        if piece.attached {
+            // Where it is on the canvas: on the mat it was put on, if it's clear of the
+            // others there, or else on the first of its colour it's clear on.
+            let at = piece.bounds;
+            let room = |m: usize| boxes.get(m).is_some_and(|b| !b.iter().any(|o| crowds(&at, o, 0.0)));
+            let stored = best.map(|(m, i, ..)| (m, i));
+            let found = stored
+                .map(|(m, _)| m)
+                .filter(|&m| room(m))
+                .or_else(|| (0..mats.len()).find(|&m| mats.get(m).is_some_and(|plan| plan.colour == piece.colour) && room(m)));
+            let m = match found {
+                Some(m) => m,
+                None => {
+                    mats.push(MatPlan { colour: piece.colour, material: None, pieces: Vec::new() });
+                    boxes.push(Vec::new());
+                    mats.len() - 1
+                }
+            };
+            claimed.extend(stored);
+            if let (Some(plan), Some(b)) = (mats.get_mut(m), boxes.get_mut(m)) {
+                plan.pieces.push(Placed { shapes: piece.shapes.clone(), x: at.x0, y: at.y0, colour: piece.colour });
+                b.push(at);
+            }
+            continue;
+        }
         let kept = best.and_then(|(m, i, p, _)| {
             let at = placed_box(piece, p.x, p.y);
             let room = area.expand(1e-6).contains_bounds(&at) && boxes.get(m).is_some_and(|b| !b.iter().any(|o| crowds(&at, o, 0.0)));
@@ -268,7 +299,8 @@ pub fn on_mat(design: &Design, mats: &[MatPlan], k: usize) -> Option<Design> {
 }
 
 /// The mats with the piece holding `shape` moved to mat `to`, or to a mat of its own when
-/// `to` is past the last: placed where there's room, or where it is when there's none.
+/// `to` is past the last: placed where there's room, or where it is when there's none (or
+/// when it's attached, and so stays where it is on the canvas).
 pub fn move_piece(design: &Design, mats: &[MatPlan], shape: u64, to: usize) -> Vec<MatPlan> {
     let mut mats = mats.to_vec();
     let Some((from, i)) = find(&mats, shape) else { return mats };
@@ -281,7 +313,9 @@ pub fn move_piece(design: &Design, mats: &[MatPlan], shape: u64, to: usize) -> V
     let Some(plan) = mats.get_mut(to) else { return mats };
     let taken: Vec<Vec<Poly>> = plan.pieces.iter().filter_map(|p| placed_bounds(design, p)).map(|b| box_outline(&b)).collect();
     let item = outlines(design, &placed.shapes);
-    let (x, y) = match (pack(area, &taken, std::slice::from_ref(&item), GAP_MM).first().copied().flatten(), Bounds::of_polys(&item)) {
+    let attached = placed.shapes.iter().any(|id| design.get(*id).is_some_and(|s| s.attach.is_some()));
+    let spot = if attached { None } else { pack(area, &taken, std::slice::from_ref(&item), GAP_MM).first().copied().flatten() };
+    let (x, y) = match (spot, Bounds::of_polys(&item)) {
         (Some((dx, dy)), Some(b)) => (b.x0 + dx, b.y0 + dy),
         _ => (placed.x, placed.y),
     };
@@ -312,9 +346,58 @@ pub fn clear_of_others(design: &Design, mats: &[MatPlan], shape: u64, dx: f64, d
     plan.pieces.iter().enumerate().filter(|(j, _)| *j != i).filter_map(|(_, p)| placed_bounds(design, p)).all(|o| !crowds(&moved, &o, 0.0))
 }
 
+/// Whether the piece holding `shape` is attached, and so cut where it is on the canvas.
+pub fn is_attached(design: &Design, mats: &[MatPlan], shape: u64) -> bool {
+    let shapes = find(mats, shape).and_then(|(m, i)| mats.get(m)?.pieces.get(i)).map_or(&[][..], |p| p.shapes.as_slice());
+    shapes.iter().any(|id| design.get(*id).is_some_and(|s| s.attach.is_some()))
+}
+
 /// Which mat, and which piece on it, holds `shape`.
 pub fn find(mats: &[MatPlan], shape: u64) -> Option<(usize, usize)> {
     mats.iter().enumerate().find_map(|(m, plan)| plan.pieces.iter().position(|p| p.shapes.contains(&shape)).map(|i| (m, i)))
+}
+
+impl Design {
+    /// The shapes, and every shape attached to any of them.
+    pub fn with_attached(&self, ids: &[u64]) -> Vec<u64> {
+        let sets: Vec<u64> = ids.iter().filter_map(|&id| self.get(id)?.attach).collect();
+        self.shapes.iter().filter(|s| ids.contains(&s.id) || s.attach.is_some_and(|a| sets.contains(&a))).map(|s| s.id).collect()
+    }
+
+    /// Attach the shapes (with their groups, and what they're attached to already), so
+    /// they're cut on one mat, where they are on the canvas. Returns the attachment's id.
+    pub fn attach(&mut self, ids: &[u64]) -> Option<u64> {
+        let all = self.with_attached(&self.with_groups(ids));
+        if all.is_empty() {
+            return None;
+        }
+        let a = self.new_id();
+        for s in self.shapes.iter_mut().filter(|s| all.contains(&s.id)) {
+            s.attach = Some(a);
+        }
+        Some(a)
+    }
+
+    /// Let the shapes, and those attached to them, be arranged on the mats again.
+    pub fn detach(&mut self, ids: &[u64]) {
+        for id in self.with_attached(ids) {
+            if let Some(s) = self.get_mut(id) {
+                s.attach = None;
+            }
+        }
+    }
+
+    /// Whether attaching the shapes would change anything: they aren't all attached to each
+    /// other already.
+    pub fn can_attach(&self, ids: &[u64]) -> bool {
+        let all = self.with_groups(ids);
+        let first = all.first().and_then(|id| self.get(*id)).map(|s| s.attach);
+        match first {
+            Some(Some(a)) => !self.with_attached(&all).iter().all(|id| self.get(*id).is_some_and(|s| s.attach == Some(a))),
+            Some(None) => true,
+            None => false,
+        }
+    }
 }
 
 /// The library material mat `k` is cut from: its own, or else the design's.
@@ -581,6 +664,59 @@ mod tests {
         assert_eq!(spots[0], Some((45.0, -5.0)), "beside what's there");
         assert_eq!(spots[1], Some((5.0, 55.0)), "the wide one below it");
         assert_eq!(spots[2], None, "too wide for the material");
+    }
+
+    #[test]
+    fn attached_shapes_are_cut_where_they_are() {
+        let mut d = Design::default();
+        let a = square(&mut d, 100.0, 100.0, 20.0, RED);
+        let b = circle(&mut d, 160.0, 130.0, 30.0, BLUE);
+        let c = square(&mut d, 250.0, 250.0, 20.0, RED);
+        assert!(d.can_attach(&[a, b]));
+        let set = d.attach(&[a, b]).unwrap();
+        assert!(!d.can_attach(&[a, b]) && !d.can_attach(&[b]), "attached already");
+        assert!(d.can_attach(&[a, c]));
+        assert_eq!(d.with_attached(&[b]), [a, b]);
+        let p = pieces(&d);
+        assert!(p.iter().any(|p| p.shapes == [a, b] && p.attached && p.colour == BLUE), "one piece, of its topmost colour: {p:?}");
+        let mats = layout(&d);
+        let (m, _) = find(&mats, a).unwrap();
+        assert_eq!(find(&mats, b).map(|f| f.0), Some(m), "on one mat");
+        assert!(is_attached(&d, &mats, a) && !is_attached(&d, &mats, c));
+        let on = on_mat(&d, &mats, m).unwrap();
+        for id in [a, b] {
+            let (was, now) = (d.get(id).unwrap(), on.get(id).unwrap());
+            assert_eq!((now.x, now.y), (was.x, was.y), "exactly where it is on the canvas");
+        }
+        // The others go round them, even where they were put by hand.
+        let loose = square(&mut d, 30.0, 30.0, 20.0, BLUE);
+        d.mats = layout(&d);
+        let (rm, ri) = find(&d.mats, loose).unwrap();
+        d.mats[rm].pieces[ri].x = 95.0;
+        d.mats[rm].pieces[ri].y = 95.0;
+        let mats = layout(&d);
+        tidy(&d, &mats);
+        let (rm, ri) = find(&mats, loose).unwrap();
+        assert!((mats[rm].pieces[ri].x - 95.0).abs() > 1.0, "moved off the attached shapes");
+        // Moved to another mat, an attached piece stays where it is.
+        let to = mats.iter().position(|p| p.colour == RED).unwrap();
+        let moved = move_piece(&d, &mats, a, to);
+        let (m, i) = find(&moved, a).unwrap();
+        assert_eq!((m, moved[m].pieces[i].x, moved[m].pieces[i].y), (to, 90.0, 90.0));
+        d.mats = moved;
+        assert_eq!(find(&layout(&d), b).map(|f| f.0), Some(to));
+        // Copies are attached to each other, not to the shapes they came from.
+        let copies = d.duplicate(&[a, b], 5.0);
+        let attach: Vec<Option<u64>> = copies.iter().map(|id| d.get(*id).unwrap().attach).collect();
+        assert!(attach[0].is_some() && attach[0] == attach[1] && attach[0] != Some(set));
+        // It saves with the design.
+        let back: Design = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        assert_eq!(back.get(a).unwrap().attach, Some(set));
+        assert!(!serde_json::to_string(back.get(c).unwrap()).unwrap().contains("attach"));
+        // Detached, the shapes are arranged on the mats again.
+        d.detach(&[b]);
+        assert!(d.shapes.iter().filter(|s| [a, b].contains(&s.id)).all(|s| s.attach.is_none()));
+        assert!(!pieces(&d).iter().any(|p| p.shapes == [a, b]));
     }
 
     #[test]

@@ -129,6 +129,8 @@ pub const COMMANDS: &[Command] = &[
     with_key(kw(cmd("design.duplicate", "Duplicate", "Design", Some("copy")), "copy clone again"), Modifiers::COMMAND, Key::D),
     with_key(cmd("design.group", "Group", "Design", Some("group")), Modifiers::COMMAND, Key::G),
     with_key(cmd("design.ungroup", "Ungroup", "Design", Some("ungroup")), CMD_SHIFT, Key::G),
+    kw(cmd("design.attach", "Attach: cut where they are on the mat", "Design", Some("link")), "keep place position together mats"),
+    kw(cmd("design.detach", "Detach", "Design", Some("unlink")), "let go mats arrange"),
     kw(cmd("design.flip_across", "Flip across", "Design", Some("flip-horizontal-2")), "mirror horizontal reverse"),
     kw(cmd("design.flip_down", "Flip down", "Design", Some("flip-vertical-2")), "mirror vertical upside"),
     kw(cmd("design.align_left", "Align left edges", "Design › Align", Some("align-start-vertical")), "line up"),
@@ -327,6 +329,8 @@ pub const ICONS_USED: &[&str] = &[
     "slice",
     "split",
     "square-square",
+    "link",
+    "unlink",
 ];
 
 #[cfg(test)]

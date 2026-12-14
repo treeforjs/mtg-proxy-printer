@@ -162,6 +162,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   cut. Each mat can have a material of its own. Lines drawn and folds scored stay
   with what they're on; a design printed first, or cut in tiles, stays on one mat.
   On the command line: `cut DESIGN.mcdesign --mat N`.
+- **Attach** shapes, with a mat for each colour, to keep them where they are:
+  they're cut on one mat together, exactly where they are on the canvas and to each
+  other, whatever their colours, and the other pieces are arranged around them.
+  Attach and Detach are on the bar under the selection, and Layers marks attached
+  shapes with a link.
 
 ### Cards
 

@@ -234,6 +234,16 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
         painter.image(tex, draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_white_alpha(110));
     }
     cut_order(&painter, &crate::design::cut::plan(&shown), (0.0, 0.0), m, t);
+    // Attached pieces are marked: they stay where they are.
+    for p in plans.get(k).map_or(&[][..], |plan| plan.pieces.as_slice()) {
+        if let (Some(&id), Some(b)) = (p.shapes.first(), shown.bounds(&p.shapes))
+            && mats::is_attached(&design, &plans, id)
+        {
+            let r = Rect::from_center_size(m.pos((b.x1, b.y0)) + vec2(2.0, -2.0), vec2(18.0, 18.0));
+            painter.circle(r.center(), 9.0, t.surface_raised, Stroke::new(1.0, t.border));
+            craft_ui::icons::paint(ui, r.shrink(3.0), "link", t.text_muted);
+        }
+    }
 
     // The piece under the pointer, and the one picked, outlined.
     let mv = &doc.view.mats;
@@ -260,10 +270,13 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     }
     rulers(ui, area, draw, m, &design, t);
 
+    let attached = picked.first().is_some_and(|&id| mats::is_attached(&design, &plans, id));
     let hint = if plans.is_empty() {
         "There's nothing to cut: add a shape, or show the hidden ones."
     } else if !clear {
         "There's another piece there: put it down clear of the others."
+    } else if attached {
+        "Attached, so it's cut where it is on the canvas. Detach it to move it about the mat."
     } else if moved.is_some() {
         "Put it down on this mat, or on another mat on the left."
     } else {
@@ -326,6 +339,8 @@ fn pick_and_drag(
         let (mw, mh) = design.mat_size();
         let area = Bounds::new(0.0, 0.0, design.material.w.min(mw), design.material.h.min(mh));
         *moved = match on.bounds(&shapes) {
+            // Attached, it's cut where it is on the canvas: it can only go onto another mat.
+            _ if mats::is_attached(design, plans, id) => (0.0, 0.0),
             Some(b) => (dx.min(area.x1 - b.x1).max(area.x0 - b.x0), dy.min(area.y1 - b.y1).max(area.y0 - b.y0)),
             None => (dx, dy),
         };
@@ -701,6 +716,44 @@ mod tests {
         // Laid out again, the mats are a colour each once more.
         app.doc_mut().unwrap().mats_again(0.0);
         assert!(app.doc().unwrap().design().unwrap().mats.is_empty());
+        assert_eq!(app.doc().unwrap().mat_plans().len(), 2);
+    }
+
+    #[test]
+    fn attached_shapes_stay_where_they_are_on_the_mat() {
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let (mut app, ids) = two_colours(&ctx, &mut time);
+        app.mode = Mode::Cards;
+        app.doc_mut().unwrap().view.selection = vec![ids[1], ids[2]];
+        assert!(app.command_enabled("design.attach") && !app.command_enabled("design.detach"));
+        app.pending.push("design.attach".into());
+        frame(&ctx, &mut app, &mut time, Vec::new());
+        assert!(!app.command_enabled("design.attach") && app.command_enabled("design.detach"));
+        let design = app.doc().unwrap().design().unwrap().clone();
+        assert!(design.get(ids[1]).unwrap().attach.is_some() && design.get(ids[1]).unwrap().attach == design.get(ids[2]).unwrap().attach);
+        // On one mat, of the circle's colour (it's on top), as they are on the canvas.
+        app.mode = Mode::Cut;
+        frame(&ctx, &mut app, &mut time, Vec::new());
+        let plans = app.doc().unwrap().mat_plans();
+        let (m, i) = mats::find(&plans, ids[1]).unwrap();
+        assert_eq!(plans[m].colour, RED);
+        assert_eq!(plans[m].pieces[i].shapes, [ids[1], ids[2]]);
+        let b = design.bounds(&[ids[1], ids[2]]).unwrap();
+        assert_eq!((plans[m].pieces[i].x, plans[m].pieces[i].y), (b.x0, b.y0));
+        // Dragged about the mat, it stays put.
+        app.doc_mut().unwrap().show_mat(m);
+        frame(&ctx, &mut app, &mut time, Vec::new());
+        let from = middle(&app, ids[2]);
+        drag(&ctx, &mut app, &mut time, from, from + vec2(40.0, 40.0));
+        let after = app.doc().unwrap().mat_plans();
+        assert_eq!(mats::find(&after, ids[1]).map(|(m, i)| (after[m].pieces[i].x, after[m].pieces[i].y)), Some((b.x0, b.y0)));
+        // Detached, they're arranged on the mats again.
+        app.mode = Mode::Cards;
+        app.doc_mut().unwrap().view.selection = vec![ids[2]];
+        app.pending.push("design.detach".into());
+        frame(&ctx, &mut app, &mut time, Vec::new());
+        assert!(app.doc().unwrap().design().unwrap().shapes.iter().all(|s| s.attach.is_none()));
         assert_eq!(app.doc().unwrap().mat_plans().len(), 2);
     }
 }
