@@ -164,8 +164,9 @@ impl App {
             } else if materials::is_built_in(&m.id) {
                 note(ui, "Starting settings: try them on a spare piece first. Changes below are kept with the material.", t);
             }
+            let word = self.doc().and_then(|d| d.design()).map_or("mat", crate::design::mats::word);
             let whose = match (designing, mats) {
-                (true, 2..) => format!("For mat {} of {mats}, kept with the design.", mat + 1),
+                (true, 2..) => format!("For {word} {} of {mats}, kept with the design.", mat + 1),
                 (true, _) => "Kept with the design.".to_owned(),
                 (false, _) => format!("Kept with {paper}, the paper in the printer."),
             };

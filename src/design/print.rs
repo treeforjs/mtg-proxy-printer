@@ -67,6 +67,10 @@ pub fn prints(design: &Design) -> bool {
 
 /// The sheet of paper the material is, with the registration marks round its edge.
 pub fn page(design: &Design, layout: &LayoutSettings) -> Result<Page, String> {
+    // The printed page goes on a mat to be cut: the printer doesn't print on the roll.
+    if design.mat == crate::cutter::gpgl::Mat::None {
+        return Err("A design that prints is cut from the printed page on a mat, not from the roll. Choose a mat under Mat.".into());
+    }
     let (w, h) = (design.material.w, design.material.h);
     let near = |a: f64, b: f64| (a - b).abs() < 0.6;
     let found = PAPER_SIZES.iter().find_map(|p| {
@@ -280,6 +284,17 @@ mod tests {
 
     fn square(size: f64) -> Kind {
         Kind::Rect { w: size, h: size, corner: 0.0 }
+    }
+
+    #[test]
+    fn a_design_that_prints_is_not_cut_from_the_roll() {
+        let layout = LayoutSettings::default();
+        let mut d = letter();
+        add(&mut d, square(20.0), (100.0, 100.0), true);
+        d.mat = crate::cutter::gpgl::Mat::None;
+        let err = page(&d, &layout).unwrap_err();
+        assert!(err.contains("not from the roll"), "{err}");
+        assert!(check_cut(&d, &layout).is_err() && job(&d, &layout, &CutSettings::default()).is_err());
     }
 
     #[test]

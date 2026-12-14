@@ -167,6 +167,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   other, whatever their colours, and the other pieces are arranged around them.
   Attach and Detach are on the bar under the selection, and Layers marks attached
   shapes with a link.
+- **Cut from the roll**, with no mat: choose **Roll** under Mat, for material up to
+  13 in wide and 3 m long, as much as a Cameo 5 feeds. The canvas is as long as the
+  material, the Cut step shows how much of the roll the job uses, and the cutter
+  feeds it out below the cut at the end, to be cut off there. With a mat for each
+  colour on, each colour is a roll of its own; a design that prints is still cut on
+  a mat.
 
 ### Cards
 

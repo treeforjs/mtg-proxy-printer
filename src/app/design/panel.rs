@@ -270,6 +270,8 @@ impl App {
             whole.clone()
         };
         let what = crate::design::mats::material_text(&whole, &plans, k, &self.settings.materials);
+        let (word, roll) = (crate::design::mats::word(&whole), whole.mat == Mat::None);
+        let title = if roll { "Roll" } else { "Mat" };
         let passes = self.settings.cut.passes.max(1);
         let cutting = self.cutting();
         let (mut show, mut again, mut by_colour) = (None, false, None);
@@ -279,23 +281,24 @@ impl App {
                     let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
                     let [red, green, blue] = plan.colour;
                     ui.painter().circle(r.center(), 6.0, Color32::from_rgb(red, green, blue), Stroke::new(1.0, t.border));
-                    ui.label(RichText::new(format!("Mat {} of {n}", k + 1)).size(type_size::BODY).color(t.text).strong());
+                    ui.label(RichText::new(format!("{title} {} of {n}", k + 1)).size(type_size::BODY).color(t.text).strong());
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_enabled_ui(k + 1 < n, |ui| {
-                            if craft_ui::icon_button(ui, "chevron-right", &Tip::new("Next mat"), false).clicked() {
+                            if craft_ui::icon_button(ui, "chevron-right", &Tip::new(&format!("Next {word}")), false).clicked() {
                                 show = Some(k + 1);
                             }
                         });
                         ui.add_enabled_ui(k > 0, |ui| {
-                            if craft_ui::icon_button(ui, "chevron-left", &Tip::new("Previous mat"), false).clicked() {
+                            if craft_ui::icon_button(ui, "chevron-left", &Tip::new(&format!("Previous {word}")), false).clicked() {
                                 show = k.checked_sub(1);
                             }
                         });
                     });
                 });
             }
-            if split && n > 0 {
-                note(ui, &format!("Load the {what}."), t);
+            if (split && n > 0) || (roll && !printed) {
+                let load = if roll { format!("Load the {what} from the roll, with no mat.") } else { format!("Load the {what}.") };
+                note(ui, &load, t);
             }
             let job =
                 crate::design::print::check_cut(&design, &layout).and_then(|()| crate::design::sticker::jobs(&design, &layout, &self.settings.cut));
@@ -315,9 +318,14 @@ impl App {
                     }
                     let (w, h) = design.mat_size();
                     let mat = format!("{} × {}", crate::design::length_text(w, design.inches), crate::design::length_text(h, design.inches));
+                    let used = crate::design::length_text(crate::design::mats::roll_used(&design), design.inches);
                     let place = if printed {
                         "Print the design first. Put the printed page on the mat in its top-left corner: the cutter finds the registration marks, then cuts each outline where it printed."
                             .to_owned()
+                    } else if roll {
+                        format!(
+                            "From the roll, measured from the material's top-left corner. It uses {used} of the roll, and feeds out to there at the end, to be cut off."
+                        )
                     } else {
                         format!("On the {mat} mat, measured from its top-left corner.")
                     };
@@ -337,11 +345,12 @@ impl App {
             // Colours as materials, for a design cut from several: not for one that prints.
             if !printed {
                 let mut on = whole.by_colour;
-                if ui
-                    .checkbox(&mut on, "A mat for each colour")
-                    .on_hover_text("For a design cut from several materials: each colour goes on a mat of its own, packed into its corner, and the mats are cut one after another")
-                    .changed()
-                {
+                let tip = if roll {
+                    "For a design cut from several materials: each colour is cut from a roll of its own, packed from the top, and the rolls are cut one after another"
+                } else {
+                    "For a design cut from several materials: each colour goes on a mat of its own, packed into its corner, and the mats are cut one after another"
+                };
+                if ui.checkbox(&mut on, format!("A {word} for each colour")).on_hover_text(tip).changed() {
                     by_colour = Some(on);
                 }
             }
@@ -351,14 +360,14 @@ impl App {
                 }
             });
             if n > 1 {
-                note(ui, "Each colour has a mat of its own. Drag a piece about its mat, or onto another mat on the left.", t);
+                note(ui, &format!("Each colour has a {word} of its own. Drag a piece about its {word}, or onto another {word} on the left."), t);
             }
-            if split
-                && !whole.mats.is_empty()
-                && craft_ui::button(ui, "Lay the mats out again", Variant::Ghost)
-                    .on_hover_text("A mat for each colour, with its pieces packed from the corner")
-                    .clicked()
-            {
+            let (again_label, again_tip) = if roll {
+                ("Lay the pieces out again", "A roll for each colour, with its pieces packed from the top to use as little of it as can be")
+            } else {
+                ("Lay the mats out again", "A mat for each colour, with its pieces packed from the corner")
+            };
+            if split && !whole.mats.is_empty() && craft_ui::button(ui, again_label, Variant::Ghost).on_hover_text(again_tip).clicked() {
                 again = true;
             }
         });
@@ -828,31 +837,33 @@ fn layer_row(ui: &mut Ui, colour: Option<[u8; 3]>, name: &str, indent: f32, sele
     resp
 }
 
-/// The mat, the material on it, the units and snapping.
+/// The mat, or the roll, the material on it, the units and snapping.
 fn mat_section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens) {
+    let roll = design.mat == Mat::None;
+    // How big the material can be: the mat, or as much as the cutter feeds from the roll.
+    let (mw, mh) = if roll { crate::design::mats::roll_limits() } else { design.mat_size() };
     craft_ui::section(ui, "design_mat", "Mat", design.shapes.is_empty(), |ui| {
         row(ui, "Mat", t, |ui| {
-            let mats = [Mat::Mat12x12, Mat::Mat12x24];
+            let mats = [Mat::Mat12x12, Mat::Mat12x24, Mat::None];
             let mut i = mats.iter().position(|m| *m == design.mat).unwrap_or(0);
-            if craft_ui::segmented(ui, &mut i, &["12 × 12 in", "12 × 24 in"]).changed() {
+            if craft_ui::segmented(ui, &mut i, &["12 × 12 in", "12 × 24 in", "Roll"]).changed() {
                 let mat = mats.get(i).copied().unwrap_or_default();
-                doc.edit_design("", now, |d| {
-                    d.mat = mat;
-                    let (mw, mh) = d.mat_size();
-                    d.material.w = d.material.w.min(mw);
-                    d.material.h = d.material.h.min(mh);
-                });
+                doc.edit_design("", now, |d| d.set_mat(mat));
                 doc.view.fit_next = true;
             }
         });
         row(ui, "Material", t, |ui| {
-            let (mw, mh) = design.mat_size();
-            let current = MATERIAL_SIZES
+            let sizes: Vec<(&str, f64, f64)> = if roll {
+                crate::design::mats::ROLL_SIZES.to_vec()
+            } else {
+                MATERIAL_SIZES.iter().copied().filter(|(_, w, h)| *w <= mw + 0.01 && *h <= mh + 0.01).collect()
+            };
+            let current = sizes
                 .iter()
                 .find(|(_, w, h)| (w - design.material.w).abs() < 0.05 && (h - design.material.h).abs() < 0.05)
                 .map_or("Custom", |(n, _, _)| *n);
             egui::ComboBox::from_id_salt("design_material").selected_text(current).show_ui(ui, |ui| {
-                for (name, w, h) in MATERIAL_SIZES.iter().filter(|(_, w, h)| *w <= mw + 0.01 && *h <= mh + 0.01) {
+                for (name, w, h) in &sizes {
                     if ui.selectable_label(current == *name, *name).clicked() {
                         let (w, h) = (*w, *h);
                         doc.edit_design("", now, |d| (d.material.w, d.material.h) = (w, h));
@@ -861,7 +872,6 @@ fn mat_section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens
             });
         });
         row(ui, "", t, |ui| {
-            let (mw, mh) = design.mat_size();
             if let Some(w) = length(ui, design.material.w, design.inches, 10.0) {
                 doc.edit_design("design.material", now, |d| d.material.w = w.min(mw));
             }
@@ -869,7 +879,12 @@ fn mat_section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens
                 doc.edit_design("design.material", now, |d| d.material.h = h.min(mh));
             }
         });
-        note(ui, "Put the material in the mat's top-left corner, where the cutter starts.", t);
+        if roll {
+            let most = format!("{} × {}", crate::design::length_text(mw, design.inches), crate::design::length_text(mh, design.inches));
+            note(ui, &format!("Fed in from the roll with no mat, square against the guide, up to {most}. The canvas is as long as the material."), t);
+        } else {
+            note(ui, "Put the material in the mat's top-left corner, where the cutter starts.", t);
+        }
         super::layout::tiling_rows(ui, doc, design, now, t);
         row(ui, "Units", t, |ui| {
             let mut i = usize::from(design.inches);
@@ -881,7 +896,8 @@ fn mat_section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens
         if ui.checkbox(&mut snap, "Snap to the grid and other shapes").on_hover_text("Hold Alt while dragging to place freely.").changed() {
             doc.edit_design("", now, |d| d.snap = snap);
         }
-        if craft_ui::button(ui, "Fit the mat in the window", Variant::Ghost).clicked() {
+        let fit = if roll { "Fit the roll in the window" } else { "Fit the mat in the window" };
+        if craft_ui::button(ui, fit, Variant::Ghost).clicked() {
             doc.view.fit_next = true;
         }
     });

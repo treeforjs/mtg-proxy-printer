@@ -273,11 +273,12 @@ impl App {
         let l = tile::layout(design);
         let total = l.tiles.len();
         let next = l.filled().into_iter().find(|n| *n > tile);
+        let unload = if design.mat == crate::cutter::gpgl::Mat::None { "Cut it off the roll below the cut" } else { "Unload the mat" };
         if let Some(n) = next {
             d.view.tile = n;
         }
         self.toasts.push(match next {
-            Some(n) => Toast::success(format!("Tile {tile} of {total} cut. Unload the mat, then load the material for tile {n}."))
+            Some(n) => Toast::success(format!("Tile {tile} of {total} cut. {unload}, then load the material for tile {n}."))
                 .with_action(format!("Cut tile {n}"), "cut.design"),
             None => Toast::success(format!("Tile {tile} of {total} cut. That's every tile: join them where they overlap.")),
         });

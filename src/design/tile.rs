@@ -569,11 +569,11 @@ pub fn cli_job(design: &Design, settings: &CutSettings, asked: Option<usize>) ->
     let job = job(design, settings, number)?;
     let n = layout.cuts(number).len();
     let list: Vec<String> = filled.iter().map(usize::to_string).collect();
+    let on = if design.mat == crate::cutter::gpgl::Mat::None { "from the roll".to_owned() } else { format!("on the {}", design.mat.label()) };
     let said = format!(
-        "Cutting tile {number} of {}: {} on the {}, from its top-left corner. Load the material for this tile there.\nTiles with something to cut: {}. Cut each with --tile.",
+        "Cutting tile {number} of {}: {} {on}, from its top-left corner. Load the material for this tile there.\nTiles with something to cut: {}. Cut each with --tile.",
         layout.tiles.len(),
         if n == 1 { "1 outline".to_owned() } else { format!("{n} outlines") },
-        design.mat.label(),
         list.join(", ")
     );
     Ok((job, said))

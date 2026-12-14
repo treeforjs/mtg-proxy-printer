@@ -1,6 +1,7 @@
 //! The Cut step's mats: the design split across mats, a colour to each, as it will be cut.
 //! Every mat is down the side; on the one shown, pieces are dragged about the mat, or onto
 //! another mat down the side, and stay where they're put. The mats are cut one at a time.
+//! Cut from the roll, each colour is a roll of its own, and the same goes for them.
 
 use egui::{Align2, Color32, CornerRadius, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
@@ -9,8 +10,9 @@ use craft_ui::{Tip, Toast, Tokens};
 
 use super::super::App;
 use super::super::doc::Doc;
-use super::{MAT, MAT_BORDER_MM, MAT_EDGE, MATERIAL, Mapping, RULER, View, cut_order, fit, floating_frame, grid, outline, rulers};
+use super::{MAT, MAT_BORDER_MM, MAT_EDGE, MATERIAL, Mapping, RULER, View, cut_order, fit, floating_frame, grid, outline, roll_used_line, rulers};
 use crate::cutter::Stage;
+use crate::cutter::gpgl::Mat;
 use crate::design::Design;
 use crate::design::geom::{Bounds, Point};
 use crate::design::mats::{self, MatPlan};
@@ -18,6 +20,18 @@ use crate::design::render::{self, Placement};
 
 /// The width of the strip of mats down the left.
 const STRIP_W: f32 = 140.0;
+
+/// "Mat" or "Roll", to start a label with.
+fn title(design: &Design) -> &'static str {
+    if design.mat == Mat::None { "Roll" } else { "Mat" }
+}
+
+/// How much of the material to show: all of a mat, but of the roll only as far as the
+/// pieces go (and at least as much as it is wide).
+fn shown_length(design: &Design, used: f64) -> f64 {
+    let (w, h) = design.mat_size();
+    if design.mat == Mat::None { (used + mats::GAP_MM).max(w).min(h) } else { h }
+}
 
 /// The mats as the Cut step shows them: kept with the open design, not saved (the layout
 /// itself saves with the design).
@@ -77,10 +91,11 @@ impl Doc {
         (self.view.mats.current.min(n.saturating_sub(1)), n)
     }
 
-    /// What the cut button says: which mat it cuts, when there are several.
+    /// What the cut button says: which mat (or roll) it cuts, when there are several.
     pub fn cut_label(&self) -> String {
+        let word = self.design().map_or("mat", mats::word);
         match self.mat_to_cut() {
-            (k, 2..) => format!("Cut mat {}", k + 1),
+            (k, 2..) if self.design().is_some_and(mats::split) => format!("Cut {word} {}", k + 1),
             _ => "Cut the design".to_owned(),
         }
     }
@@ -115,11 +130,14 @@ impl App {
         // Mirrored for iron-on, as the design is set to be.
         let job = crate::design::print::job(&on, &d.project.layout, &self.settings.cut)?;
         let what = mats::material_text(design, &plans, k, &self.settings.materials);
-        let (status, load) = if of > 1 {
-            let n = k + 1;
-            (format!("Load mat {n} of {of}"), format!("Load mat {n} of {of} with the {what}, in its top-left corner, against the guide."))
-        } else {
-            ("Load the mat".to_owned(), format!("Load the mat with the {what} in its top-left corner, against the guide."))
+        let n = k + 1;
+        let (status, load) = match (design.mat == Mat::None, of > 1) {
+            (false, true) => {
+                (format!("Load mat {n} of {of}"), format!("Load mat {n} of {of} with the {what}, in its top-left corner, against the guide."))
+            }
+            (false, false) => ("Load the mat".to_owned(), format!("Load the mat with the {what} in its top-left corner, against the guide.")),
+            (true, true) => (format!("Load roll {n} of {of}"), format!("Load roll {n} of {of}, the {what}, with no mat: square against the guide.")),
+            (true, false) => ("Load the roll".to_owned(), format!("Load the {what} from the roll, with no mat: square against the guide.")),
         };
         Ok((d.id, job, MatCut { mat: k, of, design: on, status, load }))
     }
@@ -135,8 +153,13 @@ impl App {
         let plans = d.mat_plans();
         let n = plans.len();
         let next = (mat + 1..n).chain(0..mat).find(|&k| !d.mat_is_cut(&design, &plans, k));
+        let (word, unload) = match design.mat {
+            Mat::None => ("roll", "Cut it off the roll below the cut, and peel the pieces off."),
+            _ => ("mat", "Unload it and peel the pieces off."),
+        };
         if of <= 1 {
-            self.toasts.push(Toast::success("Design cut. Unload the mat and peel the pieces off."));
+            let unload = if word == "roll" { unload } else { "Unload the mat and peel the pieces off." };
+            self.toasts.push(Toast::success(format!("Design cut. {unload}")));
             return;
         }
         let toast = match next {
@@ -144,10 +167,10 @@ impl App {
                 d.view.mats.current = k;
                 d.view.mats.picked = None;
                 let what = mats::material_text(&design, &plans, k, &own);
-                Toast::success(format!("Mat {} cut. Unload it and peel the pieces off. Next, mat {}: the {what}.", mat + 1, k + 1))
-                    .with_action(format!("Cut mat {}", k + 1), "cut.design")
+                Toast::success(format!("{} {} cut. {unload} Next, {word} {}: the {what}.", title(&design), mat + 1, k + 1))
+                    .with_action(format!("Cut {word} {}", k + 1), "cut.design")
             }
-            None => Toast::success(format!("Mat {} cut, the last of them. Unload it and peel the pieces off.", mat + 1)),
+            None => Toast::success(format!("{} {} cut, the last of them. {unload}", title(&design), mat + 1)),
         };
         self.toasts.push(toast);
     }
@@ -201,12 +224,14 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     if mv.picked.is_some_and(|id| mats::find(&plans, id).is_none_or(|(m, _)| m != k)) {
         (mv.picked, mv.drag) = (None, None);
     }
-    let (mat_w, mat_h) = design.mat_size();
+    let on = mats::on_mat(&design, &plans, k).unwrap_or_else(|| Design { shapes: Vec::new(), ..design.clone() });
+    let used = mats::roll_used(&on);
     let mut fitted = View::default();
-    fit(&mut fitted, draw, mat_w, mat_h);
+    // The roll goes on past what's shown: keep the hint at the bottom clear of how much is used.
+    let fit_to = if design.mat == Mat::None { Rect::from_min_max(draw.min, pos2(draw.right(), draw.bottom() - 56.0)) } else { draw };
+    fit(&mut fitted, fit_to, design.mat_size().0, shown_length(&design, used));
     let m = Mapping { origin: draw.min + fitted.pan, zoom: fitted.zoom };
     (doc.view.mats.shown, doc.view.mats.targets) = (Some(m), targets.clone());
-    let on = mats::on_mat(&design, &plans, k).unwrap_or_else(|| Design { shapes: Vec::new(), ..design.clone() });
     let resp = ui.interact(draw, ui.id().with(("mats", doc.id)), Sense::click_and_drag());
     pick_and_drag(ui, doc, &design, &plans, &on, &resp, m, &targets, now);
 
@@ -234,6 +259,7 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
         painter.image(tex, draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_white_alpha(110));
     }
     cut_order(&painter, &crate::design::cut::plan(&shown), (0.0, 0.0), m, t);
+    roll_used_line(&painter, &design, used, m, t);
     // Attached pieces are marked: they stay where they are.
     for p in plans.get(k).map_or(&[][..], |plan| plan.pieces.as_slice()) {
         if let (Some(&id), Some(b)) = (p.shapes.first(), shown.bounds(&p.shapes))
@@ -271,16 +297,17 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     rulers(ui, area, draw, m, &design, t);
 
     let attached = picked.first().is_some_and(|&id| mats::is_attached(&design, &plans, id));
+    let word = mats::word(&design);
     let hint = if plans.is_empty() {
-        "There's nothing to cut: add a shape, or show the hidden ones."
+        "There's nothing to cut: add a shape, or show the hidden ones.".to_owned()
     } else if !clear {
-        "There's another piece there: put it down clear of the others."
+        "There's another piece there: put it down clear of the others.".to_owned()
     } else if attached {
-        "Attached, so it's cut where it is on the canvas. Detach it to move it about the mat."
+        format!("Attached, so it's cut where it is on the canvas. Detach it to move it about the {word}.")
     } else if moved.is_some() {
-        "Put it down on this mat, or on another mat on the left."
+        format!("Put it down on this {word}, or on another {word} on the left.")
     } else {
-        "Drag a piece to move it on its mat, or onto another mat on the left."
+        format!("Drag a piece to move it on its {word}, or onto another {word} on the left.")
     };
     painter.text(
         pos2(draw.center().x, draw.bottom() - space::XL),
@@ -368,11 +395,13 @@ fn pick_and_drag(
 }
 
 /// The mat, its border and the material on it, with the grid when there's room for it.
+/// From the roll, there's no mat: just the material.
 fn mat_picture(painter: &egui::Painter, design: &Design, m: Mapping, with_grid: bool) {
     let (mat_w, mat_h) = design.mat_size();
     let mat = Rect::from_min_max(m.pos((0.0, 0.0)), m.pos((mat_w, mat_h)));
     let corner = if with_grid { 6 } else { 3 };
-    painter.rect(mat.expand(m.len(MAT_BORDER_MM)), CornerRadius::same(corner), MAT, Stroke::new(1.0, MAT_EDGE), StrokeKind::Inside);
+    let border = if design.mat == Mat::None { 1.0 } else { m.len(MAT_BORDER_MM) };
+    painter.rect(mat.expand(border), CornerRadius::same(corner), MAT, Stroke::new(1.0, MAT_EDGE), StrokeKind::Inside);
     let material = Rect::from_min_max(m.pos((0.0, 0.0)), m.pos((design.material.w.min(mat_w), design.material.h.min(mat_h))));
     painter.rect_filled(material, 0.0, MATERIAL);
     if with_grid {
@@ -411,10 +440,13 @@ fn pieces_texture(ui: &Ui, mv: &mut MatsView, mut key: RenderKey, draw: Rect, m:
 fn strip_of_mats(ui: &mut Ui, doc: &mut Doc, design: &Design, plans: &[MatPlan], strip: Rect, t: &Tokens) -> Vec<(usize, Rect)> {
     ui.painter().rect_filled(strip, 0.0, t.surface);
     ui.painter().vline(strip.right() - 0.5, strip.y_range(), Stroke::new(1.0, t.divider));
-    let (mat_w, mat_h) = design.mat_size();
+    let mat_w = design.mat_size().0;
+    // The rolls are shown as far as the longest of them goes.
+    let used = (0..plans.len()).filter_map(|k| mats::on_mat(design, plans, k)).map(|on| mats::roll_used(&on)).fold(0.0, f64::max);
+    let border = if design.mat == Mat::None { 0.0 } else { MAT_BORDER_MM };
     let w = STRIP_W - 2.0 * space::SM;
-    let zoom = (w - 2.0 * space::SM) / (mat_w + 2.0 * MAT_BORDER_MM) as f32;
-    let picture_h = (mat_h + 2.0 * MAT_BORDER_MM) as f32 * zoom;
+    let zoom = (w - 2.0 * space::SM) / (mat_w + 2.0 * border) as f32;
+    let picture_h = (shown_length(design, used).min(2.5 * mat_w) + 2.0 * border) as f32 * zoom;
     let label_h = 22.0;
     let dragging = doc.view.mats.drag.is_some();
     let pointer = ui.input(|i| i.pointer.latest_pos());
@@ -437,27 +469,32 @@ fn strip_of_mats(ui: &mut Ui, doc: &mut Doc, design: &Design, plans: &[MatPlan],
                 };
                 let p = ui.painter().with_clip_rect(visible);
                 p.rect(rect, CornerRadius::same(radius::MD), fill, edge, StrokeKind::Inside);
-                let border = MAT_BORDER_MM as f32 * zoom;
+                let border = border as f32 * zoom;
                 let mm = Mapping { origin: rect.min + vec2(space::SM + border, space::SM + border), zoom };
-                mat_picture(&p, design, mm, false);
+                // A long roll is cut short at the bottom of its picture.
+                let picture = p.with_clip_rect(
+                    Rect::from_min_size(rect.min + vec2(space::SM, space::SM), vec2(w - 2.0 * space::SM, picture_h)).intersect(visible),
+                );
+                mat_picture(&picture, design, mm, false);
                 if let Some(on) = mats::on_mat(design, plans, k) {
                     for s in &on.shapes {
                         let [r, g, b] = s.colour;
-                        outline(&p, s, mm, Stroke::new(1.0, Color32::from_rgb(r, g, b)));
+                        outline(&picture, s, mm, Stroke::new(1.0, Color32::from_rgb(r, g, b)));
                     }
                 }
                 // Its number and colour, and a tick once it's cut.
                 let row = Rect::from_min_max(pos2(rect.left() + space::SM, rect.bottom() - label_h), pos2(rect.right() - space::SM, rect.bottom()));
                 let [r, g, b] = plan.colour;
                 p.circle(pos2(row.left() + 6.0, row.center().y), 5.0, Color32::from_rgb(r, g, b), Stroke::new(1.0, t.border));
-                let label = format!("Mat {} · {}", k + 1, mats::colour_name(plan.colour));
+                let label = format!("{} {} · {}", title(design), k + 1, mats::colour_name(plan.colour));
                 p.text(pos2(row.left() + 16.0, row.center().y), Align2::LEFT_CENTER, label, font.clone(), t.text);
                 if cut.get(k).copied().unwrap_or(false) {
                     let tick = Rect::from_center_size(pos2(row.right() - 8.0, row.center().y), vec2(14.0, 14.0));
                     p.circle_filled(tick.center(), 8.0, t.success);
                     craft_ui::icons::paint(ui, tick.shrink(2.0), "check", t.text_on_accent);
                 }
-                let tip = if cut.get(k).copied().unwrap_or(false) { "Cut. Show this mat" } else { "Show this mat" };
+                let word = mats::word(design);
+                let tip = if cut.get(k).copied().unwrap_or(false) { format!("Cut. Show this {word}") } else { format!("Show this {word}") };
                 if resp.on_hover_text(tip).clicked() {
                     chosen = Some(k);
                 }
@@ -471,7 +508,8 @@ fn strip_of_mats(ui: &mut Ui, doc: &mut Doc, design: &Design, plans: &[MatPlan],
                 let r = rect.shrink(1.0);
                 let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
                 ui.painter().with_clip_rect(visible).extend(egui::Shape::dashed_line(&corners, stroke, 5.0, 4.0));
-                ui.painter().with_clip_rect(visible).text(rect.center(), Align2::CENTER_CENTER, "A mat of its own", font.clone(), t.text_muted);
+                let text = format!("A {} of its own", mats::word(design));
+                ui.painter().with_clip_rect(visible).text(rect.center(), Align2::CENTER_CENTER, text, font.clone(), t.text_muted);
                 targets.push((plans.len(), visible));
             }
         });
@@ -498,14 +536,15 @@ fn move_bar(ui: &mut Ui, doc: &mut Doc, design: &Design, plans: &[MatPlan], id: 
     let k = doc.view.mats.current;
     let mut to = None;
     ui.scope_builder(UiBuilder::new().max_rect(rect.shrink(6.0)), |ui| {
-        let button = craft_ui::icon_button(ui, "layers", &Tip::new("Move to another mat"), false);
+        let word = mats::word(design);
+        let button = craft_ui::icon_button(ui, "layers", &Tip::new(&format!("Move to another {word}")), false);
         egui::Popup::menu(&button).show(|ui| {
             for (j, plan) in plans.iter().enumerate().filter(|(j, _)| *j != k) {
-                if ui.button(format!("Mat {} · {}", j + 1, mats::colour_name(plan.colour))).clicked() {
+                if ui.button(format!("{} {} · {}", title(design), j + 1, mats::colour_name(plan.colour))).clicked() {
                     to = Some(j);
                 }
             }
-            if ui.button("A mat of its own").clicked() {
+            if ui.button(format!("A {word} of its own")).clicked() {
                 to = Some(plans.len());
             }
         });
@@ -755,5 +794,62 @@ mod tests {
         frame(&ctx, &mut app, &mut time, Vec::new());
         assert!(app.doc().unwrap().design().unwrap().shapes.iter().all(|s| s.attach.is_none()));
         assert_eq!(app.doc().unwrap().mat_plans().len(), 2);
+    }
+
+    #[test]
+    fn a_roll_is_cut_without_a_mat() {
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let (mut app, ids) = two_colours(&ctx, &mut time);
+        // Chosen in the Mat section, the roll starts as a yard of material.
+        app.doc_mut().unwrap().edit_design("", 0.0, |d| d.set_mat(Mat::None));
+        frame(&ctx, &mut app, &mut time, Vec::new());
+        let design = app.doc().unwrap().design().unwrap().clone();
+        assert_eq!((design.material.w, design.material.h), (304.8, 914.4));
+        assert_eq!(design.mat_size(), (304.8, 914.4), "the canvas is as long as the material");
+        let mut long = design.clone();
+        long.material.h = 5000.0;
+        long.set_mat(Mat::None);
+        assert_eq!(long.material.h, 3000.0, "as much as the cutter feeds");
+        // A roll for each colour, cut one at a time.
+        assert_eq!(app.doc().unwrap().cut_label(), "Cut roll 1");
+        let (_, _, first) = app.mat_job().unwrap();
+        assert_eq!(first.status, "Load roll 1 of 2");
+        assert_eq!(first.load, "Load roll 1 of 2, the blue material, with no mat: square against the guide.");
+        // Only as much of the roll is shown as the pieces use, and no more than it is wide.
+        let shown = app.doc().unwrap().view.mats.shown.unwrap();
+        assert!(shown.pos((0.0, 304.8)).y - shown.pos((0.0, 0.0)).y < 800.0);
+        let toasts = cut_and_wait(&ctx, &mut app, &mut time);
+        assert!(
+            toasts.iter().any(|m| m.starts_with("Roll 1 cut. Cut it off the roll below the cut") && m.ends_with("Next, roll 2: the red material.")),
+            "{toasts:?}"
+        );
+        // Cut with no mat, and fed out to just below the cut.
+        let d = app.doc().unwrap();
+        let cut = d.view.mats.cut[0].1.clone();
+        assert_eq!(cut.mat, Mat::None);
+        let job = crate::design::cut::job(&cut, &app.settings.cut).unwrap().pop().unwrap().job;
+        assert!(job.settings.feed_out_mm.is_some_and(|f| (f - mats::roll_used(&cut)).abs() < 0.5), "{:?}", job.settings.feed_out_mm);
+        assert!(mats::roll_used(&cut) < 100.0, "the squares are packed at the top of the roll");
+        assert!(cut.get(ids[0]).is_some() && cut.get(ids[2]).is_none());
+        // Saved and opened again, it's cut from the roll as before.
+        let dir = std::env::temp_dir().join(format!("mtgpp-roll-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("roll.mcdesign");
+        app.doc_mut().unwrap().save_to(&path).unwrap();
+        let back = crate::project::Project::load(&path).unwrap().design.unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        assert_eq!((back.mat, back.material.w, back.material.h), (Mat::None, 304.8, 914.4));
+        assert_eq!(mats::layout(&back), mats::layout(&design));
+        // Back on a mat, the material is cut down to fit it.
+        let mut on_mat = back;
+        on_mat.set_mat(Mat::Mat12x24);
+        assert_eq!((on_mat.material.w, on_mat.material.h), (304.8, 609.6));
+        // Without a roll for each colour, the whole design is cut from one roll, as it is.
+        app.doc_mut().unwrap().edit_design("", 0.0, |d| d.by_colour = false);
+        frame(&ctx, &mut app, &mut time, Vec::new());
+        assert_eq!(app.doc().unwrap().cut_label(), "Cut the design");
+        let toasts = cut_and_wait(&ctx, &mut app, &mut time);
+        assert!(toasts.iter().any(|m| m.starts_with("Design cut. Cut it off the roll below the cut")), "{toasts:?}");
     }
 }

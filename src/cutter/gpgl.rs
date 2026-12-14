@@ -27,6 +27,10 @@ pub const UNITS_PER_MM: f64 = 20.0;
 pub const GRAPHTEC_VENDOR_ID: u16 = 0x0b4d;
 /// How far before the expected mark position the sensor starts searching.
 pub const REG_SEARCH_MARGIN_MM: f64 = 10.0;
+/// The longest material cut without a mat. inkscape-silhouette gives the Cameo 4 and 5 a
+/// `length_mm` of 3000 (silhouette/Graphtec.py, `DEVICE`), the cutting area it sets for
+/// media with no mat.
+pub const MAX_ROLL_MM: f64 = 3000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CutterModel {
@@ -131,6 +135,11 @@ pub struct CutSettings {
     pub stretch: [f64; 4],
     /// What the other tools do, and scoring.
     pub tools: super::tools::Tools,
+    /// Where to feed the material out to when the cut is done, in mm down from the origin:
+    /// set for a cut from the roll, which ends below the cut rather than going home. Part of
+    /// a job, not a setting.
+    #[serde(skip)]
+    pub feed_out_mm: Option<f64>,
 }
 
 impl Default for CutSettings {
@@ -150,6 +159,7 @@ impl Default for CutSettings {
             offset_y_mm: 0.0,
             stretch: [0.0; 4],
             tools: super::tools::Tools::default(),
+            feed_out_mm: None,
         }
     }
 }
@@ -180,7 +190,7 @@ pub fn encode<S: AsRef<str>>(commands: &[S]) -> Vec<u8> {
 
 pub fn mat_commands(mat: Mat, model: &CutterModel) -> Vec<String> {
     let (code, area) = mat.spec();
-    let (length, width) = area.unwrap_or((3000.0, f64::from(model.width_tenth_mm) / 10.0));
+    let (length, width) = area.unwrap_or((MAX_ROLL_MM, f64::from(model.width_tenth_mm) / 10.0));
     vec![format!("TG{code}"), "FN0".into(), "TB50,0".into(), "\\0,0".into(), format!("Z{},{}", units(length), units(width))]
 }
 
@@ -263,6 +273,14 @@ pub fn path_commands(paths: &[Path]) -> Vec<String> {
         out.extend(it.map(|(x, y)| format!("D{y},{x}")));
     }
     out
+}
+
+/// Feed the material out to `below_mm` (the bottom of the cut), with the tool up, rather
+/// than going home: so a cut from the roll can be cut off there. This is how
+/// inkscape-silhouette ends a plot by default (silhouette/Graphtec.py, `plot()`, endposition
+/// 'below': `move_mm_cmd(bbox['lly'] + end_paper_offset, 0)` and then `SO0`).
+pub fn feed_out_commands(below_mm: f64) -> Vec<String> {
+    vec![format!("M{},0", units(below_mm.max(0.0))), "SO0".into()]
 }
 
 /// Lift the tool and return to the origin, as at the end of every job.

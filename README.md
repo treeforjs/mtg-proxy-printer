@@ -788,7 +788,9 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   is hidden, so only the holes are cut. Cut them with the blade, or punch them with
   the punch tool, in template material.
 - **Mat**: 12 × 12 or 12 × 24 in, the size of the material on it (Letter, A4,
-  12 × 12 in and others, or your own), and millimetres or inches.
+  12 × 12 in and others, or your own), and millimetres or inches. Or **Roll**, to
+  cut from the roll with no mat: up to 13 in wide and 3 m (118 in) long, as much as
+  a Cameo 5 feeds, and the canvas is as long as the material.
 - **Cut in tiles**, under Mat, for a design bigger than the material: it's cut a
   tile the size of the material at a time, each tile overlapping the next by as much
   as you set. The tiles show on the mat, numbered, with their overlaps shaded. Shapes
@@ -827,6 +829,13 @@ colour** on) to keep them where they are. Attached shapes are cut on one mat
 together, the colour of the topmost, exactly where they are on the canvas and to
 each other, and the other pieces are arranged around them. They can go onto another
 mat, but not move about it. **Detach** lets them be arranged again.
+
+**From the roll** (**Roll** under Mat) there's no mat: feed the material in square
+against the guide. A dashed line shows how much of the roll the cut uses, and the Cut
+panel says how long that is. At the end the cutter feeds the material out to just
+below the cut, to be cut off the roll there. With **A roll for each colour** on, it's
+as with mats: a roll for each colour, its pieces packed from the top to use as little
+of it as can be. A design that prints is cut from the printed page on a mat.
 
 **Materials.** Choose what the design is cut from under **Material** in the Cut
 panel: copy paper, card stock (light, 65–80 lb and heavy), textured, glitter and foil
@@ -1030,17 +1039,18 @@ magiccraft cut PROJECT --sheet N [--dry-run] [--pause] [--svg OUT.svg]
                                     to peel off a sticky note
 magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
                   [--material NAME]
-                                    Cut a design, from the mat's top-left corner,
-                                    or where it printed when it has printed
-                                    shapes; one cut in tiles a tile at a time
-                                    (the first with something on it, unless
-                                    --tile says). It says first what goes in
-                                    each tool holder
+                                    Cut a design, from the mat's top-left corner
+                                    (or the roll's), or where it printed when it
+                                    has printed shapes; one cut in tiles a tile
+                                    at a time (the first with something on it,
+                                    unless --tile says). It says first what goes
+                                    in each tool holder
 magiccraft cut DESIGN.mcdesign --mat N [--dry-run] [--svg OUT.svg]
                   [--material NAME]
                                     Cut one mat of a design cut on a mat for
                                     each colour, laid out as the Cut step shows
-                                    them (mats count from 1)
+                                    them (mats count from 1, and so do rolls
+                                    when it's cut from the roll)
 magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg] [--material NAME]
                                     Cut a drawing's outlines: an SVG where its
                                     page puts them, a DXF in the middle of the mat

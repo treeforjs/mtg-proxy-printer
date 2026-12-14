@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::geom::{self, Bounds, Point, Poly};
 use super::{Design, Shape};
+use crate::cutter::gpgl::{self, Mat};
 use crate::materials::{self, Material};
 
 /// The room left between pieces, and between a piece and the edge of the material: a
@@ -400,6 +401,47 @@ impl Design {
     }
 }
 
+/// Sizes of material on the roll, (name, width, length) in mm.
+pub const ROLL_SIZES: [(&str, f64, f64); 4] = [
+    ("12 in × 3 ft", 304.8, 914.4),
+    ("12 in × 5 ft", 304.8, 1524.0),
+    ("12 in × 3 m", 304.8, gpgl::MAX_ROLL_MM),
+    ("13 in × 3 m", 330.2, gpgl::MAX_ROLL_MM),
+];
+
+/// The widest and longest material cut from the roll: as much as a Cameo 5 takes.
+pub fn roll_limits() -> (f64, f64) {
+    let width = gpgl::MODELS.iter().find(|m| m.name == "Cameo 5").map_or(304.8, |m| f64::from(m.width_tenth_mm) / 10.0);
+    (width, gpgl::MAX_ROLL_MM)
+}
+
+/// What the design's cut on: "mat", or "roll" when it's cut from the roll without one.
+pub fn word(design: &Design) -> &'static str {
+    if design.mat == Mat::None { "roll" } else { "mat" }
+}
+
+/// How far down the material the shapes shown reach: how much of the roll a cut uses.
+pub fn roll_used(design: &Design) -> f64 {
+    let shown: Vec<u64> = design.shapes.iter().filter(|s| !s.hidden).map(|s| s.id).collect();
+    design.bounds(&shown).map_or(0.0, |b| b.y1.max(0.0))
+}
+
+impl Design {
+    /// Cut on another mat, or from the roll. The material is cut down to fit a mat; off the
+    /// roll it's as wide as the cutter takes at most, and a yard of it to start with.
+    pub fn set_mat(&mut self, mat: Mat) {
+        if mat == Mat::None {
+            let (w, h) = roll_limits();
+            self.material.w = self.material.w.min(w);
+            self.material.h = self.material.h.max(ROLL_SIZES[0].2).min(h);
+        }
+        self.mat = mat;
+        let (w, h) = self.mat_size();
+        self.material.w = self.material.w.min(w);
+        self.material.h = self.material.h.min(h);
+    }
+}
+
 /// The library material mat `k` is cut from: its own, or else the design's.
 pub fn mat_material(design: &Design, mats: &[MatPlan], k: usize) -> Option<String> {
     mats.get(k).and_then(|p| p.material.clone()).or_else(|| design.cut_material.clone())
@@ -749,6 +791,34 @@ mod tests {
         assert_eq!(material_text(&d, &mats, 0, &own), "red material");
         assert_eq!(material_text(&d, &mats, 7, &own), "material");
         assert_eq!(find(&mats, b).map(|f| f.0), Some(1));
+    }
+
+    #[test]
+    fn a_roll_is_as_long_as_its_material() {
+        let mut d = Design { mat: Mat::None, material: Material { w: 304.8, h: 1524.0 }, ..Design::default() };
+        assert_eq!(roll_limits(), (330.2, 3000.0), "a Cameo 5's");
+        assert_eq!(word(&d), "roll");
+        assert_eq!(d.mat_size(), (304.8, 1524.0));
+        // Packed from the top of the material, using as little of the roll as can be.
+        let ids: Vec<u64> = (0..4).map(|i| square(&mut d, 100.0, 300.0 + 200.0 * f64::from(i), 100.0, BLUE)).collect();
+        let mats = layout(&d);
+        assert_eq!(mats.len(), 1);
+        let on = on_mat(&d, &mats, 0).unwrap();
+        let used = roll_used(&on);
+        assert!((used - (2.0 * 100.0 + 2.0 * GAP_MM)).abs() < 1e-6, "two rows of two: {used}");
+        tidy(&d, &mats);
+        // The job feeds the material out to the bottom of the cut, and is cut with no mat.
+        let job = crate::design::cut::job(&on, &gpgl::CutSettings::default()).unwrap().pop().unwrap().job;
+        assert_eq!(job.settings.mat, Mat::None);
+        let bottom = job.paths.iter().flatten().map(|p| p.1).fold(0.0, f64::max);
+        assert!(job.settings.feed_out_mm.is_some_and(|f| (f - bottom).abs() < 1e-9 && f >= used - 0.5));
+        // On a mat, it goes home as ever.
+        d.mat = Mat::Mat12x24;
+        d.material = Material { w: 304.8, h: 609.6 };
+        let on = on_mat(&d, &layout(&d), 0).unwrap();
+        assert_eq!(crate::design::cut::job(&on, &gpgl::CutSettings::default()).unwrap().pop().unwrap().job.settings.feed_out_mm, None);
+        assert_eq!(word(&d), "mat");
+        assert!(ids.iter().all(|id| on.get(*id).is_some()));
     }
 
     #[test]

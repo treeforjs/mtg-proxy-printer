@@ -493,8 +493,12 @@ pub fn run_stages_pausing<T: Transport>(
         }
         Ok(())
     })();
-    // Always lift the blade and park, whatever happened.
-    let homed = c.home();
+    // Always lift the blade and park, whatever happened; a cut from the roll that went well
+    // is fed out below the cut instead, to be cut off there.
+    let homed = match (&result, stages.last().and_then(|s| s.job.settings.feed_out_mm)) {
+        (Ok(()), Some(below)) => c.send(&gpgl::feed_out_commands(below)),
+        _ => c.home(),
+    };
     result?;
     homed?;
     progress(Progress::Finished);
@@ -542,6 +546,25 @@ mod tests {
         assert!(sent.ends_with("L0\x03\\0,0\x03M0,0\x03J0\x03FN0\x03TB50,0\x03"));
         assert!(matches!(events.first(), Some(Progress::Connected(i)) if i.tools == "AutoBlade in tool 1"));
         assert_eq!(events.last(), Some(&Progress::Finished));
+    }
+
+    #[test]
+    fn a_cut_from_the_roll_is_fed_out_below_the_cut() {
+        let settings = CutSettings { mat: gpgl::Mat::None, feed_out_mm: Some(812.5), ..CutSettings::default() };
+        let job = CutJob { paths: vec![vec![(10.0, 10.0), (100.0, 812.5)]], marks: None, settings };
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(DryRunTransport::new()));
+        run_job(Recorder(shared.clone()), &job, &AtomicBool::new(false), |_| {}).unwrap();
+        let sent = String::from_utf8_lossy(&shared.lock().unwrap().sent).into_owned();
+        // No mat, the material as long as a Cameo 5 feeds and as wide as it takes.
+        assert!(sent.contains("TG0\x03FN0\x03TB50,0\x03\\0,0\x03Z60000,6604\x03"), "{sent:?}");
+        assert!(sent.contains("\x03M200,200\x03D16250,2000\x03"));
+        assert!(sent.ends_with("M16250,0\x03SO0\x03"), "fed out, not home: {sent:?}");
+        assert!(!sent.contains("M0,0"));
+        // Stopped part way, it goes home as ever.
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(DryRunTransport::new()));
+        run_job(Recorder(shared.clone()), &job, &AtomicBool::new(true), |_| {}).unwrap_err();
+        let sent = String::from_utf8_lossy(&shared.lock().unwrap().sent).into_owned();
+        assert!(sent.ends_with("M0,0\x03J0\x03FN0\x03TB50,0\x03") && !sent.contains("SO0"));
     }
 
     #[test]

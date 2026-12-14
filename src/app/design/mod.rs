@@ -267,7 +267,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     doc.view.selection.retain(|id| design.get(*id).is_some_and(|s| !s.hidden));
     let (mat_w, mat_h) = design.mat_size();
     if doc.view.zoom <= 0.0 || doc.view.fit_next {
+        // A roll is fitted by its top: the rest of a long one is scrolled to.
         let (fit_w, fit_h) = layout::extent(&design);
+        let fit_h = if design.mat == crate::cutter::gpgl::Mat::None { fit_h.min(2.0 * fit_w) } else { fit_h };
         fit(&mut doc.view, draw, fit_w, fit_h);
         doc.view.fit_next = false;
     }
@@ -287,7 +289,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     // The mat, its grid and the material on it.
     let painter = ui.painter().with_clip_rect(draw);
     let mat = Rect::from_min_max(m.pos((0.0, 0.0)), m.pos((mat_w, mat_h)));
-    let border = m.len(MAT_BORDER_MM);
+    // From the roll there's no mat: the material is all there is.
+    let border = if design.mat == crate::cutter::gpgl::Mat::None { 1.0 } else { m.len(MAT_BORDER_MM) };
     painter.rect(mat.expand(border), CornerRadius::same(6), MAT, Stroke::new(1.0, MAT_EDGE), StrokeKind::Inside);
     let material = Rect::from_min_max(m.pos((0.0, 0.0)), m.pos((design.material.w.min(mat_w), design.material.h.min(mat_h))));
     painter.rect_filled(material, 0.0, MATERIAL);
@@ -307,6 +310,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         picture::cut_step_marks(&painter, &design, m, t);
         let (pieces, start) = layout::cut_preview(ui, doc, &design);
         cut_order(&painter, &pieces, start, m, t);
+        if !design.tiling.on {
+            roll_used_line(&painter, &design, crate::design::mats::roll_used(&design), m, t);
+        }
         rulers(ui, area, draw, m, &design, t);
         return commands;
     }
@@ -785,6 +791,19 @@ fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, resp: &
 /// What the cutter will do: each cut in the accent colour with its number in the order, and
 /// the moves between them dashed. Each step starts from `start`, where the tool goes home
 /// after the step before.
+/// How much of the roll a cut from it uses, as a dashed line across the material at the
+/// bottom of the cut: the material is fed out to there at the end, to be cut off.
+fn roll_used_line(painter: &egui::Painter, design: &Design, used: f64, m: Mapping, t: &Tokens) {
+    if design.mat != crate::cutter::gpgl::Mat::None || used <= 0.0 {
+        return;
+    }
+    let y = m.pos((0.0, used)).y;
+    let (x0, x1) = (m.pos((0.0, 0.0)).x, m.pos((design.mat_size().0, 0.0)).x);
+    painter.extend(egui::Shape::dashed_line(&[pos2(x0, y), pos2(x1, y)], Stroke::new(1.0, t.text_muted), 6.0, 4.0));
+    let text = format!("{} of the roll", crate::design::length_text(used, design.inches));
+    painter.text(pos2(x1 - space::XS, y + space::XS), Align2::RIGHT_TOP, text, craft_ui::fonts::regular(type_size::SMALL), t.text_muted);
+}
+
 fn cut_order(painter: &egui::Painter, pieces: &[crate::design::cut::Piece], start: Point, m: Mapping, t: &Tokens) {
     let travel = Stroke::new(1.0, t.text_muted.gamma_multiply(0.6));
     let numbered = pieces.len() <= 99;

@@ -1600,6 +1600,8 @@ impl App {
         let mut instructions = Vec::new();
         // The mat being cut, when the design is cut on a mat for each colour.
         let mut mat = None;
+        // A design cut from the roll, with no mat: fed out at the end, to be cut off.
+        let roll = kind == CutKind::Design && self.doc().and_then(|d| d.design()).is_some_and(|d| d.mat == crate::cutter::gpgl::Mat::None);
         let (doc, sheet, stages): (u64, Option<usize>, Build) = match kind {
             CutKind::Calibration | CutKind::Test => {
                 let l = match self.calibration_layout() {
@@ -1693,6 +1695,7 @@ impl App {
                         ),
                         CutKind::Design if !printed => match &mat {
                             Some(m) => (m.status.as_str(), m.load.as_str()),
+                            None if roll => ("Load the roll", "Load the material from the roll, with no mat: square against the guide."),
                             None => ("Load the mat with the material", "Load the mat with the material in its top-left corner, against the guide."),
                         },
                         CutKind::Texture | CutKind::FoilCards if foil == crate::texture::Foil::Sticker => (
@@ -1747,6 +1750,9 @@ impl App {
                 CutKind::Design => match (mat, tile) {
                     (Some(cut), _) => Msg::MatCut { doc, cut: Box::new(cut) },
                     (None, Some((tile, _))) => Msg::TileCut { doc, tile },
+                    (None, None) if roll => {
+                        Msg::Saved { message: "Design cut. Cut it off the roll below the cut, and peel the pieces off.".into() }
+                    }
                     (None, None) => Msg::Saved { message: "Design cut. Unload the mat and peel the pieces off.".into() },
                 },
                 CutKind::Reference => {
@@ -2277,7 +2283,12 @@ impl App {
                     let (w, h) = design.mat_size();
                     let parts = [
                         if n == 1 { "1 shape".to_owned() } else { format!("{n} shapes") },
-                        format!("{} × {} mat", crate::design::length_text(w, design.inches), crate::design::length_text(h, design.inches)),
+                        format!(
+                            "{} × {} {}",
+                            crate::design::length_text(w, design.inches),
+                            crate::design::length_text(h, design.inches),
+                            crate::design::mats::word(design)
+                        ),
                         format!("Zoom {:.0}%", d.view.zoom_percent()),
                     ];
                     ui.label(small(&parts.join("   ·   "), t.text_muted));

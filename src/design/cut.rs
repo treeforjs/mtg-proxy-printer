@@ -6,7 +6,7 @@
 use super::geom::{self, Bounds, Point, Poly};
 use super::{Design, Kind, Op};
 use crate::cutpaths::{self, Path};
-use crate::cutter::gpgl::CutSettings;
+use crate::cutter::gpgl::{CutSettings, Mat};
 use crate::cutter::tools::ToolKind;
 use crate::cutter::{CutJob, Stage};
 
@@ -249,6 +249,11 @@ pub fn check(design: &Design) -> Result<(), String> {
     for p in &pieces {
         if p.poly.pts.iter().any(|&q| !mat.contains(q)) {
             let name = design.get(p.shape).map_or("A shape", |s| s.name.as_str());
+            if design.mat == Mat::None {
+                return Err(format!(
+                    "{name} is partly off the material, and from the roll there's no mat around it. Move it onto the material, make the material longer, or cut the design in tiles (under Mat)."
+                ));
+            }
             return Err(format!(
                 "{name} is partly off the mat, where the blade can't reach. Move it onto the mat to cut it, or cut the design in tiles (under Mat)."
             ));
@@ -279,6 +284,8 @@ pub fn job(design: &Design, settings: &CutSettings) -> Result<Vec<Stage>, String
 }
 
 /// A stage for each step, its pieces already in order, done with the tools `blade` says.
+/// From the roll, the last stage feeds the material out below everything cut, to be cut off
+/// there.
 pub fn stages(steps: Vec<(Step, Vec<Piece>)>, blade: &CutSettings) -> Result<Vec<Stage>, String> {
     // Both holders are used in the one job, so there's no swapping one tool for another: what's
     // in them has to do every step.
@@ -296,14 +303,21 @@ pub fn stages(steps: Vec<(Step, Vec<Piece>)>, blade: &CutSettings) -> Result<Vec
             blade.tools.cutter.name()
         ));
     }
-    Ok(steps
+    let mut stages: Vec<Stage> = steps
         .into_iter()
         .map(|(step, pieces)| {
             let settings = step.settings(blade);
             let paths = paths(&pieces, settings.overcut_mm, settings.passes);
             Stage { job: CutJob { paths, marks: None, settings }, doing: step.doing().to_owned(), tool: step.tool(blade) }
         })
-        .collect())
+        .collect();
+    if blade.mat == Mat::None {
+        let bottom = stages.iter().flat_map(|s| s.job.paths.iter().flatten()).map(|p| p.1).fold(0.0, f64::max);
+        if let Some(last) = stages.last_mut() {
+            last.job.settings.feed_out_mm = Some(bottom);
+        }
+    }
+    Ok(stages)
 }
 
 #[cfg(test)]
@@ -371,6 +385,11 @@ mod tests {
         assert_eq!(off_material(&d), vec![id]);
         d.get_mut(id).unwrap().hidden = true;
         assert!(check(&d).is_err() && off_material(&d).is_empty());
+        // From the roll, the material is all there is.
+        d.get_mut(id).unwrap().hidden = false;
+        d.mat = crate::cutter::gpgl::Mat::None;
+        let err = check(&d).unwrap_err();
+        assert!(err.contains("Circle is partly off the material"), "{err}");
     }
 
     #[test]
@@ -471,6 +490,28 @@ mod tests {
             events.iter().filter_map(|e| if let Progress::Stage { doing, .. } = e { Some(doing.as_str()) } else { None }).collect();
         assert_eq!(doing, ["Scoring the folds", "Cutting"]);
         assert_eq!(events.last(), Some(&Progress::Finished));
+    }
+
+    #[test]
+    fn from_the_roll_the_last_stage_feeds_the_material_out() {
+        use crate::cutter::{DryRunTransport, run_stages};
+        let mut d = Design { mat: Mat::None, material: crate::design::Material { w: 304.8, h: 914.4 }, ..Design::default() };
+        shape(&mut d, Kind::Rect { w: 100.0, h: 60.0, corner: 0.0 }, (60.0, 40.0));
+        // The fold reaches further down than the cut: the material is fed out below both.
+        d.add(Shape { op: Op::Score, ..Shape::new(Kind::Line { length: 100.0 }, (60.0, 90.0)) });
+        let stages = job(&d, &CutSettings::default()).unwrap();
+        assert_eq!(stages.len(), 2);
+        assert_eq!(stages[0].job.settings.feed_out_mm, None, "scoring ends at home, ready for the cut");
+        assert_eq!(stages[1].job.settings.feed_out_mm, Some(90.0));
+        let mut t = DryRunTransport::for_stages(&stages);
+        run_stages(&mut t, &stages, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap();
+        let sent = String::from_utf8_lossy(&t.sent).into_owned();
+        assert_eq!(sent.matches("TG0").count(), 2, "no mat for either");
+        assert_eq!(sent.matches("L0\u{3}\\0,0\u{3}M0,0\u{3}J0").count(), 1, "home between the stages only");
+        assert!(sent.ends_with("\u{5}M1800,0\u{3}SO0\u{3}"), "fed out below the fold, once the cut is done: {sent:?}");
+        // On a mat, every stage goes home.
+        d.mat = Mat::Mat12x12;
+        assert!(job(&d, &CutSettings::default()).unwrap().iter().all(|s| s.job.settings.feed_out_mm.is_none()));
     }
 
     #[test]

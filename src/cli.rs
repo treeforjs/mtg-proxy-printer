@@ -97,15 +97,16 @@ Usage:
                                       off a sticky note over the card beside a mark
   magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
                     [--material NAME]
-                                      Cut a design, from the mat's top-left corner, or
-                                      where it printed when it has printed shapes; one
-                                      cut in tiles a tile at a time (the first with
-                                      something on it, unless --tile says). It says
-                                      first what goes in each tool holder
+                                      Cut a design, from the mat's top-left corner (or
+                                      the roll's), or where it printed when it has
+                                      printed shapes; one cut in tiles a tile at a time
+                                      (the first with something on it, unless --tile
+                                      says). It says first what goes in each tool holder
   magiccraft cut DESIGN.mcdesign --mat N [--dry-run] [--svg OUT.svg] [--material NAME]
                                       Cut one mat of a design cut on a mat for each
                                       colour, laid out as the Cut step shows them (mats
-                                      count from 1)
+                                      count from 1, and so do rolls when it's cut from
+                                      the roll)
   magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg] [--material NAME]
                                       Cut a drawing's outlines: an SVG where its page
                                       puts them (in the middle when they're off the mat),
@@ -458,7 +459,8 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 let on_mat = match &mat {
                     Some((plans, k)) if !plans.is_empty() => {
                         let what = crate::design::mats::material_text(whole, plans, *k, &settings.materials);
-                        eprintln!("Mat {} of {}: load the {what}.", k + 1, plans.len());
+                        let title = if whole.mat == cutter::gpgl::Mat::None { "Roll" } else { "Mat" };
+                        eprintln!("{title} {} of {}: load the {what}.", k + 1, plans.len());
                         crate::design::mats::on_mat(whole, plans, *k)
                     }
                     _ => None,
@@ -490,6 +492,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                     );
                 } else if marks.is_some() {
                     eprintln!("{what} where they printed, once the cutter has found the registration marks.");
+                } else if design.mat == cutter::gpgl::Mat::None {
+                    let used = crate::design::length_text(crate::design::mats::roll_used(design), design.inches);
+                    eprintln!("{what} from the roll, from its top-left corner, using {used} of it.");
                 } else {
                     eprintln!("{what} on the {}, from its top-left corner.", design.mat.label());
                 }
@@ -1194,6 +1199,7 @@ fn run_on_cutter(stages: &[cutter::Stage], dry_run: bool, pressing: Option<Press
     let cancel = AtomicBool::new(false);
     let go_on = AtomicBool::new(false);
     let blank = stages.iter().all(|s| s.job.marks.is_none());
+    let roll = stages.last().is_some_and(|s| s.job.settings.feed_out_mm.is_some());
     let report = |p: Progress| match (p, pressing) {
         (Progress::MarksFound, _) => {
             eprintln!("Marks found. Peel off the sticky note, then press Enter to go on.");
@@ -1219,7 +1225,7 @@ fn run_on_cutter(stages: &[cutter::Stage], dry_run: bool, pressing: Option<Press
         (Progress::Finished, Some(Pressing::FoilCards)) => {
             eprintln!("Done. Print the sheet on clear sticker paper, cut it, and stick each card on its foil card.")
         }
-        (p, _) => report_cut(p, blank),
+        (p, _) => report_cut(p, blank, roll),
     };
     let result = if dry_run {
         let mut t = DryRunTransport::for_stages(stages);
@@ -1235,11 +1241,13 @@ fn run_on_cutter(stages: &[cutter::Stage], dry_run: bool, pressing: Option<Press
 }
 
 /// A cut's progress, on the terminal. `blank`: cut from the corner of blank material.
-fn report_cut(p: Progress, blank: bool) {
+/// `roll`: cut from the roll, with no mat.
+fn report_cut(p: Progress, blank: bool, roll: bool) {
     match p {
         Progress::Connected(i) => {
             eprintln!("Connected to {} ({}), firmware {}. {}", i.model, i.connection, i.firmware, i.tools);
         }
+        Progress::LoadMedia if roll => eprintln!("Load the material from the roll, with no mat, square against the guide."),
         Progress::LoadMedia if blank => {
             eprintln!("Load the mat with the material in the top-left corner: blank paper, card stock or vinyl (nothing needs to be printed).")
         }
@@ -1248,6 +1256,7 @@ fn report_cut(p: Progress, blank: bool) {
         Progress::Registering => eprintln!("Reading the registration marks..."),
         Progress::MarksFound => {}
         Progress::Cutting(done, total) => eprintln!("Cutting {}%", (done * 100).checked_div(total).unwrap_or(100)),
+        Progress::Finished if roll => eprintln!("Done. Cut the material off the roll below the cut."),
         Progress::Finished => eprintln!("Done. Unload the mat."),
     }
 }
@@ -1593,6 +1602,18 @@ mod tests {
         assert!(std::fs::read_to_string(&svg).unwrap().contains("<path d=\"M"));
         assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--tile", "1", "--dry-run"])), 1, "nothing on tile 1");
         assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--tile", "one", "--dry-run"])), 1);
+        // From the roll, a metre long is no trouble.
+        if let Some(d) = &mut p.design {
+            d.tiling.on = false;
+            d.shapes.truncate(1);
+            d.set_mat(cutter::gpgl::Mat::None);
+            d.material.h = 1524.0;
+            d.shapes[0].set_size(250.0, 1000.0);
+            (d.shapes[0].x, d.shapes[0].y) = (150.0, 520.0);
+        }
+        p.save(&file).unwrap();
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run", "--svg", svg.to_str().unwrap()])), 0);
+        assert!(std::fs::read_to_string(&svg).unwrap().contains("height=\"1524"), "the page is as long as the roll");
         // A drawing cuts as it is.
         let drawing = dir.join("box.svg");
         std::fs::write(&drawing, r#"<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50"><rect x="5" y="5" width="40" height="40"/></svg>"#).unwrap();
