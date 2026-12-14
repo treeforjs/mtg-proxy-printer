@@ -9,7 +9,7 @@ use tiny_skia::{BlendMode, Paint, Pixmap, Transform};
 
 use super::geom::{self, Bounds, Point, Poly};
 use super::render::{self, Placement};
-use super::{Design, MM_PER_INCH, Shape, cut, mirror, sticker};
+use super::{Design, Kind, MM_PER_INCH, Shape, cut, mirror, sticker};
 use crate::cutpaths;
 use crate::cutter::Stage;
 use crate::cutter::gpgl::CutSettings;
@@ -54,9 +54,10 @@ fn bounds_of(r: &Rect) -> Bounds {
     Bounds::new(r.x, r.y, r.x2(), r.y2())
 }
 
-/// The shapes that print: shown, with an inside to fill, and set to print.
+/// The shapes that print: shown, with an inside to fill, and set to print; and pictures,
+/// which are never cut.
 pub fn printed(design: &Design) -> impl Iterator<Item = &Shape> {
-    design.shapes.iter().filter(|s| s.print && !s.hidden && s.is_closed())
+    design.shapes.iter().filter(|s| !s.hidden && ((s.print && s.is_closed()) || matches!(s.kind, Kind::Image(_))))
 }
 
 /// Whether anything in the design prints, so it's printed before it's cut.

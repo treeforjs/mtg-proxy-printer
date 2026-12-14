@@ -219,7 +219,9 @@ impl Design {
     /// on its own, or each shape when they're all in one group.
     fn operands(&self, ids: &[u64]) -> Vec<Vec<u64>> {
         let all = self.with_groups(ids);
-        let filled: Vec<u64> = self.shapes.iter().filter(|s| all.contains(&s.id) && !area(s).is_empty()).map(|s| s.id).collect();
+        // A picture prints as it is: it isn't one of the shapes combined.
+        let filled: Vec<u64> =
+            self.shapes.iter().filter(|s| all.contains(&s.id) && !matches!(s.kind, Kind::Image(_)) && !area(s).is_empty()).map(|s| s.id).collect();
         let units = self.units(&filled);
         if units.len() >= 2 { units } else { filled.into_iter().map(|id| vec![id]).collect() }
     }
@@ -340,7 +342,8 @@ impl Design {
     pub fn slice(&mut self, ids: &[u64]) -> Result<Vec<u64>, String> {
         let all = self.with_groups(ids);
         let filled = self.operands(ids);
-        let lines: Vec<u64> = all.iter().copied().filter(|id| !filled.iter().flatten().any(|f| f == id)).collect();
+        let picture = |id: &u64| self.get(*id).is_some_and(|s| matches!(s.kind, Kind::Image(_)));
+        let lines: Vec<u64> = all.iter().copied().filter(|id| !picture(id) && !filled.iter().flatten().any(|f| f == id)).collect();
         match (filled.as_slice(), lines.is_empty()) {
             ([a, b], true) => self.slice_two(a, b),
             ([a], false) => self.slice_by_lines(a, &lines),
@@ -459,6 +462,25 @@ mod tests {
         assert!(near(size(&difference(&aa, &ba)), 200.0, 1e-6));
         assert!(near(size(&exclusion(&[aa.clone(), ba.clone()])), 400.0, 1e-6));
         assert!(difference(&aa, &aa).is_empty() && union(&[]).is_empty());
+    }
+
+    #[test]
+    fn pictures_print_and_are_never_combined_or_cut() {
+        use crate::design::picture::{self, Picture};
+        let img = image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 0, 0, 255]));
+        let p = Picture::from_bytes(picture::tests::png(&img, Some(crate::design::MM_PER_INCH))).unwrap();
+        let mut d = Design { material: crate::design::Material { w: 215.9, h: 279.4 }, ..Design::default() };
+        let pic = d.add(Shape::new(Kind::Image(p), (100.0, 100.0)));
+        assert!(crate::design::print::prints(&d), "a picture prints without being asked to");
+        assert!(crate::design::cut::pieces(&d).is_empty(), "and isn't cut");
+        let (a, b) = (square(&mut d, 100.0, 100.0, 20.0), square(&mut d, 110.0, 100.0, 20.0));
+        let welded = d.combine(&[pic, a, b], Combine::Weld).unwrap();
+        assert!(matches!(d.get(pic).unwrap().kind, Kind::Image(_)), "the picture is left as it is");
+        let w = d.get(welded).unwrap().bounds().unwrap();
+        assert!((w.w() - 30.0).abs() < 1e-6, "only the squares welded: {w:?}");
+        // Bent, its outline stays as it's drawn.
+        d.get_mut(pic).unwrap().warp = Some(crate::design::warp::Warp::default());
+        assert_eq!(d.get(pic).unwrap().outline(), crate::design::geom::rect(40.0, 20.0, 0.0));
     }
 
     #[test]

@@ -102,7 +102,11 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.add_heart", "Add a heart", "Design › Shapes", Some("heart")), "love valentine shape"),
     kw(cmd("design.add_line", "Add a line", "Design › Shapes", Some("minus")), "score fold straight"),
     kw(cmd("design.add_text", "Add text", "Design", Some("type")), "words letters font type write"),
-    kw(cmd("design.import", "Import an SVG or DXF…", "Design", Some("file-up")), "open outline vector cut file inkscape illustrator cad"),
+    kw(
+        cmd("design.import", "Import a drawing or picture…", "Design", Some("file-up")),
+        "open outline vector cut file svg dxf inkscape illustrator cad png jpg jpeg photo image picture",
+    ),
+    kw(cmd("design.trace", "Trace the picture", "Design › Pictures", Some("spline")), "outline cut round contour print then cut vector"),
     kw(cmd("design.text_to_letters", "Turn text into letters", "Design › Text", Some("ungroup")), "split separate characters"),
     kw(cmd("design.text_to_shape", "Turn text into a shape", "Design › Text", Some("spline")), "outline convert path"),
     kw(cmd("design.weld", "Weld", "Design › Combine", Some("merge")), "join fuse union merge outline overlap cricut silhouette"),

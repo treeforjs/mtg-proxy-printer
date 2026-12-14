@@ -26,6 +26,14 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   place on the page, text included; DXFs keep their units and layers, and loose
   lines and arcs that meet are joined into whole outlines. `cut DRAWING.svg` (or
   `.dxf`) cuts one straight from the command line.
+- **Pictures**, PNG and JPG, come into a design the same ways, at the size their
+  pixels per inch give them (smaller if they wouldn't fit on the material), and are
+  kept inside the design file. Their background can be taken out, either the colour
+  round the edges or one colour everywhere, with a tolerance, and brought back
+  again. **Trace a cut outline** finds outlines round a picture's dark parts, a
+  colour or its shape, with detail, smoothing and outer edge only, previewed in pink
+  on the mat before the outline is made. Pictures print rather than cut; the Cut
+  step shows them dashed.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

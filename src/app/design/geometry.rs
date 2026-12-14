@@ -102,9 +102,12 @@ impl App {
 /// The inspector's sections for changing the selection's outline and making new outlines
 /// from it.
 pub(super) fn sections(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens, pending: &mut Vec<String>) {
-    warp::section(ui, doc, design, sel, now, t);
-    contour::section(ui, doc, design, sel, now, t);
-    combine_section(ui, design, sel, t, pending);
+    // A picture can't be bent, have parts left out or be combined: only outlined.
+    if !sel.iter().all(|i| design.get(*i).is_some_and(|s| matches!(s.kind, crate::design::Kind::Image(_)))) {
+        warp::section(ui, doc, design, sel, now, t);
+        contour::section(ui, doc, design, sel, now, t);
+        combine_section(ui, design, sel, t, pending);
+    }
     offset_section(ui, design, sel, t, pending);
 }
 

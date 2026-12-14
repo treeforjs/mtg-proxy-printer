@@ -4,7 +4,7 @@
 //! loop. Perforations are cut in their dashes.
 
 use super::geom::{self, Bounds, Point, Poly};
-use super::{Design, Op};
+use super::{Design, Kind, Op};
 use crate::cutpaths::{self, Path};
 use crate::cutter::gpgl::CutSettings;
 use crate::cutter::tools::ToolKind;
@@ -92,12 +92,14 @@ fn pieces_where(design: &Design, keep: impl Fn(Op) -> bool) -> Vec<Piece> {
     design
         .shapes
         .iter()
-        .filter(|s| !s.hidden && keep(s.op))
+        // Pictures print; they're never cut.
+        .filter(|s| !s.hidden && keep(s.op) && !matches!(s.kind, Kind::Image(_)))
         .flat_map(|s| s.polys().into_iter().filter(|p| p.pts.len() >= 2).map(move |poly| Piece { poly, shape: s.id, op: s.op }))
         .collect()
 }
 
-/// The outlines of the shapes shown that are cut, in drawing order.
+/// The outlines of the shapes shown that are cut, in drawing order. Pictures print rather
+/// than cut.
 pub fn pieces(design: &Design) -> Vec<Piece> {
     pieces_where(design, Op::cuts)
 }
@@ -237,6 +239,9 @@ pub fn paths(pieces: &[Piece], overcut: f64, passes: u32) -> Vec<Path> {
 pub fn check(design: &Design) -> Result<(), String> {
     let pieces = all_pieces(design);
     if pieces.is_empty() {
+        if design.shapes.iter().any(|s| !s.hidden && matches!(s.kind, Kind::Image(_))) {
+            return Err("There's nothing to cut: pictures print rather than cut. Trace one to cut round it.".into());
+        }
         return Err("There's nothing to cut: add a shape, or show the hidden ones.".into());
     }
     let (w, h) = design.mat_size();
@@ -366,6 +371,19 @@ mod tests {
         assert_eq!(off_material(&d), vec![id]);
         d.get_mut(id).unwrap().hidden = true;
         assert!(check(&d).is_err() && off_material(&d).is_empty());
+    }
+
+    #[test]
+    fn pictures_print_rather_than_cut() {
+        use crate::design::picture::{self, Picture};
+        let img = image::RgbaImage::from_pixel(20, 20, image::Rgba([0, 0, 0, 255]));
+        let mut d = Design::default();
+        let id = d.add(picture::shape(Picture::from_bytes(picture::tests::png(&img, None)).unwrap(), "Photo"));
+        d.get_mut(id).unwrap().x = 50.0;
+        assert!(pieces(&d).is_empty());
+        assert!(check(&d).unwrap_err().contains("pictures print rather than cut"));
+        let outline = d.trace_picture(id).unwrap();
+        assert_eq!(pieces(&d).iter().map(|p| p.shape).collect::<Vec<_>>(), vec![outline]);
     }
 
     #[test]

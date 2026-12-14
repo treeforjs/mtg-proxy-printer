@@ -675,6 +675,24 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   ellipses, splines and blocks. Lines and arcs that meet end to end are joined into
   whole outlines, so they cut as shapes rather than as loose pieces. Outlines that
   don't close are cut as lines.
+- **Add pictures**, PNG or JPG, the same ways: the import button, dropping them on
+  the window while designing, or opening them with MagicCraft. A picture comes in at
+  the size its pixels per inch give it (150 to the inch when it doesn't say), made
+  smaller if it wouldn't fit on the material, and the inspector warns when it's so
+  big it may print blurry. It's kept inside the design file, so the design doesn't
+  need the picture beside it. **Background** takes the background out: **Edges**
+  clears the colour round the picture's edges, as far in as it reaches, and
+  **Colour** clears one colour wherever it is (one of the picture's own, or any
+  other), each with a tolerance for colours close to it. The picture itself is kept
+  as it was, so the background can always be brought back.
+- **Trace a cut outline** round a picture: round its dark parts (darker than a
+  lightness you choose), round a colour, or round its shape once the background is
+  out. **Detail** keeps smaller specks and follows the picture more closely,
+  **Smoothing** rounds the outline into curves while keeping its sharpest corners,
+  and **Outer edge only** leaves out holes. The outline shows in pink on the mat as
+  you go; **Make the cut outline** adds it as a shape just behind the picture,
+  grouped with it. Pictures print rather than cut, so the Cut step shows them dashed
+  and marked "Printed, not cut".
 - **Select** by clicking, Shift-click to add to the selection, or drag a box over
   shapes. Drag to move. Drag a corner to size (hold Shift to stretch freely), a side
   to stretch one way, and the round handle above to turn (Shift turns in steps of
@@ -1007,8 +1025,8 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | What | Where |
 | --- | --- |
 | Projects | `*.mtgproxy` (JSON). Images beside the project are stored as relative paths |
-| Designs | `*.mcdesign` (JSON, a project with a design in it) |
-| Drawings to import into designs | `*.svg`, `*.dxf` (ASCII) |
+| Designs | `*.mcdesign` (JSON, a project with a design in it, pictures kept inside it) |
+| Drawings and pictures to import into designs | `*.svg`, `*.dxf` (ASCII), `*.png`, `*.jpg` |
 | Settings | `~/.config/magiccraft/settings.json` |
 | Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |
 | Scans made in the app | `~/.local/share/magiccraft/scans/` |

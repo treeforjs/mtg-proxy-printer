@@ -13,6 +13,7 @@ pub mod nest;
 pub mod offset;
 pub mod ops;
 pub mod pattern;
+pub mod picture;
 pub mod print;
 pub mod render;
 pub mod rhinestone;
@@ -27,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cutter::gpgl::Mat;
 use geom::{Affine, Bounds, El, Point, Poly};
+use picture::Picture;
 use text::Text;
 
 /// The extension a design is saved with. It's a project like any other inside.
@@ -103,6 +105,8 @@ pub enum Kind {
     },
     /// Words in a font.
     Text(Text),
+    /// A photo or drawing, to print rather than cut.
+    Image(Picture),
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -125,6 +129,7 @@ impl Kind {
             Kind::Line { length } => vec![El::Move((-length / 2.0, 0.0)), El::Line((length / 2.0, 0.0))],
             Kind::Path { d } => d.clone(),
             Kind::Text(t) => t.laid().outline(),
+            Kind::Image(p) => geom::rect(p.w, p.h, 0.0),
         }
     }
 
@@ -137,6 +142,7 @@ impl Kind {
             Kind::Line { length } => (*length, 0.0),
             Kind::Path { d } => Bounds::of_polys(&geom::flatten(d, geom::TOLERANCE_MM)).map_or((0.0, 0.0), |b| (b.w(), b.h())),
             Kind::Text(t) => t.laid().size,
+            Kind::Image(p) => (p.w, p.h),
         }
     }
 
@@ -163,6 +169,7 @@ impl Kind {
             Kind::Line { .. } => "Line",
             Kind::Path { .. } => "Shape",
             Kind::Text(_) => "Text",
+            Kind::Image(_) => "Picture",
         }
     }
 }
@@ -331,7 +338,9 @@ impl Shape {
 
     /// The outline before it's moved, turned or stretched, warped, every piece of it.
     pub fn full_outline(&self) -> Vec<El> {
-        warp::warped(self.kind.outline(), self.warp.as_ref())
+        // A picture is drawn as it is, so its outline isn't bent either.
+        let warp = if matches!(self.kind, Kind::Image(_)) { None } else { self.warp.as_ref() };
+        warp::warped(self.kind.outline(), warp)
     }
 
     /// The outline that's drawn and cut, before it's moved, turned or stretched: without the
@@ -378,6 +387,7 @@ impl Shape {
                 | Kind::Star { w: kw, h: kh, .. }
                 | Kind::Heart { w: kw, h: kh } => (*kw, *kh) = (w, h),
                 Kind::Line { length } => *length = w,
+                Kind::Image(p) => (p.w, p.h) = (w, h),
                 Kind::Path { .. } | Kind::Text(_) => {}
             }
             self.sx = self.sx.signum();
@@ -929,6 +939,12 @@ impl Design {
     /// Add imported shapes, grouped. They stay where the file put them if that's on the
     /// material; otherwise they go in its middle. Returns their ids.
     pub fn import(&mut self, mut shapes: Vec<Shape>, keep_place: bool) -> Vec<u64> {
+        // Pictures too big for the material shrink to fit it.
+        for s in &mut shapes {
+            if let Kind::Image(p) = &mut s.kind {
+                p.fit_within(self.material.w, self.material.h);
+            }
+        }
         let Some(b) = geom::union_all(shapes.iter().filter_map(Shape::bounds)) else { return Vec::new() };
         let on_material = Bounds::new(0.0, 0.0, self.material.w, self.material.h).expand(0.01).contains_bounds(&b);
         if !(keep_place && on_material) {

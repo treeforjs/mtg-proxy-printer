@@ -22,7 +22,7 @@ Ticked off as each one is done:
 - [ ] Shapes, and a starter library of them
 - [x] Text in any installed font, with letter and line spacing, and curved text
 - [x] SVG and DXF import
-- [ ] Pictures (PNG and JPG), with background removal and image trace
+- [x] Pictures (PNG and JPG), with background removal and image trace
 - [x] Weld, slice, unite, subtract, intersect and exclude
 - [x] Offset
 - [x] Contour: leave out parts of a shape's outline

@@ -8,6 +8,7 @@ mod panel;
 pub(super) mod print;
 
 pub(in crate::app) use ops::tools_section;
+mod picture;
 
 use egui::{Align2, Color32, CornerRadius, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -60,6 +61,9 @@ pub struct View {
     pub edit_text: bool,
     /// The tile to cut next, by number; 0 for the first with something to cut.
     pub tile: usize,
+    /// The selected picture's Trace section is open, so its trace is shown on the mat.
+    trace_open: bool,
+    trace: Option<picture::TracePreview>,
 }
 
 impl View {
@@ -288,12 +292,14 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     layout::tile_grid(ui, &painter, doc, &design, m, cut_step, t);
     print::overlay(&painter, &doc.project, &design, m);
     if cut_step {
+        picture::cut_step_marks(&painter, &design, m, t);
         let (pieces, start) = layout::cut_preview(ui, doc, &design);
         cut_order(&painter, &pieces, start, m, t);
         rulers(ui, area, draw, m, &design, t);
         return commands;
     }
     overlay(ui, &painter, doc, &shown, &resp, m, t);
+    picture::trace_preview(&painter, doc, &shown, m);
 
     rulers(ui, area, draw, m, &design, t);
     if design.shapes.is_empty() {
@@ -915,7 +921,7 @@ fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, commands: &mut Commands) {
                     }
                 }
             });
-            if craft_ui::icon_button(ui, "file-up", &Tip::new("Import an SVG or DXF"), false).clicked() {
+            if craft_ui::icon_button(ui, "file-up", &Tip::new("Import an SVG, DXF or picture"), false).clicked() {
                 commands.push("design.import".into());
             }
             ui.add_space(space::MD);

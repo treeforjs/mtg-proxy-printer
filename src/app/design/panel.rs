@@ -97,6 +97,7 @@ impl App {
             "design.nest" => {
                 !self.jobs.is_running(super::layout::NEST_JOB) && design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked))
             }
+            "design.trace" => design.is_some_and(|d| super::picture::selected_picture(d, sel).is_some()),
             "view.fit" | "view.zoom_in" | "view.zoom_out" | "design.snap" | "design.units" => design.is_some(),
             _ if id.starts_with("design.add_") => true,
             _ if id.starts_with("design.") => !sel.is_empty(),
@@ -123,12 +124,19 @@ impl App {
             self.mode = Mode::Cards;
             let Some(doc) = self.doc().map(|d| d.id) else { return true };
             self.jobs.dialog(ctx, DialogPurpose::ImportOutlines { doc }, || {
+                let all: Vec<&str> = crate::design::import::EXTENSIONS.iter().chain(&crate::design::picture::EXTENSIONS).copied().collect();
                 rfd::FileDialog::new()
-                    .set_title("Import outlines")
+                    .set_title("Import a drawing or picture")
+                    .add_filter("Drawings and pictures", &all)
                     .add_filter("SVG and DXF", &crate::design::import::EXTENSIONS)
+                    .add_filter("PNG and JPG pictures", &crate::design::picture::EXTENSIONS)
                     .pick_files()
                     .unwrap_or_default()
             });
+            return true;
+        }
+        if id == "design.trace" {
+            self.trace_selected(now);
             return true;
         }
         let new_kind = match id {
@@ -222,13 +230,14 @@ impl App {
             }
         };
         let Some(d) = self.doc_by_id(doc).filter(|d| d.project.is_design()) else { return };
+        let picture = imported.shapes.iter().all(|s| matches!(s.kind, Kind::Image(_)));
         let mut ids = Vec::new();
         d.edit_design("", now, |design| ids = design.import(imported.shapes, imported.keep_place));
         let n = ids.len();
         d.view.selection = ids;
         let file = path.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned());
         let what = if n == 1 { "1 shape".to_owned() } else { format!("{n} shapes") };
-        self.toasts.push(Toast::undo(format!("Imported {what} from {file}")));
+        self.toasts.push(Toast::undo(if picture { format!("Added {file}") } else { format!("Imported {what} from {file}") }));
     }
 
     /// What cutting the design will do, at the top of the Cut panel.
@@ -306,6 +315,7 @@ impl App {
         if !sel.is_empty() {
             selection_section(ui, doc, &design, &sel, now, t, &mut self.pending);
             super::geometry::sections(ui, doc, &design, &sel, now, t, &mut self.pending);
+            super::picture::sections(ui, doc, &design, &sel, now, t, &mut self.pending);
             arrange_section(ui, &design, &sel, t, &mut self.pending);
             super::ops::rhinestone_section(ui, doc, &design, &sel, now, t);
         }
@@ -402,6 +412,10 @@ fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
                 Kind::Text(text) => text_settings(ui, doc, s.id, text, inches, now, t, pending),
                 _ => kind_settings(ui, doc, s, inches, now, t),
             }
+        }
+        // A picture prints as it is: no action, and colours of its own.
+        if single.as_ref().is_some_and(|s| matches!(s.kind, Kind::Image(_))) {
+            return;
         }
         super::ops::op_row(ui, doc, design, sel, now, t);
         // Colour: of every selected shape at once.

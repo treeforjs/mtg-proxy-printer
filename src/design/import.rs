@@ -1,5 +1,6 @@
 //! Outlines from other programs: SVG files (from Inkscape, Illustrator, cut-file shops) and
-//! DXF files (from CAD). Each comes in as shapes, grouped, ready to place on the mat.
+//! DXF files (from CAD). Each comes in as shapes, grouped, ready to place on the mat. PNG and
+//! JPG pictures come in this way too, as a picture to print.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -12,6 +13,7 @@ pub const EXTENSIONS: [&str; 2] = ["svg", "dxf"];
 
 pub fn can_import(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        || super::picture::is_picture(path)
 }
 
 /// What a file brought in: its shapes, and whether they should stay where the file put them.
@@ -22,8 +24,13 @@ pub struct Imported {
     pub keep_place: bool,
 }
 
-/// Read an SVG or DXF file's outlines.
+/// Read an SVG or DXF file's outlines, or a picture.
 pub fn file(path: &Path) -> Result<Imported, String> {
+    if super::picture::is_picture(path) {
+        let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Picture");
+        let p = super::picture::Picture::read(path)?;
+        return Ok(Imported { shapes: vec![super::picture::shape(p, name)], keep_place: false });
+    }
     let data = std::fs::read(path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Shape");
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();

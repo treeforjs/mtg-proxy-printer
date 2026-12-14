@@ -88,6 +88,10 @@ pub fn draw_through(pixmap: &mut Pixmap, shape: &Shape, m: &Affine, line_px: f32
         }
         return;
     }
+    if let Kind::Image(p) = &shape.kind {
+        p.draw(pixmap, &shape.matrix().then(m));
+        return;
+    }
     let Some(path) = skia_path(&shape.world(), m) else { return };
     let paint = paint(shape.colour);
     if shape.op.fills() && shape.is_closed() {
@@ -179,5 +183,32 @@ mod tests {
         let alpha = |x: f64| px.pixel((x * 4.0) as u32, 200).map_or(0, |p| p.alpha());
         assert!(alpha(27.0) > 0 && alpha(30.0) == 0 && alpha(33.0) > 0, "cut, bridge, cut");
         assert!(alpha(73.0) > 0 && alpha(70.0) == 0, "and a cut at the far end");
+    }
+
+    #[test]
+    fn pictures_are_drawn_where_they_are_without_their_background() {
+        use crate::design::picture::{self, Background, Picture, Removal};
+        // 40 × 20 pixels at 1 mm each: white, with red on the right.
+        let red = |x: u32, y: u32| (22..38).contains(&x) && (2..18).contains(&y);
+        let img = image::RgbaImage::from_fn(40, 20, |x, y| image::Rgba(if red(x, y) { [200, 0, 0, 255] } else { [255, 255, 255, 255] }));
+        let mut p = Picture::from_bytes(picture::tests::png(&img, Some(crate::design::MM_PER_INCH))).unwrap();
+        p.background = Background { remove: Removal::Edges, ..Background::default() };
+        let mut d = Design::default();
+        let id = d.add(Shape::new(Kind::Image(p), (50.0, 50.0)));
+        // Drawn at 2 pixels a millimetre: the picture covers 60–140 across and 80–120 down.
+        let at = Placement { scale: 2.0, origin: (0.0, 0.0) };
+        let px = render(&d, 200, 200, &at, 2.0).unwrap();
+        let rgba = |x: u32, y: u32| px.pixel(x, y).map(|p| (p.red(), p.alpha()));
+        assert_eq!(rgba(120, 100), Some((200, 255)), "the red half");
+        assert_eq!(rgba(70, 100), Some((0, 0)), "the white is taken out");
+        assert_eq!(rgba(120, 130), Some((0, 0)), "nothing below it");
+        // Turned a quarter, it stands up.
+        d.get_mut(id).unwrap().rotation = 90.0;
+        let px = render(&d, 200, 200, &at, 2.0).unwrap();
+        assert_eq!(px.pixel(100, 130).map(|p| p.alpha()), Some(255));
+        // Drawn small, it comes from a smaller copy, and still shows.
+        let small = Placement { scale: 0.1, origin: (0.0, 0.0) };
+        let px = render(&d, 20, 20, &small, 1.0).unwrap();
+        assert!(px.pixel(5, 6).is_some_and(|p| p.alpha() > 0));
     }
 }

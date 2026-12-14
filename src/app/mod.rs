@@ -2072,8 +2072,12 @@ impl App {
         for p in dropped.iter().filter(|p| p.extension().is_some_and(|e| e == project::EXTENSION || e == crate::design::EXTENSION)) {
             self.open_project(p);
         }
-        // Outlines go in a design: a new one when cards are open.
-        let outlines: Vec<&PathBuf> = dropped.iter().filter(|p| crate::design::import::can_import(p)).collect();
+        // Outlines go in a design: a new one when cards are open. Pictures go in a design
+        // that's open, and are cards otherwise.
+        let designing = self.designing();
+        let picture = |p: &PathBuf| designing && crate::design::picture::is_picture(p);
+        let outlines: Vec<&PathBuf> =
+            dropped.iter().filter(|p| crate::design::import::can_import(p) && (picture(p) || !crate::design::picture::is_picture(p))).collect();
         if !outlines.is_empty() {
             if !self.designing() {
                 self.new_design();
@@ -2102,7 +2106,7 @@ impl App {
                 }
             }
         }
-        let images: Vec<CardEntry> = dropped.iter().filter(|p| is_image(p)).map(|p| CardEntry::from_image(p)).collect();
+        let images: Vec<CardEntry> = dropped.iter().filter(|p| is_image(p) && !picture(p)).map(|p| CardEntry::from_image(p)).collect();
         if !images.is_empty() {
             if self.doc().is_none_or(|d| d.project.is_design()) {
                 self.new_project();
