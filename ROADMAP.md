@@ -1,7 +1,7 @@
 # Roadmap
 
-What's planned on the way to 1.0. A release is done when its list is: the dates follow
-the work. What's already out is in [CHANGELOG.md](CHANGELOG.md).
+What's planned on the way to 1.0. MagicCraft is for Linux. A release is done when its
+list is: the dates follow the work. What's already out is in [CHANGELOG.md](CHANGELOG.md).
 
 ## 0.3.0: on real hardware
 
@@ -36,12 +36,7 @@ For vinyl, iron-on and paper crafts:
 - Mirroring for iron-on.
 - Mats and material presets.
 
-## 0.7.0: Windows
-
-- Printing through Windows' printing, the cutter over USB, and scanning through WIA.
-- An installer, updated from inside the app.
-
-## 0.8.0: ready for 1.0
+## 0.7.0: ready for 1.0
 
 - The project file format settled.
 - Large decks and cubes stay quick.
@@ -53,6 +48,5 @@ For vinyl, iron-on and paper crafts:
 - The whole run (print the fronts and backs, cut, check the colour) done many times on
   real hardware.
 - Projects saved by 1.0 open in every later version.
-- Every way of installing it, on Linux and Windows, gets signed updates from inside
-  the app.
+- Every way of installing it gets signed updates from inside the app.
 - No known bug that loses work.
