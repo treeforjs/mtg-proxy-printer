@@ -36,7 +36,7 @@ Ticked off as each one is done:
 
 - [ ] Draw with pens, with single-line fonts
 - [x] Score fold lines
-- [ ] Perforated and dashed cuts
+- [x] Perforated and dashed cuts
 - [ ] Both tool holders in one job, in the right order
 - [ ] The Kraft and rotary blades, the punch tool (rhinestone templates) and the Heat Pen
 - [x] Inner cuts before outer ones

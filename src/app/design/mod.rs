@@ -780,7 +780,7 @@ fn cut_order(painter: &egui::Painter, pieces: &[crate::design::cut::Piece], star
         let pts: Vec<Pos2> = piece.poly.cut_points().iter().map(|&q| m.pos(q)).collect();
         let Some(&start) = pts.first() else { continue };
         painter.extend(egui::Shape::dashed_line(&[at, start], travel, 4.0, 4.0));
-        ops::draw_piece(painter, piece, pts.clone(), t);
+        ops::draw_piece(painter, piece, pts.clone(), m, t);
         painter.circle_filled(start, 3.0, t.accent);
         if numbered {
             let label = format!("{}", i + 1);

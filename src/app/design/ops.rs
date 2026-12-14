@@ -6,9 +6,11 @@ use egui::{Pos2, Stroke, Ui};
 use craft_ui::Tokens;
 
 use super::super::doc::Doc;
-use super::panel::{note, row};
+use super::Mapping;
+use super::panel::{length, note, row};
 use crate::cutter::gpgl::CutSettings;
 use crate::design::cut::Piece;
+use crate::design::ops::{DASHED, MIN_DASH_MM, PERFORATED};
 use crate::design::{Design, Op};
 
 /// What the selected shapes have done with them: cut, scored and so on, for all of them at once.
@@ -28,26 +30,67 @@ pub(super) fn op_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
         });
     });
     if let Some(op) = chosen.filter(|op| mixed || !op.same_as(first)) {
-        doc.edit_design("", now, |d| {
-            for s in d.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
-                s.op = op;
-            }
-        });
+        set_op(doc, sel, op, now);
     }
-    if !mixed && first == Op::Score {
-        note(ui, "Scored with a light pass of the blade before anything is cut. Its force is under Folds in the Cut step.", t);
+    if mixed {
+        return;
+    }
+    match first {
+        Op::Score => note(ui, "Scored with a light pass of the blade before anything is cut. Its force is under Folds in the Cut step.", t),
+        Op::Perforate { cut, gap } => {
+            let mut new = (cut, gap);
+            row(ui, "Dashes", t, |ui| {
+                if let Some(c) = length(ui, cut, design.inches, MIN_DASH_MM) {
+                    new.0 = c;
+                }
+                if let Some(g) = length(ui, gap, design.inches, MIN_DASH_MM) {
+                    new.1 = g;
+                }
+            });
+            row(ui, "", t, |ui| {
+                for (name, preset) in [("Perforated", PERFORATED), ("Dashed", DASHED)] {
+                    if ui.selectable_label(first == preset, name).clicked() {
+                        set_op(doc, sel, preset, now);
+                    }
+                }
+            });
+            if new != (cut, gap) {
+                doc.edit_design("design.dashes", now, |d| {
+                    for s in d.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
+                        s.op = Op::Perforate { cut: new.0, gap: new.1 };
+                    }
+                });
+            }
+            note(
+                ui,
+                "How long each cut is, and the bridge left uncut between them: perforated to tear along, dashed for a stitched look or a fold in thick card.",
+                t,
+            );
+        }
+        Op::Cut | Op::Draw => {}
     }
 }
 
-/// One piece of the Cut step's preview, as its operation shows: a cut solid, a fold dashed.
-pub(super) fn draw_piece(painter: &egui::Painter, piece: &Piece, pts: Vec<Pos2>, t: &Tokens) {
+fn set_op(doc: &mut Doc, sel: &[u64], op: Op, now: f64) {
+    doc.edit_design("", now, |d| {
+        for s in d.shapes.iter_mut().filter(|s| sel.contains(&s.id)) {
+            s.op = op;
+        }
+    });
+}
+
+/// One piece of the Cut step's preview, as its operation shows: a cut solid, a fold dashed,
+/// a perforation in the dashes it's cut in.
+pub(super) fn draw_piece(painter: &egui::Painter, piece: &Piece, pts: Vec<Pos2>, m: Mapping, t: &Tokens) {
     let stroke = Stroke::new(1.5, t.accent);
     match piece.op {
         Op::Score => {
             painter.extend(egui::Shape::dashed_line(&pts, stroke, 6.0, 4.0));
         }
-        Op::Perforate { .. } => {
-            painter.extend(egui::Shape::dotted_line(&pts, t.accent, 4.0, 1.0));
+        Op::Perforate { cut, gap } => {
+            for dash in crate::design::ops::dashes(&piece.poly.cut_points(), piece.poly.closed, cut, gap) {
+                painter.add(egui::Shape::line(dash.iter().map(|&p| m.pos(p)).collect(), stroke));
+            }
         }
         Op::Cut | Op::Draw => {
             painter.add(egui::Shape::line(pts, stroke));
@@ -130,6 +173,22 @@ mod tests {
         // The inspector, the canvas and the Cut step all draw it.
         run(&ctx, &mut app, &mut time, &["view.fit", "mode.cut"]);
         assert_eq!(crate::design::cut::describe(design(&app)), "Scores 1 fold, then cuts 1 outline");
+        run(&ctx, &mut app, &mut time, &["cut.design"]);
+        let toasts = finish_cutting(&ctx, &mut app, &mut time);
+        assert!(toasts.iter().any(|m| m.starts_with("Design cut.")), "{toasts:?}");
+    }
+
+    #[test]
+    fn a_perforated_shape_shows_its_dashes_and_cuts() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        let mut time = 0.0;
+        run(&ctx, &mut app, &mut time, &["design.add_heart"]);
+        set_op(&mut app, crate::design::ops::DASHED);
+        run(&ctx, &mut app, &mut time, &["view.fit", "design.units", "mode.cut"]);
+        let stages = crate::design::cut::job(design(&app), &app.settings.cut).unwrap();
+        assert!(stages[0].job.paths.len() > 20, "in dashes");
         run(&ctx, &mut app, &mut time, &["cut.design"]);
         let toasts = finish_cutting(&ctx, &mut app, &mut time);
         assert!(toasts.iter().any(|m| m.starts_with("Design cut.")), "{toasts:?}");

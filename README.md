@@ -734,8 +734,12 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   of the material the design takes from its corner, and one undo puts everything
   back.
 - **Action**, in the inspector, is what the cutter does with the selected shapes:
-  **Cut** them out, or **Score a fold** along them to fold the card neatly. A fold
-  shows dashed on the mat.
+  **Cut** them out, **Score a fold** along them to fold the card neatly, or
+  **Perforate** them: cut in dashes with uncut bridges between, short ones to tear
+  along (**Perforated**) or longer ones (**Dashed**), or any lengths you like. The
+  dashes are spread evenly, all the way round a shape, and a line starts and ends
+  with a cut. A fold shows dashed on the mat, and a perforation in the very dashes
+  that are cut.
 - **Mat**: 12 × 12 or 12 × 24 in, the size of the material on it (Letter, A4,
   12 × 12 in and others, or your own), and millimetres or inches.
 - **Cut in tiles**, under Mat, for a design bigger than the material: it's cut a

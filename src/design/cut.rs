@@ -1,6 +1,7 @@
 //! What a design's job does: each shape's outline as points, folds scored before anything is
 //! cut, cuts inside a shape before the shape itself (so a piece is never cut free before its
-//! holes are), then the nearest next, with a little overcut to close every loop.
+//! holes are), then the nearest next, with a little overcut to close every loop. Perforations
+//! are cut in their dashes.
 
 use super::geom::{self, Bounds, Point, Poly};
 use super::{Design, Op};
@@ -176,6 +177,16 @@ pub fn cut_paths(design: &Design, overcut: f64, passes: u32) -> Vec<Path> {
 pub fn paths(pieces: &[Piece], overcut: f64, passes: u32) -> Vec<Path> {
     let mut out = Vec::new();
     for piece in pieces {
+        // A perforation is its dashes, each cut as often as a whole cut would be; the
+        // bridges between them are what holds it together, so there's no overcut.
+        if let Op::Perforate { cut, gap } = piece.op {
+            for dash in super::ops::dashes(&piece.poly.cut_points(), piece.poly.closed, cut, gap) {
+                for _ in 0..passes.max(1) {
+                    out.push(dash.clone());
+                }
+            }
+            continue;
+        }
         let mut pts = piece.poly.cut_points();
         if piece.poly.closed && overcut > 0.0 {
             let extra = cutpaths::walk(&pts, overcut);
@@ -337,6 +348,32 @@ mod tests {
         assert!(check(&d).is_ok());
         d.get_mut(fold).unwrap().hidden = true;
         assert!(check(&d).is_err());
+    }
+
+    #[test]
+    fn perforations_are_cut_in_dashes_before_the_shape_round_them() {
+        use crate::cutter::{DryRunTransport, run_stages};
+        let mut d = Design::default();
+        let card = shape(&mut d, Kind::Rect { w: 100.0, h: 60.0, corner: 0.0 }, (60.0, 40.0));
+        let tear = d.add(Shape { op: crate::design::ops::PERFORATED, ..Shape::new(Kind::Line { length: 60.0 }, (60.0, 40.0)) });
+        d.get_mut(tear).unwrap().rotation = 90.0;
+        let order: Vec<(Step, Vec<u64>)> = steps(&d).into_iter().map(|(s, p)| (s, p.iter().map(|p| p.shape).collect())).collect();
+        assert_eq!(order, [(Step::Cut, vec![tear, card])], "with the blade, inside the card so first");
+        let stages = job(&d, &CutSettings { passes: 2, overcut_mm: 1.0, ..CutSettings::default() }).unwrap();
+        let paths = &stages[0].job.paths;
+        // 60 mm in 2 mm cuts and 1 mm bridges: 20 cuts, each twice, then the card twice.
+        assert_eq!(paths.len(), 42);
+        let dash = &paths[0];
+        assert_eq!(paths[1], *dash, "each dash cut twice over");
+        assert!(geom::dist(dash[0], (60.0, 10.0)) < 1e-9, "from the top end: {dash:?}");
+        let step = 60.0 / (20.0 * 2.0 + 19.0);
+        assert!((geom::dist(dash[0], dash[1]) - 2.0 * step).abs() < 1e-9);
+        assert!(geom::dist(paths[39][1], (60.0, 70.0)) < 1e-9, "to the bottom end");
+        let mut t = DryRunTransport::new();
+        run_stages(&mut t, &stages, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap();
+        let sent = String::from_utf8_lossy(&t.sent).into_owned();
+        // Every dash is a move and a cut, the tool lifted over the bridges between.
+        assert_eq!(sent.matches("\u{3}M").count() - sent.matches("\u{3}M0,0\u{3}").count(), 42, "{sent}");
     }
 
     #[test]

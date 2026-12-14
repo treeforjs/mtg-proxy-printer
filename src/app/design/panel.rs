@@ -245,15 +245,10 @@ impl App {
                 Err(e) => super::super::inspector::warning(ui, &e, t),
                 Ok(()) => {
                     let shown = crate::design::sticker::as_cut(&design, &layout);
-                    let steps = crate::design::cut::steps(&shown);
-                    let cuts = steps.iter().any(|(s, _)| *s == crate::design::cut::Step::Cut);
-                    let length: f64 = steps
-                        .iter()
-                        .map(|(step, pieces)| {
-                            let times = if *step == crate::design::cut::Step::Cut { f64::from(passes) } else { 1.0 };
-                            pieces.iter().map(|p| p.poly.length()).sum::<f64>() * times
-                        })
-                        .sum();
+                    let cuts = crate::design::cut::steps(&shown).iter().any(|(s, _)| *s == crate::design::cut::Step::Cut);
+                    // As far as the tools go along the material: perforations only their dashes.
+                    let stages = crate::design::sticker::jobs(&design, &layout, &self.settings.cut).unwrap_or_default();
+                    let length: f64 = stages.iter().map(|s| crate::cutpaths::paths_length(&s.job.paths)).sum();
                     let times = if passes == 1 || !cuts { String::new() } else { format!(", each {passes} times") };
                     let what = crate::design::cut::describe(&shown);
                     note(ui, &format!("{what}{times}, {} in all.", crate::design::distance_text(length, design.inches)), t);

@@ -97,6 +97,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   Folds are scored first, with one light pass of the blade (its force and depth are
   under Folds in the Cut step), then the shapes are cut, each step set up on its own
   without unloading the mat.
+- **Perforated and dashed cuts**: set a shape to **Perforate**, and it's cut in
+  dashes with uncut bridges between them, perforated to tear along or dashed, with
+  the lengths of each as you like. They're spread evenly round a shape, a line
+  starts and ends with a cut, and the mat shows the very dashes the blade will cut.
 
 ### Cards
 
