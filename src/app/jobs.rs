@@ -143,6 +143,8 @@ pub enum Msg {
     CutterConnected(CutterInfo),
     /// The cutter wants the mat: what to say about loading it.
     LoadMedia(&'static str),
+    /// The cutter found the marks and waits to go on.
+    MarksFound,
     SheetCut {
         doc: u64,
         sheet: Option<usize>,

@@ -33,6 +33,9 @@ pub struct Settings {
     pub updates: crate::updates::Updates,
     /// The stylus that presses textured foil.
     pub stylus: crate::texture::Stylus,
+    /// Wait after the cutter reads a sheet's marks, to peel off a sticky note that covered the
+    /// card beside a mark.
+    pub pause_after_marks: bool,
 }
 
 /// What's been done of the one-time setup, for the checklist on Home. Steps the settings

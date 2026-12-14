@@ -21,7 +21,8 @@ mod updates;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::{Rect, Ui, UiBuilder, vec2};
 
@@ -98,6 +99,10 @@ pub struct App {
     thumbs: Thumbs,
     /// The textured foil's grooves on the sheet on show.
     grooves: grooves::Grooves,
+    /// Set to let a cut waiting after the marks go on.
+    go_on: Arc<AtomicBool>,
+    /// The cut is waiting after the marks, for the sticky note to come off.
+    marks_found: bool,
     printers: Option<Result<Printers, String>>,
     /// What CUPS says about the printer printed to (its queue name, then the answer).
     printer_info: Option<(String, Result<printing::PrinterInfo, String>)>,
@@ -173,6 +178,8 @@ enum CutKind {
     Design,
     /// The textured foil's grooves on the active sheet, pressed by the stylus.
     Texture,
+    /// The active sheet's cards cut out of foil card stock, from the mat's corner, for stickers.
+    FoilCards,
 }
 
 /// Open the window. Returns the process exit code.
@@ -245,6 +252,8 @@ impl App {
             jobs: Jobs::default(),
             thumbs: Thumbs::new(ctx),
             grooves: grooves::Grooves::default(),
+            go_on: Arc::new(AtomicBool::new(false)),
+            marks_found: false,
             printers: None,
             printer_info: None,
             printer_info_due: None,
@@ -593,6 +602,11 @@ impl App {
         self.jobs.is_running("Cutting")
     }
 
+    /// A cut waits after reading the marks.
+    fn waiting_after_marks(&self) -> bool {
+        self.marks_found && self.cutting()
+    }
+
     // ---- commands ----
 
     /// Whether a command can run now: as the palette shows it, and for its shortcut.
@@ -605,7 +619,7 @@ impl App {
             && (id.starts_with("cards.")
                 || id.starts_with("print.")
                 || id.starts_with("sheet.")
-                || matches!(id, "file.export" | "cut.sheet" | "cut.texture"))
+                || matches!(id, "file.export" | "cut.sheet" | "cut.texture" | "cut.foil_cards"))
         {
             return false;
         }
@@ -619,8 +633,14 @@ impl App {
             "cards.forget_collection" => self.collection.is_some(),
             "cut.sheet" => has_cards && !self.cutting(),
             "cut.texture" => has_cards && self.doc().is_some_and(|d| d.project.texture.is_some()) && !self.cutting(),
+            "cut.foil_cards" => {
+                has_cards
+                    && self.doc().is_some_and(|d| d.project.texture.as_ref().is_some_and(|t| t.foil == crate::texture::Foil::Sticker))
+                    && !self.cutting()
+            }
             "cut.design" => self.designing() && !self.cutting(),
             "cut.test" | "cut.calibration_cut" => !self.cutting(),
+            "cut.go_on" => self.waiting_after_marks(),
             "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
             "cards.make_card" => has_doc,
             "cards.low_ink_copy" => has_cards && !self.jobs.is_running(LOW_INK_JOB),
@@ -914,6 +934,11 @@ impl App {
             "cut.sheet" => self.cut(ctx, CutKind::Sheet),
             "cut.design" => self.cut(ctx, CutKind::Design),
             "cut.texture" => self.cut(ctx, CutKind::Texture),
+            "cut.foil_cards" => self.cut(ctx, CutKind::FoilCards),
+            "cut.go_on" => {
+                self.go_on.store(true, Ordering::Relaxed);
+                self.marks_found = false;
+            }
             "cut.calibration_cut" => self.cut(ctx, CutKind::Calibration),
             "cut.test" => self.cut(ctx, CutKind::Test),
             "cards.add_tokens" => self.add_tokens(ctx, false),
@@ -1592,17 +1617,31 @@ impl App {
                 let (project, sheet, cut, stylus) = (d.project.clone(), d.sheet, self.settings.cut.clone(), self.settings.stylus.clone());
                 (d.id, Some(sheet), Box::new(move || crate::texture::sheet_job(&project, sheet, &cut, &stylus)))
             }
+            CutKind::FoilCards => {
+                let Some(d) = self.doc() else { return };
+                match crate::texture::foil_cards_job(&d.project, d.sheet, &self.settings.cut) {
+                    Ok(j) => (d.id, Some(d.sheet), ready(j)),
+                    Err(e) => return self.toasts.push(Toast::error(e)),
+                }
+            }
         };
+        // Foil card stock for stickers has no marks: pressed and cut from the mat's corner.
+        let foil = self.doc().and_then(|d| d.project.texture.as_ref()).map(|t| t.foil).unwrap_or_default();
         let dry = self.dry_run;
         let what = match (kind, sheet) {
             (CutKind::Test, _) => "the test card".to_owned(),
             (CutKind::Design, _) => "the design".to_owned(),
             (CutKind::Reference, _) => "the reference card".to_owned(),
             (CutKind::Texture, Some(s)) => format!("the texture into sheet {}", s + 1),
+            (CutKind::FoilCards, Some(s)) => format!("sheet {}'s foil cards", s + 1),
             (_, Some(s)) => format!("sheet {}", s + 1),
             (_, None) => "the calibration sheet".to_owned(),
         };
         let doing = if kind == CutKind::Texture { "Pressing" } else { "Cutting" };
+        // A card beside a mark may be covered while the marks are read.
+        self.go_on = Arc::new(AtomicBool::new(false));
+        self.marks_found = false;
+        let go_on = (self.settings.pause_after_marks && matches!(kind, CutKind::Sheet | CutKind::Texture)).then(|| self.go_on.clone());
         self.jobs.spawn(ctx, "Cutting", true, move |r| {
             let job = job()?;
             let report = |p: Progress| match p {
@@ -1616,10 +1655,13 @@ impl App {
                         CutKind::Design => {
                             ("Load the mat with the material", "Load the mat with the material in its top-left corner, against the guide.")
                         }
+                        CutKind::Texture | CutKind::FoilCards if foil == crate::texture::Foil::Sticker => (
+                            "Load the mat with the foil card stock",
+                            "Load the mat with the foil card stock in its top-left corner, against the guide.",
+                        ),
                         CutKind::Texture => (
                             "Load the mat with the foiled sheet",
-                            "Load the mat with the printed sheet, foil on and marks uncovered: top-left corner against the guide. \
-                             The stylus goes in tool holder 2.",
+                            "Load the mat with the printed sheet, its marks uncovered: top-left corner against the guide.",
                         ),
                         _ => ("Load the mat with the printed sheet", "Load the mat with the printed sheet: top-left corner against the guide."),
                     };
@@ -1627,22 +1669,33 @@ impl App {
                     r.send(Msg::LoadMedia(toast));
                 }
                 Progress::Registering => r.progress("Reading the registration marks", None),
+                Progress::MarksFound => {
+                    r.progress("Marks found. Peel off the sticky note, then continue", None);
+                    r.send(Msg::MarksFound);
+                }
                 Progress::Cutting(done, total) => r.progress(format!("{doing} {what}"), Some(done as f32 / total.max(1) as f32)),
                 Progress::Finished => {}
             };
             let cancel = r.cancel.clone();
+            let go_on = go_on.as_deref();
             let result = if dry {
-                cutter::run_job(DryRunTransport::new(), &job, &cancel, report)
+                cutter::run_job_pausing(DryRunTransport::new(), &job, &cancel, go_on, report)
             } else {
                 let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
-                cutter::run_job(t, &job, &cancel, report)
+                cutter::run_job_pausing(t, &job, &cancel, go_on, report)
             };
             result.map_err(|e| e.to_string())?;
             r.send(match kind {
                 CutKind::Test => Msg::TestCut,
                 CutKind::Design => Msg::Saved { message: "Design cut. Unload the mat and peel the pieces off.".into() },
+                CutKind::Texture if foil == crate::texture::Foil::Sticker => {
+                    Msg::Saved { message: "Texture pressed. Leave the mat where it is and cut the foil cards.".into() }
+                }
                 CutKind::Texture => Msg::Saved {
                     message: "Texture pressed. Leave the mat where it is and cut the sheet: the blade finds the marks again.".into(),
+                },
+                CutKind::FoilCards => Msg::Saved {
+                    message: "Foil cards cut. Print the sheet on clear sticker paper, cut it, and stick each card on its foil card.".into(),
                 },
                 CutKind::Reference => {
                     Msg::Saved { message: "Reference card cut out. Lay it on the scanner glass with your real cards, a little apart.".into() }
@@ -1789,6 +1842,10 @@ impl App {
                 }
                 Msg::CutterConnected(info) => self.cutter_info = Some(info),
                 Msg::LoadMedia(text) => self.toasts.push(Toast::info(text)),
+                Msg::MarksFound => {
+                    self.marks_found = true;
+                    self.toasts.push(Toast::info("Marks found. Peel off the sticky note, then continue.").with_action("Continue", "cut.go_on"));
+                }
                 Msg::TestCut => {
                     self.setup_done(now, |s| &mut s.test_cut);
                     self.toasts.push(Toast::success(
@@ -2122,6 +2179,10 @@ impl App {
             }
             Mode::Cut => {
                 if self.cutting() {
+                    // Right to left: the main action first.
+                    if self.waiting_after_marks() && craft_ui::button_with_icon(ui, Some("check"), "Continue", Variant::Primary).clicked() {
+                        self.pending.push("cut.go_on".into());
+                    }
                     if craft_ui::button_with_icon(ui, Some("x"), "Stop cutting", Variant::Secondary).clicked() {
                         self.pending.push("cut.stop".into());
                     }
@@ -2746,6 +2807,39 @@ mod tests {
         let toasts: Vec<String> = app.toasts.items().iter().map(|t| t.message.clone()).collect();
         assert!(toasts.iter().any(|m| m.starts_with("Texture pressed.")), "{toasts:?}");
         assert!(app.docs.get(app.active).is_some_and(|d| !d.project.marks(0).cut), "pressing isn't cutting");
+
+        // Waiting after the marks, for the sticky note to come off.
+        app.settings.pause_after_marks = true;
+        assert!(!app.command_enabled("cut.go_on"));
+        app.run(&ctx, "cut.sheet");
+        while !app.waiting_after_marks() && std::time::Instant::now() < deadline {
+            frames(&ctx, &mut app, size, 1);
+        }
+        assert!(app.command_enabled("cut.go_on"));
+        let toasts: Vec<Toast> = app.toasts.items().to_vec();
+        assert!(toasts.iter().any(|t| t.action.as_ref().is_some_and(|(_, c)| c == "cut.go_on")), "{toasts:?}");
+        frames(&ctx, &mut app, size, 5);
+        assert!(app.cutting() && app.docs.get(app.active).is_some_and(|d| !d.project.marks(0).cut), "it waits");
+        app.run(&ctx, "cut.go_on");
+        while app.cutting() && std::time::Instant::now() < deadline {
+            frames(&ctx, &mut app, size, 1);
+        }
+        frames(&ctx, &mut app, size, 1);
+        assert!(app.docs.get(app.active).is_some_and(|d| d.project.marks(0).cut), "then cuts");
+
+        // Foil card stock under stickers: the foil cards are cut on their own.
+        assert!(!app.command_enabled("cut.foil_cards"));
+        if let Some(d) = app.docs.get_mut(app.active) {
+            d.edit(|p| p.texture = p.texture.clone().map(|t| crate::texture::Texture { foil: crate::texture::Foil::Sticker, ..t }));
+        }
+        assert!(app.command_enabled("cut.foil_cards"));
+        app.run(&ctx, "cut.foil_cards");
+        while app.cutting() && std::time::Instant::now() < deadline {
+            frames(&ctx, &mut app, size, 1);
+        }
+        frames(&ctx, &mut app, size, 1);
+        let toasts: Vec<String> = app.toasts.items().iter().map(|t| t.message.clone()).collect();
+        assert!(toasts.iter().any(|m| m.starts_with("Foil cards cut.")), "{toasts:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

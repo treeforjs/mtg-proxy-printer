@@ -44,8 +44,15 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   raises the art's shapes all over. The Cut view previews the grooves and how long
   they take, and keeps the stylus's force, speed and passes. On the command line:
   `texture PROJECT --sheet N`.
-- Troubleshooting explains the sticky note over the bottom-left card when the cutter
-  can't find the marks.
+- **Three ways to put the foil on**, each with its own steps in the Cut view: a clear
+  foil laminate over the print, the cards printed on foil card stock, or foil card
+  stock under a clear sticker, which is pressed and cut from the mat's corner with
+  **Cut the foil cards** (`texture --foil sticker`, then `--cut-foil`).
+- **Wait after reading the marks**, under Cut › Cutter (`cut --pause` on the command
+  line): once the cutter has found a sheet's marks, it goes back to the start and
+  waits for **Continue**, so a sticky note over the card beside the bottom-left mark
+  can come off before the cut. Troubleshooting explains why the note helps the cutter
+  find the marks.
 
 ## 0.2.0 (2026-12-13)
 

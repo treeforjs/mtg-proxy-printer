@@ -89,10 +89,96 @@ impl Area {
     }
 }
 
+/// How the foil goes on the cards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Foil {
+    /// A clear self-adhesive foil laminate (holographic, clear or tinted) smoothed over the
+    /// printed cards, which show through it.
+    #[default]
+    Laminate,
+    /// The cards printed straight onto inkjet foil or metallic card stock.
+    Stock,
+    /// Foil card stock pressed and cut on its own, from the mat's corner, with each card
+    /// printed on clear sticker paper and stuck on top.
+    Sticker,
+}
+
+impl Foil {
+    pub const ALL: [Foil; 3] = [Foil::Laminate, Foil::Stock, Foil::Sticker];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Foil::Laminate => "Foil laminate over the print",
+            Foil::Stock => "Printed on foil card stock",
+            Foil::Sticker => "Foil card stock under a sticker",
+        }
+    }
+
+    /// What it is, in a sentence.
+    pub fn about(self) -> &'static str {
+        match self {
+            Foil::Laminate => "A clear self-adhesive foil laminate, holographic, clear or tinted, over the printed cards: the art shows through.",
+            Foil::Stock => "The cards printed straight onto inkjet foil or metallic card stock, with no foil to add.",
+            Foil::Sticker => "Foil card stock pressed and cut on its own, and each card printed on clear sticker paper and stuck on top.",
+        }
+    }
+
+    /// The steps, in order.
+    pub fn steps(self) -> &'static [&'static str] {
+        match self {
+            Foil::Laminate => &[
+                "Print the sheet and let the ink dry.",
+                "Smooth the laminate over the cards, trimmed to keep it off the marks.",
+                "Press the texture.",
+                "Without moving the mat, cut the sheet.",
+            ],
+            Foil::Stock => &[
+                "Print the sheet on inkjet foil card stock and let it dry well.",
+                "Press the texture. If the cutter can't read marks printed on the shiny stock, this way won't do for it.",
+                "Without moving the mat, cut the sheet.",
+            ],
+            Foil::Sticker => &[
+                "Put foil card stock the size of the paper in the mat's top-left corner, against the guide.",
+                "Press the texture.",
+                "Without moving the mat, cut the foil cards.",
+                "Print the sheet on clear sticker paper and cut it as usual.",
+                "Stick each card on its foil card, edges lined up.",
+            ],
+        }
+    }
+
+    /// A stylus force to start trying from.
+    pub fn starting_force(self) -> u32 {
+        match self {
+            Foil::Laminate => 10,
+            Foil::Stock => 8,
+            Foil::Sticker => 16,
+        }
+    }
+
+    /// Whether the texture is lined up with marks printed on the sheet, rather than pressed
+    /// from the mat's corner.
+    pub fn reads_marks(self) -> bool {
+        self != Foil::Sticker
+    }
+
+    pub fn from_name(name: &str) -> Option<Foil> {
+        match name {
+            "laminate" => Some(Foil::Laminate),
+            "stock" => Some(Foil::Stock),
+            "sticker" => Some(Foil::Sticker),
+            _ => None,
+        }
+    }
+}
+
 /// How a project's cards are textured.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Texture {
+    /// How the foil goes on.
+    pub foil: Foil,
     /// Grooves along the edges of the shapes in the art.
     pub follow_art: bool,
     /// How many of the art's edges: 1, only the strongest, to 10.
@@ -116,12 +202,26 @@ impl Default for Texture {
 impl Texture {
     /// Like a gleaming gold card: the gold hammered, with the frame's shapes picked out.
     pub fn gleaming_gold() -> Self {
-        Self { follow_art: true, detail: 4, pattern: Pattern::Hammered, spacing: 1.4, angle: 0.0, area: Area::Gold, margin: 1.0 }
+        Self {
+            foil: Foil::default(),
+            follow_art: true,
+            detail: 4,
+            pattern: Pattern::Hammered,
+            spacing: 1.4,
+            angle: 0.0,
+            area: Area::Gold,
+            margin: 1.0,
+        }
     }
 
     /// Like a textured foil card: the shapes of the art raised all over the card.
     pub fn textured_foil() -> Self {
-        Self { follow_art: true, detail: 6, pattern: Pattern::None, spacing: 1.5, angle: 45.0, area: Area::Card, margin: 1.0 }
+        Self { foil: Foil::default(), follow_art: true, detail: 6, pattern: Pattern::None, spacing: 1.5, angle: 45.0, area: Area::Card, margin: 1.0 }
+    }
+
+    /// `look`, keeping the foil this one goes on.
+    pub fn with_look(&self, look: Texture) -> Texture {
+        Texture { foil: self.foil, ..look }
     }
 
     /// A number that changes when anything about the texture does, to know when grooves
@@ -818,7 +918,19 @@ pub fn sheet_job(project: &Project, sheet: usize, cut: &CutSettings, stylus: &St
     if paths.is_empty() {
         return Err("There's nothing to press on this sheet: no part of its cards is in the area chosen.".into());
     }
-    Ok(CutJob { paths, marks: Some(layout.marks), settings: job_settings(cut, stylus) })
+    // Foil stock under a sticker has nothing printed on it: pressed from the mat's corner.
+    let marks = t.foil.reads_marks().then_some(layout.marks);
+    Ok(CutJob { paths, marks, settings: job_settings(cut, stylus) })
+}
+
+/// The job that cuts out the foil cards a sticker goes on: the sheet's cards, from the mat's
+/// corner, with no marks to read.
+pub fn foil_cards_job(project: &Project, sheet: usize, cut: &CutSettings) -> Result<CutJob, String> {
+    if !project.texture.as_ref().is_some_and(|t| t.foil == Foil::Sticker) {
+        return Err("Only foil card stock under a sticker is cut on its own.".into());
+    }
+    let job = project.cut_job(sheet, cut).map_err(|e| e.to_string())?;
+    Ok(CutJob { marks: None, ..job })
 }
 
 #[cfg(test)]
@@ -955,6 +1067,31 @@ mod tests {
             layout.slots.iter().take(2).any(|s| g.iter().all(|&(x, y)| x > s.trim.x && x < s.trim.x2() && y > s.trim.y && y < s.trim.y2()))
         }));
         assert!(sheet_job(&p, 1, &cut, &Stylus::default()).is_err(), "no second sheet");
+        assert!(foil_cards_job(&p, 0, &cut).is_err(), "a laminate is cut with the sheet");
+
+        // Foil stock under a sticker: pressed and cut from the mat's corner, where the same
+        // grooves land as on the printed sheet.
+        p.texture = p.texture.map(|t| Texture { foil: Foil::Sticker, ..t });
+        let from_corner = sheet_job(&p, 0, &cut, &Stylus::default()).unwrap();
+        assert!(from_corner.marks.is_none());
+        assert_eq!(from_corner.paths, job.paths);
+        let cards = foil_cards_job(&p, 0, &cut).unwrap();
+        assert!(cards.marks.is_none());
+        assert_eq!(cards.paths, p.cut_job(0, &cut).unwrap().paths);
+        assert_eq!(cards.settings, cut, "the blade cuts the foil cards");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_look_keeps_the_foil_and_old_projects_read_as_a_laminate() {
+        let t = Texture { foil: Foil::Sticker, ..Texture::textured_foil() };
+        assert_eq!(t.with_look(Texture::gleaming_gold()), Texture { foil: Foil::Sticker, ..Texture::gleaming_gold() });
+        let old: Texture = serde_json::from_str(r#"{"follow_art":true,"pattern":"lines"}"#).unwrap();
+        assert_eq!((old.foil, old.pattern), (Foil::Laminate, Pattern::Lines));
+        for f in Foil::ALL {
+            let name = serde_json::to_string(&f).unwrap();
+            assert_eq!(Foil::from_name(name.trim_matches('"')), Some(f));
+            assert!(!f.steps().is_empty() && f.starting_force() > 0);
+        }
     }
 }

@@ -588,16 +588,29 @@ a textured foil card does. Open **Textured foil** in the Cut view and turn on
   follow, a pattern with its spacing and angle, and where the grooves go (the whole
   card, its gold, the art box or the frame). The grooves show on the preview, with
   how long they take to press.
-- Print the sheet, lay the foil over the cards, keeping it off the registration
-  marks, and put the sheet on the mat as for cutting.
+- Choose how the foil goes on. The steps under the settings follow your choice.
+  - **Foil laminate over the print**: a clear self-adhesive foil laminate
+    (holographic, clear or tinted) smoothed over the printed cards, which show
+    through it. Print the sheet and let the ink dry, lay the laminate over the cards
+    trimmed to keep it off the marks, press the texture, then cut the sheet without
+    moving the mat.
+  - **Printed on foil card stock**: the cards printed straight onto inkjet foil or
+    metallic card stock, with nothing to add. Let it dry well first. The marks print
+    on the shiny stock too, and the cutter's sensor may not read them there: try one
+    sheet before a whole run.
+  - **Foil card stock under a sticker**: foil card stock the size of the paper goes
+    in the mat's top-left corner, and the texture is pressed and the foil cards cut
+    from the corner, with no marks. Then print the sheet on clear sticker paper, cut
+    it as usual, and stick each card on its foil card with the edges lined up.
 - Put a stylus (an embossing tool or an empty pen) in tool holder 2, and the blade in
-  holder 1. Choose **Press the texture**: the cutter reads the marks and presses the
-  grooves.
-- Leave the mat where it is and choose **Cut sheet**. The cutter reads the marks again
-  and cuts the cards out.
+  holder 1. Choose **Press the texture**: the cutter reads the marks (or starts from
+  the corner) and presses the grooves.
+- Leave the mat where it is and choose **Cut sheet**, or **Cut the foil cards** for
+  stickers. The cutter reads the marks again and cuts the cards out.
 
-Try the stylus force on a spare piece of foil first: enough to dent it without
-tearing it. On the command line: `magiccraft texture PROJECT --sheet 1 --look gold`.
+Try the stylus force on a spare piece first: enough to dent the foil without tearing
+it. The force's tip suggests where to start for each kind of foil. On the command
+line: `magiccraft texture PROJECT --sheet 1 --look gold --foil laminate`.
 
 **Blade starting points (AutoBlade).** Depth 7, force 30, speed 10 and 2 passes is
 a careful start for 65–80 lb (175–215 gsm) card stock. For heavier stock raise the
@@ -758,19 +771,24 @@ magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run] [--even-any]
                                     Measure the paper's colour from the scans and
                                     save it for the paper. --even-any evens out
                                     the lamp's light however uneven it is
-magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
-                                    Cut one printed sheet (sheets count from 1)
+magiccraft cut PROJECT --sheet N [--dry-run] [--pause] [--svg OUT.svg]
+                                    Cut one printed sheet (sheets count from
+                                    1). --pause waits after the marks are read,
+                                    to peel off a sticky note
 magiccraft cut DESIGN.mcdesign [--dry-run] [--svg OUT.svg]
                                     Cut a design, from the mat's top-left corner
 magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
                                     Cut a drawing's outlines: an SVG where its
                                     page puts them, a DXF in the middle of the mat
-magiccraft texture PROJECT --sheet N [--look gold|foil|off] [--dry-run]
-                  [--svg OUT.svg]
-                                    Press textured foil's grooves into a printed
-                                    sheet with foil laid over it, with the
-                                    stylus; then cut it without moving the mat.
-                                    --look sets the project's texture and saves it
+magiccraft texture PROJECT --sheet N [--look gold|foil|off]
+                  [--foil laminate|stock|sticker] [--cut-foil] [--dry-run]
+                  [--pause] [--svg OUT.svg]
+                                    Press textured foil's grooves with the
+                                    stylus, then cut without moving the mat.
+                                    --look and --foil set the project's texture
+                                    and save it. Foil card stock under a sticker
+                                    is pressed from the mat's corner, and
+                                    --cut-foil cuts its cards out
 magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
                                     Cut one card outline on blank paper, to try
                                     the cutter and blade before printing
@@ -835,9 +853,12 @@ Close that program, or delete the queue in your printer settings.
 - Try a thicker mark line or a larger inset under **Print › Registration marks**.
 - A card's black border, dark art or foil close to a mark can look like the mark to
   the cutter's sensor, above all on the card next to the bottom-left mark. Cover
-  that card with a sticky note while the marks are read, and peel it off before the
-  cut reaches it. A clear space of 5 mm or more around the marks keeps cards out of
-  the way too, but fits fewer cards on a sheet.
+  that card with a sticky note while the marks are read. Turn on **Wait after
+  reading the marks** under Cut › Cutter (or add `--pause` on the command line): once
+  the marks are found, the cutter goes back to the start, with the bottom of the
+  sheet out in front, and waits while you peel the note off. Choose **Continue** to
+  cut. A clear space of 5 mm or more around the marks keeps cards out of the way
+  too, but fits fewer cards on a sheet.
 
 **Cuts are consistently off in one direction.** Run the calibration (above). If the
 error grows across the sheet by more than a few tenths of a millimetre, the printer

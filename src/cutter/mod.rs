@@ -302,13 +302,28 @@ pub enum Progress {
     Connected(CutterInfo),
     LoadMedia,
     Registering,
+    /// The marks are found, and the job waits to be told to go on.
+    MarksFound,
     /// Bytes sent so far, out of the total.
     Cutting(usize, usize),
     Finished,
 }
 
 /// Cut one sheet: set up the mat and blade, read the registration marks, cut, go home.
-pub fn run_job<T: Transport>(transport: T, job: &CutJob, cancel: &AtomicBool, mut progress: impl FnMut(Progress)) -> Result<(), CutterError> {
+pub fn run_job<T: Transport>(transport: T, job: &CutJob, cancel: &AtomicBool, progress: impl FnMut(Progress)) -> Result<(), CutterError> {
+    run_job_pausing(transport, job, cancel, None, progress)
+}
+
+/// [`run_job`], stopping once the marks are found until `go_on` is set, when it's given: time to
+/// peel off a sticky note that covered a card beside a mark while the marks were read. The
+/// carriage goes back to the start meanwhile, so the bottom of the sheet sits out in front.
+pub fn run_job_pausing<T: Transport>(
+    transport: T,
+    job: &CutJob,
+    cancel: &AtomicBool,
+    go_on: Option<&AtomicBool>,
+    mut progress: impl FnMut(Progress),
+) -> Result<(), CutterError> {
     let s = &job.settings;
     let paths = match &job.marks {
         Some(marks) => crate::cutpaths::to_cutter_coords(&job.paths, marks, &s.correction()).map_err(|e| CutterError::Io(e.to_string()))?,
@@ -335,6 +350,16 @@ pub fn run_job<T: Transport>(transport: T, job: &CutJob, cancel: &AtomicBool, mu
             })?;
             if reply != gpgl::REG_FOUND {
                 return Err(CutterError::MarksNotFound(format!("{:?}", String::from_utf8_lossy(&reply))));
+            }
+            if let Some(go_on) = go_on {
+                c.send(&["M0,0".to_owned()])?;
+                progress(Progress::MarksFound);
+                while !go_on.load(Ordering::Relaxed) {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err(CutterError::Cancelled);
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
             }
         }
 
@@ -432,6 +457,45 @@ mod tests {
             recorded.sent.clone()
         };
         assert_eq!(send(&moved), send(&CutSettings::default()));
+    }
+
+    #[test]
+    fn a_job_can_wait_after_finding_the_marks() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        let shared = Arc::new(std::sync::Mutex::new(DryRunTransport::new()));
+        let (go_on, cancel) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = {
+            let (shared, go_on, cancel) = (shared.clone(), go_on.clone(), cancel.clone());
+            std::thread::spawn(move || run_job_pausing(Recorder(shared), &job(), &cancel, Some(&go_on), |p| tx.send(p).unwrap()))
+        };
+        let wait = std::time::Duration::from_secs(10);
+        while rx.recv_timeout(wait).unwrap() != Progress::MarksFound {}
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        {
+            let sent = String::from_utf8_lossy(&shared.lock().unwrap().sent).into_owned();
+            assert!(sent.ends_with("\x03M0,0\x03") && sent.contains("TB123,"), "back to the start after the marks: {sent:?}");
+            assert!(!sent.contains("\x03D"), "nothing cut while it waits");
+        }
+        go_on.store(true, Ordering::Relaxed);
+        worker.join().unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&shared.lock().unwrap().sent).contains("\x03D"));
+        assert_eq!(rx.try_iter().last(), Some(Progress::Finished));
+
+        // Stopped while it waits: nothing is cut, and the blade still parks.
+        let shared = Arc::new(std::sync::Mutex::new(DryRunTransport::new()));
+        let (go_on, cancel) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = {
+            let (shared, go_on, cancel) = (shared.clone(), go_on.clone(), cancel.clone());
+            std::thread::spawn(move || run_job_pausing(Recorder(shared), &job(), &cancel, Some(&go_on), |p| tx.send(p).unwrap()))
+        };
+        while rx.recv_timeout(wait).unwrap() != Progress::MarksFound {}
+        cancel.store(true, Ordering::Relaxed);
+        assert!(matches!(worker.join().unwrap(), Err(CutterError::Cancelled)));
+        let sent = String::from_utf8_lossy(&shared.lock().unwrap().sent).into_owned();
+        assert!(!sent.contains("\x03D") && sent.ends_with("TB50,0\x03"));
     }
 
     #[test]
