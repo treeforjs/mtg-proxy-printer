@@ -1,6 +1,6 @@
 pkgbase = magiccraft
 	pkgdesc = Print card proxies on an inkjet and cut them out on a Silhouette Cameo
-	pkgver = 0.1.0
+	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/treeforjs/mtg-proxy-printer
 	arch = x86_64
@@ -22,7 +22,7 @@ pkgbase = magiccraft
 	optdepends = sane: scanning, to measure the colour of the paper
 	optdepends = sane-airscan: network scanners
 	options = !lto
-	source = magiccraft-0.1.0.tar.gz::https://github.com/treeforjs/mtg-proxy-printer/archive/refs/tags/v0.1.0.tar.gz
-	sha256sums = 0bf2d67ecf896aff3a62aa2c92737fd054cbec8f6822a844b9ef13a5dc21c1e1
+	source = magiccraft-0.2.0.tar.gz::https://github.com/treeforjs/mtg-proxy-printer/archive/refs/tags/v0.2.0.tar.gz
+	sha256sums = 171dfde401edb930a56273eeaaadc9ab5faf8762b4452a02d635ec35e74d2203
 
 pkgname = magiccraft

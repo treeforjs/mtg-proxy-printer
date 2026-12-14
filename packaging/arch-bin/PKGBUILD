@@ -7,7 +7,7 @@
 
 pkgname=magiccraft-bin
 _pkgname=magiccraft
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Print card proxies on an inkjet and cut them out on a Silhouette Cameo (prebuilt)'
 arch=('x86_64')
@@ -23,7 +23,7 @@ provides=("$_pkgname=$pkgver")
 conflicts=("$_pkgname")
 options=('!strip' '!debug')
 source=("$url/releases/download/v$pkgver/$_pkgname-$pkgver-x86_64-linux.tar.gz")
-sha256sums=('cb6393ee08761e4462f4e0627c693216961ac095860617e949a3d3864c0844e9')
+sha256sums=('c47caff8a9feb93b9bf3fa76cc702d5e8fa6026db25c3531008612313861e685')
 
 package() {
   cd "$_pkgname-$pkgver-x86_64-linux"

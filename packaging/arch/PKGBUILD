@@ -4,7 +4,7 @@
 #   updpkgsums && makepkg --printsrcinfo > .SRCINFO
 
 pkgname=magiccraft
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Print card proxies on an inkjet and cut them out on a Silhouette Cameo'
 arch=('x86_64' 'aarch64')
@@ -19,7 +19,7 @@ optdepends=('cups: printing'
             'sane-airscan: network scanners')
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('0bf2d67ecf896aff3a62aa2c92737fd054cbec8f6822a844b9ef13a5dc21c1e1')
+sha256sums=('171dfde401edb930a56273eeaaadc9ab5faf8762b4452a02d635ec35e74d2203')
 
 prepare() {
   cd "mtg-proxy-printer-$pkgver"
