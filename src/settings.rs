@@ -31,8 +31,12 @@ pub struct Settings {
     pub setup: Setup,
     /// Looking for new releases.
     pub updates: crate::updates::Updates,
-    /// The stylus that presses textured foil.
+    /// The stylus that presses textured foil: the tool holder it's in. Its force, speed and
+    /// passes are each foil's own, as it starts or as you set it (`foil_stylus`).
     pub stylus: crate::texture::Stylus,
+    /// The stylus as you've set it for each foil, where that isn't how the foil starts.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub foil_stylus: Vec<crate::texture::Tuned>,
     /// Wait after the cutter reads a sheet's marks, to peel off a sticky note that covered the
     /// card beside a mark.
     pub pause_after_marks: bool,

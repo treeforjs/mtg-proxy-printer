@@ -17,7 +17,7 @@ use crate::layout::{CARD_SIZES, LayoutSettings, Orientation, PAPER_SIZES};
 use crate::pdf::{Flip, ProxyMark};
 use crate::printing::{MEDIA_TYPES, PaperType, PrinterInfo, Quality};
 use crate::project::{SheetMarks, sheets_label};
-use crate::texture::{Area, Foil, Pattern, Texture};
+use crate::texture::{self as texture, Area, Foil, Method, Pattern, Texture};
 
 const LABEL_W: f32 = 92.0;
 /// The width of each tick box's column in the sheets list.
@@ -1277,10 +1277,15 @@ impl App {
         let Some(doc) = self.docs.get_mut(self.active) else { return };
         let before = doc.project.texture.clone();
         let mut texture = before.clone();
+        let paper_material = self.settings.print.paper.material.clone();
+        let material_name = |id: &str| crate::materials::find(&self.settings.materials, id).map_or_else(String::new, |m| m.name);
+        let cut_as_names: Vec<(Foil, String)> = Foil::ALL.into_iter().map(|f| (f, material_name(f.material()))).collect();
         let stylus = &mut self.settings.stylus;
+        let tuned = &mut self.settings.foil_stylus;
         let mut stylus_changed = false;
         let mut press = false;
         let mut cut_foil = false;
+        let mut cut_as: Option<&'static str> = None;
         craft_ui::section(ui, "texture", "Textured foil", before.is_some(), |ui| {
             let mut on = texture.is_some();
             if ui
@@ -1296,12 +1301,17 @@ impl App {
             };
             row(ui, "Foil", t, |ui| {
                 combo(ui, "texture_foil", tx.foil.label(), 190.0, |ui| {
-                    for f in Foil::ALL {
-                        ui.selectable_value(&mut tx.foil, f, f.label()).on_hover_text(f.about());
+                    for m in Method::ALL {
+                        ui.label(RichText::new(m.heading()).size(type_size::SMALL).color(t.text_muted));
+                        for f in Foil::ALL.into_iter().filter(|f| f.method() == m) {
+                            ui.selectable_value(&mut tx.foil, f, f.label()).on_hover_text(f.about());
+                        }
                     }
                 })
                 .on_hover_text(tx.foil.about())
             });
+            let mut s = texture::stylus_for(tx.foil, stylus, tuned);
+            let start = tx.foil.starting_stylus(s.tool_holder);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
                 let looks = [("Gleaming gold", Texture::gleaming_gold()), ("Textured foil", Texture::textured_foil())];
@@ -1341,7 +1351,7 @@ impl App {
             row(ui, "Margin", t, |ui| ui.add(mm(&mut tx.margin, 0.0..=5.0, 0.05))).on_hover_text("Kept clear inside the cut line.");
             match preview {
                 Some((length, grooves)) => {
-                    let minutes = crate::texture::minutes(length, grooves, stylus.speed, stylus.passes);
+                    let minutes = crate::texture::minutes(length, grooves, s.speed, s.passes);
                     let text = format!(
                         "This sheet: {grooves} grooves, {:.1} m in all, about {} to press.{}",
                         length / 1000.0,
@@ -1354,34 +1364,61 @@ impl App {
                 None => {}
             }
             ui.add_space(space::XS);
-            ui.label(RichText::new("Stylus").size(type_size::SMALL).strong().color(t.text));
-            row(ui, "Tool holder", t, |ui| {
-                let mut i = usize::from(stylus.tool_holder == 2);
-                if craft_ui::segmented(ui, &mut i, &["1", "2"]).changed() {
-                    stylus.tool_holder = if i == 1 { 2 } else { 1 };
-                    stylus_changed = true;
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Stylus").size(type_size::SMALL).strong().color(t.text));
+                if s != start && craft_ui::icon_button(ui, "undo-2", &Tip::new("Back to this foil's starting settings"), false).clicked() {
+                    s = start.clone();
+                    changed = true;
                 }
             });
-            stylus_changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut stylus.force).range(1..=33).speed(0.1)))
+            row(ui, "Tool holder", t, |ui| {
+                let mut i = usize::from(s.tool_holder == 2);
+                if craft_ui::segmented(ui, &mut i, &["1", "2"]).changed() {
+                    s.tool_holder = if i == 1 { 2 } else { 1 };
+                    changed = true;
+                }
+            });
+            changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.force).range(1..=33).speed(0.1)))
                 .on_hover_text(format!(
-                    "Enough to dent the foil without tearing it. Around {} is a place to start for this foil: try it on a spare piece first.",
-                    tx.foil.starting_force()
+                    "Enough to dent the foil without tearing it. {} starts at {}: try it on a spare piece first. What you set is kept for this foil.",
+                    tx.foil.label(),
+                    start.force
                 ))
                 .changed();
-            stylus_changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(&mut stylus.speed).range(1..=30).speed(0.1))).changed();
-            stylus_changed |= row(ui, "Passes", t, |ui| ui.add(egui::DragValue::new(&mut stylus.passes).range(1..=3).speed(0.05)))
+            changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(&mut s.speed).range(1..=30).speed(0.1))).changed();
+            changed |= row(ui, "Passes", t, |ui| ui.add(egui::DragValue::new(&mut s.passes).range(1..=3).speed(0.05)))
                 .on_hover_text("Press each groove more than once for a deeper line.")
                 .changed();
+            if changed {
+                stylus.tool_holder = s.tool_holder;
+                texture::tune(tuned, tx.foil, &s);
+                stylus_changed = true;
+            }
             ui.add_space(space::XS);
             let steps: Vec<String> = tx.foil.steps().iter().enumerate().map(|(i, step)| format!("{}. {step}", i + 1)).collect();
             note(ui, &steps.join("\n"), t);
+            // What the cards are cut as: the sheet's paper, or the foil cards on their own.
+            let name = cut_as_names.iter().find(|(f, _)| *f == tx.foil).map_or("", |(_, n)| n.as_str());
+            let id = tx.foil.material();
+            if tx.foil.method() == Method::Sticker {
+                note(ui, &format!("The foil cards are cut as {name}."), t);
+            } else if paper_material.as_deref() != Some(id) && !name.is_empty() {
+                note(ui, &format!("With the {} on it, the sheet cuts best as {name}.", tx.foil.label().to_lowercase()), t);
+                if craft_ui::button(ui, &format!("Cut as {name}"), Variant::Secondary)
+                    .on_hover_text("Cut the paper in the printer as this material, here and under Cut as in the Print panel")
+                    .clicked()
+                {
+                    cut_as = Some(id);
+                }
+            }
             ui.add_enabled_ui(!cutting, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::XS;
                     press = craft_ui::button_with_icon(ui, Some("stamp"), "Press the texture", Variant::Secondary)
                         .on_hover_text(format!("Press the texture into sheet {}", doc.sheet + 1))
                         .clicked();
-                    if tx.foil == Foil::Sticker {
+                    if tx.foil.method() == Method::Sticker {
                         cut_foil = craft_ui::button_with_icon(ui, Some("scissors"), "Cut the foil cards", Variant::Secondary)
                             .on_hover_text(format!("Cut sheet {}'s cards out of the foil card stock, from the mat's corner", doc.sheet + 1))
                             .clicked();
@@ -1400,6 +1437,9 @@ impl App {
         }
         if cut_foil {
             self.pending.push("cut.foil_cards".into());
+        }
+        if let Some(id) = cut_as {
+            self.choose_material(Some(id.to_owned()), now);
         }
     }
 }

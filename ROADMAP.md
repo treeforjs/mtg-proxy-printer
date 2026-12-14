@@ -10,6 +10,7 @@ After the first runs on a Silhouette Cameo 5 and an Epson ET-2980:
 - Fixes from those runs: the test cut, reading the registration marks, calibration,
   margins, lining up the backs and measuring the colour.
 - Default blade settings for card stock, from real cuts.
+- Stylus settings for each foil, and the cut for laminated sheets, from real presses.
 - Troubleshooting written from what actually goes wrong.
 
 And designs of your own, not only cards: paper crafts, vinyl, iron-on and stickers.
@@ -42,6 +43,8 @@ Ticked off as each one is done:
 - [x] Inner cuts before outer ones
 - [x] Textured foil: a stylus presses grooves into foil laid over the print, following
       the art, a pattern, or both
+- [x] A choice of foils (laminates, printable foil stock, mirror and holographic card),
+      each with its own stylus settings
 
 ### Materials and cutting
 

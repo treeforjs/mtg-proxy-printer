@@ -588,29 +588,39 @@ a textured foil card does. Open **Textured foil** in the Cut view and turn on
   follow, a pattern with its spacing and angle, and where the grooves go (the whole
   card, its gold, the art box or the frame). The grooves show on the preview, with
   how long they take to press.
-- Choose how the foil goes on. The steps under the settings follow your choice.
-  - **Foil laminate over the print**: a clear self-adhesive foil laminate
-    (holographic, clear or tinted) smoothed over the printed cards, which show
-    through it. Print the sheet and let the ink dry, lay the laminate over the cards
-    trimmed to keep it off the marks, press the texture, then cut the sheet without
-    moving the mat.
-  - **Printed on foil card stock**: the cards printed straight onto inkjet foil or
-    metallic card stock, with nothing to add. Let it dry well first. The marks print
-    on the shiny stock too, and the cutter's sensor may not read them there: try one
-    sheet before a whole run.
-  - **Foil card stock under a sticker**: foil card stock the size of the paper goes
-    in the mat's top-left corner, and the texture is pressed and the foil cards cut
-    from the corner, with no marks. Then print the sheet on clear sticker paper, cut
-    it as usual, and stick each card on its foil card with the edges lined up.
+- Choose the foil. The steps under the settings follow your choice. There are three
+  ways to put it on:
+  - **Over the print**, a clear self-adhesive laminate smoothed over the printed
+    cards, which show through it: **holographic** (a rainbow sheen), **sparkle**
+    (tiny glints, like glitter or stars), **shattered glass**, **gold** (holographic
+    with a gold tint, for gold frames), or **clear gloss** (no rainbow: only the
+    grooves catch the light, like an etched foil). Print the sheet and let the ink
+    dry, lay the laminate over the cards trimmed to keep it off the marks, press the
+    texture, then cut the sheet without moving the mat.
+  - **Printed on**: **metallic card stock** made for inkjet printers, or
+    **holographic sticker paper** stuck whole onto plain card stock once it's
+    printed. The pale parts of the art shimmer or turn holographic. Let it dry well
+    first. The marks print on the shiny surface too, and the cutter's sensor may not
+    read them there: try one sheet before a whole run.
+  - **Under a clear sticker**: **gold** or **silver mirror card**, or **holographic
+    card**, the size of the paper, goes in the mat's top-left corner, and the texture
+    is pressed and the foil cards cut from the corner, with no marks. Then print the
+    sheet on clear sticker paper, cut it as usual, and stick each card on its foil
+    card with the edges lined up.
 - Put a stylus (an embossing tool or an empty pen) in tool holder 2, and the blade in
   holder 1. Choose **Press the texture**: the cutter reads the marks (or starts from
   the corner) and presses the grooves.
 - Leave the mat where it is and choose **Cut sheet**, or **Cut the foil cards** for
   stickers. The cutter reads the marks again and cuts the cards out.
 
-Try the stylus force on a spare piece first: enough to dent the foil without tearing
-it. The force's tip suggests where to start for each kind of foil. On the command
-line: `magiccraft texture PROJECT --sheet 1 --look gold --foil laminate`.
+Each foil starts with its own stylus force, speed and passes. Try them on a spare
+piece first: enough to dent the foil without tearing it. What you set is kept for that
+foil, and the arrow beside **Stylus** takes it back to where it started. A laminate or
+sticker paper on top makes the sheet tougher to cut, so for those the section offers
+to cut the sheet as **Card stock, laminated** (a material of its own, deeper and
+harder than card stock alone); the foil cards under a sticker are cut as foil card
+stock. On the command line: `magiccraft texture PROJECT --sheet 1 --look gold --foil
+holo-laminate`, and `magiccraft foils` lists the foils with their stylus settings.
 
 **Blade starting points (AutoBlade).** Depth 7, force 30, speed 10 and 2 passes is
 a careful start for 65–80 lb (175–215 gsm) card stock. For heavier stock raise the
@@ -618,8 +628,8 @@ depth to 8–10 and the force towards 33 (the maximum), and slow down. Always te
 a spare sheet first.
 
 **Materials.** Rather than setting the blade by hand, choose what you're cutting under
-Cut › **Material**: card stock of each weight, textured, glitter and foil card stock,
-photo paper and more, each with its own blade, depth, force, speed and passes. The
+Cut › **Material**: card stock of each weight, textured, glitter, foil and laminated
+card stock, photo paper and more, each with its own blade, depth, force, speed and passes. The
 built-in settings are starting points; change them for your stock and the change is
 kept with the material (**Back to its starting settings** undoes it), or make a
 material of your own from the blade settings with **+**. Link each paper to its
@@ -861,8 +871,8 @@ as with mats: a roll for each colour, its pieces packed from the top to use as l
 of it as can be. A design that prints is cut from the printed page on a mat.
 
 **Materials.** Choose what the design is cut from under **Material** in the Cut
-panel: copy paper, card stock (light, 65–80 lb and heavy), textured, glitter and foil
-card stock, photo paper, vellum, kraft board, chipboard (Kraft blade), thin
+panel: copy paper, card stock (light, 65–80 lb and heavy), textured, glitter, foil
+and laminated card stock, photo paper, vellum, kraft board, chipboard (Kraft blade), thin
 cardboard, adhesive, iron-on and printable vinyl, sticker paper, washi sheets,
 bonded fabric, or felt (rotary blade). It fills in the blade settings, says which
 blade to put in which holder, and the design keeps it. The settings are starting
@@ -1077,15 +1087,17 @@ magiccraft cut DESIGN.mcdesign --mat N [--dry-run] [--svg OUT.svg]
 magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg] [--material NAME]
                                     Cut a drawing's outlines: an SVG where its
                                     page puts them, a DXF in the middle of the mat
-magiccraft texture PROJECT --sheet N [--look gold|foil|off]
-                  [--foil laminate|stock|sticker] [--cut-foil] [--dry-run]
-                  [--pause] [--svg OUT.svg]
+magiccraft texture PROJECT --sheet N [--look gold|foil|off] [--foil FOIL]
+                  [--cut-foil] [--dry-run] [--pause] [--svg OUT.svg]
                                     Press textured foil's grooves with the
                                     stylus, then cut without moving the mat.
                                     --look and --foil set the project's texture
-                                    and save it. Foil card stock under a sticker
-                                    is pressed from the mat's corner, and
+                                    and save it. Foil card under a sticker is
+                                    pressed from the mat's corner, and
                                     --cut-foil cuts its cards out
+magiccraft foils                    List the foils, how each goes on, and the
+                                    stylus and material each is pressed and
+                                    cut with
 magiccraft test-cut [--card mtg|poker|japanese] [--dry-run] [--material NAME]
                                     Cut one card outline on blank paper, to try
                                     the cutter and blade before printing

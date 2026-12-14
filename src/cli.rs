@@ -11,7 +11,7 @@ use crate::layout::{LayoutSettings, compute_layout, paper_size};
 use crate::pdf::Sides;
 use crate::project::{self, Project, SheetsOptions};
 use crate::settings::Settings;
-use crate::texture::{self, Foil, Texture};
+use crate::texture::{self, Foil, Method, Texture};
 use crate::{cutpaths, pdf, printing, scryfall};
 
 pub const USAGE: &str = "\
@@ -111,17 +111,16 @@ Usage:
                                       Cut a drawing's outlines: an SVG where its page
                                       puts them (in the middle when they're off the mat),
                                       a DXF in the middle of the mat
-  magiccraft texture PROJECT --sheet N [--look gold|foil|off]
-                    [--foil laminate|stock|sticker] [--cut-foil] [--dry-run] [--pause]
-                    [--svg OUT.svg]
+  magiccraft texture PROJECT --sheet N [--look gold|foil|off] [--foil FOIL]
+                    [--cut-foil] [--dry-run] [--pause] [--svg OUT.svg]
                                       Press textured foil's grooves with the stylus,
                                       then cut without moving the mat. --look and --foil
                                       set the project's texture and save it: gleaming
-                                      gold, textured foil, or none; a foil laminate over
-                                      the print, the cards printed on foil card stock,
-                                      or foil card stock under a clear sticker, pressed
-                                      from the mat's corner. --cut-foil cuts those foil
-                                      cards
+                                      gold, textured foil, or none; and the foil (see
+                                      foils). Foil card under a sticker is pressed from
+                                      the mat's corner, and --cut-foil cuts its cards
+  magiccraft foils                    List the foils, how each goes on, and the stylus
+                                      and material each is pressed and cut with
   magiccraft test-cut [--card mtg|poker|japanese] [--dry-run] [--material NAME]
                                       Cut one card outline on blank paper, to try the
                                       cutter and blade before anything is printed
@@ -172,6 +171,7 @@ pub fn is_command(args: &[String]) -> bool {
                 | "texture"
                 | "test-cut"
                 | "materials"
+                | "foils"
                 | "calibration-pdf"
                 | "cut-calibration"
                 | "calibrate"
@@ -524,7 +524,10 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 return Err("A design has no printed cards to texture.".into());
             }
             let foil = match a.value("--foil") {
-                Some(name) => Some(Foil::from_name(name).ok_or_else(|| format!("Unknown foil {name}. Use laminate, stock or sticker."))?),
+                Some(name) => Some(Foil::from_name(name).ok_or_else(|| {
+                    let names: Vec<&str> = Foil::ALL.iter().map(|f| f.name()).collect();
+                    format!("Unknown foil {name}. Use one of {}.", names.join(", "))
+                })?),
                 None => None,
             };
             if let Some(look) = a.value("--look") {
@@ -551,7 +554,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let foil = p.texture.as_ref().map(|t| t.foil).unwrap_or_default();
             let l = p.layout().map_err(|e| e.to_string())?;
             if a.flag("--cut-foil") {
-                let job = texture::foil_cards_job(&p, sheet, &settings.cut)?;
+                let job = texture::foil_cards_job(&p, sheet, &settings.cut, &settings.materials)?;
                 if let Some(svg) = a.value("--svg") {
                     std::fs::write(svg, cutpaths::paths_to_svg(&job.paths, l.width, l.height, None)).map_err(|e| e.to_string())?;
                     println!("Wrote {svg}");
@@ -559,23 +562,46 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 eprintln!("Cutting sheet {}'s foil cards from the mat's top-left corner.", sheet + 1);
                 return run_on_cutter(&one(&job), a.flag("--dry-run"), Some(Pressing::FoilCards), false);
             }
-            let job = texture::sheet_job(&p, sheet, &settings.cut, &settings.stylus)?;
+            let s = texture::stylus_for(foil, &settings.stylus, &settings.foil_stylus);
+            let job = texture::sheet_job(&p, sheet, &settings.cut, &s)?;
             if let Some(svg) = a.value("--svg") {
                 let marks = job.marks.as_ref();
                 std::fs::write(svg, cutpaths::paths_to_svg(&job.paths, l.width, l.height, marks)).map_err(|e| e.to_string())?;
                 println!("Wrote {svg}");
             }
-            let s = &settings.stylus;
             let (length, grooves) = texture::measure(&job.paths);
             eprintln!(
-                "Pressing {grooves} grooves, {:.1} m in all, with the stylus in tool holder {} at force {} (about {:.0} min).",
+                "Pressing {grooves} grooves into {}, {:.1} m in all, with the stylus in tool holder {} at force {} (about {:.0} min).",
+                foil.label().to_lowercase(),
                 length / 1000.0,
                 s.tool_holder,
                 s.force,
-                texture::minutes(length, grooves, s.speed, 1).ceil()
+                texture::minutes(length, grooves, s.speed, s.passes).ceil()
             );
             let stylus = [cutter::Stage { job, doing: String::new(), tool: cutter::tools::ToolKind::Stylus }];
-            run_on_cutter(&stylus, a.flag("--dry-run"), Some(Pressing::Texture(sheet, foil)), a.flag("--pause"))
+            run_on_cutter(&stylus, a.flag("--dry-run"), Some(Pressing::Texture(sheet, foil.method())), a.flag("--pause"))
+        }
+        "foils" => {
+            Args::parse(&rest, &[]).unknown_flags(&[])?;
+            let settings = Settings::load();
+            for m in texture::Method::ALL {
+                println!("{}:", m.heading());
+                for f in texture::Foil::ALL.into_iter().filter(|f| f.method() == m) {
+                    let s = texture::stylus_for(f, &settings.stylus, &settings.foil_stylus);
+                    let set = if settings.foil_stylus.iter().any(|t| t.foil == f) { ", as you set it" } else { "" };
+                    let cut = crate::materials::find(&settings.materials, f.material()).map_or_else(String::new, |m| m.name);
+                    println!(
+                        "  {:<20}{}. Stylus force {}, speed {}, {} pass{}{set}; cut as {cut}.",
+                        f.name(),
+                        f.label(),
+                        s.force,
+                        s.speed,
+                        s.passes,
+                        if s.passes == 1 { "" } else { "es" }
+                    );
+                }
+            }
+            Ok(())
         }
         "materials" => {
             Args::parse(&rest, &[]).unknown_flags(&[])?;
@@ -1186,8 +1212,8 @@ fn one(job: &CutJob) -> [cutter::Stage; 1] {
 /// A textured foil job, which says other things than a cut.
 #[derive(Clone, Copy)]
 enum Pressing {
-    /// The texture of a sheet (0-based), on this foil.
-    Texture(usize, Foil),
+    /// The texture of a sheet (0-based), on a foil that goes on this way.
+    Texture(usize, Method),
     /// The foil cards stickers go on.
     FoilCards,
 }
@@ -1207,8 +1233,8 @@ fn run_on_cutter(stages: &[cutter::Stage], dry_run: bool, pressing: Option<Press
             let _ = std::io::stdin().read_line(&mut line);
             go_on.store(true, Ordering::Relaxed);
         }
-        (Progress::LoadMedia, Some(Pressing::Texture(_, Foil::Sticker) | Pressing::FoilCards)) => {
-            eprintln!("Load the mat with the foil card stock in its top-left corner, against the guide.")
+        (Progress::LoadMedia, Some(Pressing::Texture(_, Method::Sticker) | Pressing::FoilCards)) => {
+            eprintln!("Load the mat with the foil card in its top-left corner, against the guide.")
         }
         (Progress::LoadMedia, Some(Pressing::Texture(..))) => {
             eprintln!("Load the mat with the printed sheet, its marks uncovered (top-left corner first).")
@@ -1216,7 +1242,7 @@ fn run_on_cutter(stages: &[cutter::Stage], dry_run: bool, pressing: Option<Press
         (Progress::Cutting(done, total), Some(Pressing::Texture(..))) => {
             eprintln!("Pressing {}%", (done * 100).checked_div(total).unwrap_or(100))
         }
-        (Progress::Finished, Some(Pressing::Texture(sheet, Foil::Sticker))) => {
+        (Progress::Finished, Some(Pressing::Texture(sheet, Method::Sticker))) => {
             eprintln!("Done. Leave the mat where it is and cut the foil cards: magiccraft texture PROJECT --sheet {} --cut-foil.", sheet + 1)
         }
         (Progress::Finished, Some(Pressing::Texture(sheet, _))) => {
@@ -1651,10 +1677,17 @@ mod tests {
         assert_eq!(run(&s(&["texture", f, "--sheet", "2", "--dry-run"])), 1, "no second sheet");
         assert_eq!(run(&s(&["texture", f, "--cut-foil", "--dry-run"])), 1, "a laminate is cut with the sheet");
         assert_eq!(run(&s(&["texture", f, "--foil", "glitter", "--dry-run"])), 1);
+        assert_eq!(run(&s(&["texture", f, "--foil", "sparkle-laminate", "--dry-run"])), 0);
+        assert_eq!(Project::load(&file).unwrap().texture.unwrap().foil, Foil::SparkleLaminate);
+        assert_eq!(run(&s(&["texture", f, "--cut-foil", "--dry-run"])), 1, "a laminate is cut with the sheet");
+        // How the foil went on before there was a choice still does.
         assert_eq!(run(&s(&["texture", f, "--foil", "sticker", "--dry-run"])), 0);
-        assert_eq!(Project::load(&file).unwrap().texture, Some(Texture { foil: Foil::Sticker, ..Texture::gleaming_gold() }));
+        assert_eq!(Project::load(&file).unwrap().texture, Some(Texture { foil: Foil::GoldMirror, ..Texture::gleaming_gold() }));
+        assert_eq!(run(&s(&["texture", f, "--foil", "holo-card", "--dry-run"])), 0);
         assert_eq!(run(&s(&["texture", f, "--look", "foil", "--dry-run"])), 0);
-        assert_eq!(Project::load(&file).unwrap().texture, Some(Texture { foil: Foil::Sticker, ..Texture::textured_foil() }), "the foil stays");
+        assert_eq!(Project::load(&file).unwrap().texture, Some(Texture { foil: Foil::HoloCard, ..Texture::textured_foil() }), "the foil stays");
+        assert!(is_command(&s(&["foils"])));
+        assert_eq!(run(&s(&["foils"])), 0);
         assert_eq!(run(&s(&["texture", f, "--cut-foil", "--dry-run", "--svg", svg.to_str().unwrap()])), 0);
         assert_eq!(run(&s(&["texture", f, "--look", "off"])), 0);
         assert_eq!(Project::load(&file).unwrap().texture, None);

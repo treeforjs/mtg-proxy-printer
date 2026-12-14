@@ -636,7 +636,7 @@ impl App {
             "cut.texture" => has_cards && self.doc().is_some_and(|d| d.project.texture.is_some()) && !self.cutting(),
             "cut.foil_cards" => {
                 has_cards
-                    && self.doc().is_some_and(|d| d.project.texture.as_ref().is_some_and(|t| t.foil == crate::texture::Foil::Sticker))
+                    && self.doc().is_some_and(|d| d.project.texture.as_ref().is_some_and(|t| t.foil.method() == crate::texture::Method::Sticker))
                     && !self.cutting()
             }
             "cut.design" => self.designing() && !self.cutting(),
@@ -1627,12 +1627,14 @@ impl App {
             }
             CutKind::Texture => {
                 let Some(d) = self.doc() else { return };
-                let (project, sheet, cut, stylus) = (d.project.clone(), d.sheet, self.settings.cut.clone(), self.settings.stylus.clone());
+                let foil = d.project.texture.as_ref().map(|t| t.foil).unwrap_or_default();
+                let stylus = crate::texture::stylus_for(foil, &self.settings.stylus, &self.settings.foil_stylus);
+                let (project, sheet, cut) = (d.project.clone(), d.sheet, self.settings.cut.clone());
                 (d.id, Some(sheet), Box::new(move || crate::texture::sheet_job(&project, sheet, &cut, &stylus).map(pressing)))
             }
             CutKind::FoilCards => {
                 let Some(d) = self.doc() else { return };
-                match crate::texture::foil_cards_job(&d.project, d.sheet, &self.settings.cut) {
+                match crate::texture::foil_cards_job(&d.project, d.sheet, &self.settings.cut, &self.settings.materials) {
                     Ok(j) => (d.id, Some(d.sheet), ready(j)),
                     Err(e) => return self.toasts.push(Toast::error(e)),
                 }
@@ -1656,8 +1658,8 @@ impl App {
                 None => return,
             },
         };
-        // Foil card stock for stickers has no marks: pressed and cut from the mat's corner.
-        let foil = self.doc().and_then(|d| d.project.texture.as_ref()).map(|t| t.foil).unwrap_or_default();
+        // Foil card under a sticker has no marks: pressed and cut from the mat's corner.
+        let foil = self.doc().and_then(|d| d.project.texture.as_ref()).map(|t| t.foil.method());
         // Which tool goes where, and anything to do to one, before the cutter starts.
         for put in instructions {
             self.toasts.push(Toast::info(put));
@@ -1698,7 +1700,7 @@ impl App {
                             None if roll => ("Load the roll", "Load the material from the roll, with no mat: square against the guide."),
                             None => ("Load the mat with the material", "Load the mat with the material in its top-left corner, against the guide."),
                         },
-                        CutKind::Texture | CutKind::FoilCards if foil == crate::texture::Foil::Sticker => (
+                        CutKind::Texture | CutKind::FoilCards if foil == Some(crate::texture::Method::Sticker) => (
                             "Load the mat with the foil card stock",
                             "Load the mat with the foil card stock in its top-left corner, against the guide.",
                         ),
@@ -1738,7 +1740,7 @@ impl App {
             result.map_err(|e| e.to_string())?;
             r.send(match kind {
                 CutKind::Test => Msg::TestCut,
-                CutKind::Texture if foil == crate::texture::Foil::Sticker => {
+                CutKind::Texture if foil == Some(crate::texture::Method::Sticker) => {
                     Msg::Saved { message: "Texture pressed. Leave the mat where it is and cut the foil cards.".into() }
                 }
                 CutKind::Texture => Msg::Saved {
@@ -2910,7 +2912,7 @@ mod tests {
         // Foil card stock under stickers: the foil cards are cut on their own.
         assert!(!app.command_enabled("cut.foil_cards"));
         if let Some(d) = app.docs.get_mut(app.active) {
-            d.edit(|p| p.texture = p.texture.clone().map(|t| crate::texture::Texture { foil: crate::texture::Foil::Sticker, ..t }));
+            d.edit(|p| p.texture = p.texture.clone().map(|t| crate::texture::Texture { foil: crate::texture::Foil::GoldMirror, ..t }));
         }
         assert!(app.command_enabled("cut.foil_cards"));
         app.run(&ctx, "cut.foil_cards");

@@ -149,11 +149,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - **Materials**: choose what you're cutting under Cut › Material, and the blade
   settings are filled in for it: which blade, its depth, force, speed and passes.
   The library has copy paper, card stock (light, 65–80 lb and heavy), textured,
-  glitter and foil card stock, photo paper, vellum, kraft board, chipboard, thin
-  cardboard, adhesive, iron-on and printable vinyl, sticker paper, washi sheets,
-  bonded fabric and felt. Their settings are starting points, to try on a spare
-  piece first: changes you make are kept with the material, and **Back to its
-  starting settings** undoes them. Add materials of your own from the blade
+  glitter, foil and laminated card stock, photo paper, vellum, kraft board,
+  chipboard, thin cardboard, adhesive, iron-on and printable vinyl, sticker paper,
+  washi sheets, bonded fabric and felt. Their settings are starting points, to try
+  on a spare piece first: changes you make are kept with the material, and **Back
+  to its starting settings** undoes them. Add materials of your own from the blade
   settings, name them and forget them. A design keeps its material, and each paper
   can be cut as one (**Cut as**, in the Print panel), so choosing textured card stock
   to print cards on also chooses its force and depth to cut them. On the command
@@ -192,10 +192,16 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   raises the art's shapes all over. The Cut view previews the grooves and how long
   they take, and keeps the stylus's force, speed and passes. On the command line:
   `texture PROJECT --sheet N`.
-- **Three ways to put the foil on**, each with its own steps in the Cut view: a clear
-  foil laminate over the print, the cards printed on foil card stock, or foil card
-  stock under a clear sticker, which is pressed and cut from the mat's corner with
-  **Cut the foil cards** (`texture --foil sticker`, then `--cut-foil`).
+- **Ten foils, three ways to put them on**, each with its own steps in the Cut view.
+  Over the print, a clear self-adhesive laminate: holographic, sparkle, shattered
+  glass, gold or clear gloss. Printed on: metallic inkjet card stock, or holographic
+  sticker paper stuck onto card stock. Under a clear sticker, pressed and cut from
+  the mat's corner with **Cut the foil cards**: gold or silver mirror card, or
+  holographic card. Each foil starts with its own stylus force, speed and passes,
+  and keeps them as you set them; a laminate offers to cut the sheet as the new
+  **Card stock, laminated** material, and foil cards are cut as foil card stock.
+  `texture --foil NAME` chooses one (the old `laminate`, `stock` and `sticker` still
+  work), and `foils` lists them.
 - **Wait after reading the marks**, under Cut › Cutter (`cut --pause` on the command
   line): once the cutter has found a sheet's marks, it goes back to the start and
   waits for **Continue**, so a sticky note over the card beside the bottom-left mark
