@@ -1,0 +1,104 @@
+//! Drawing a design as pixels: filled shapes in their colours, for the canvas and for print.
+
+use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+
+use super::geom::{Affine, El};
+use super::{Design, Shape};
+
+/// From millimetres on the mat to pixels: `scale` pixels per millimetre, the mat's corner at
+/// `origin`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Placement {
+    pub scale: f64,
+    pub origin: (f64, f64),
+}
+
+impl Placement {
+    pub fn matrix(&self) -> Affine {
+        Affine::scale(self.scale, self.scale).then(&Affine::translate(self.origin.0, self.origin.1))
+    }
+}
+
+/// The outline as a path for tiny-skia, through `m`.
+pub fn skia_path(path: &[El], m: &Affine) -> Option<tiny_skia::Path> {
+    let mut pb = PathBuilder::new();
+    let p = |pt| {
+        let (x, y) = m.apply(pt);
+        (x as f32, y as f32)
+    };
+    for el in path {
+        match *el {
+            El::Move(a) => {
+                let (x, y) = p(a);
+                pb.move_to(x, y);
+            }
+            El::Line(a) => {
+                let (x, y) = p(a);
+                pb.line_to(x, y);
+            }
+            El::Quad(c, a) => {
+                let ((cx, cy), (x, y)) = (p(c), p(a));
+                pb.quad_to(cx, cy, x, y);
+            }
+            El::Cubic(c1, c2, a) => {
+                let ((x1, y1), (x2, y2), (x, y)) = (p(c1), p(c2), p(a));
+                pb.cubic_to(x1, y1, x2, y2, x, y);
+            }
+            El::Close => pb.close(),
+        }
+    }
+    pb.finish()
+}
+
+fn paint(colour: [u8; 3]) -> Paint<'static> {
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(colour[0], colour[1], colour[2], 255);
+    paint.anti_alias = true;
+    paint
+}
+
+/// Draw one shape: filled when it has an inside, as a line of `line_px` when it hasn't.
+pub fn draw_shape(pixmap: &mut Pixmap, shape: &Shape, at: &Placement, line_px: f32) {
+    let Some(path) = skia_path(&shape.world(), &at.matrix()) else { return };
+    let paint = paint(shape.colour);
+    if shape.is_closed() {
+        pixmap.fill_path(&path, &paint, FillRule::EvenOdd, Transform::identity(), None);
+    } else {
+        let stroke = Stroke { width: line_px, ..Stroke::default() };
+        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
+}
+
+/// The shapes shown, `width` × `height` pixels, on a clear background.
+pub fn render(design: &Design, width: u32, height: u32, at: &Placement, line_px: f32) -> Option<Pixmap> {
+    let mut pixmap = Pixmap::new(width.max(1), height.max(1))?;
+    for s in design.shapes.iter().filter(|s| !s.hidden) {
+        draw_shape(&mut pixmap, s, at, line_px);
+    }
+    Some(pixmap)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::{Kind, Shape};
+
+    #[test]
+    fn shapes_are_drawn_where_they_are_with_holes_left_open() {
+        let mut d = Design::default();
+        let mut ring = crate::design::geom::ellipse(40.0, 40.0);
+        ring.extend(crate::design::geom::ellipse(20.0, 20.0));
+        let id = d.add(Shape::new(Kind::Path { d: ring }, (50.0, 50.0)));
+        d.add(Shape::new(Kind::Line { length: 20.0 }, (50.0, 90.0)));
+        let at = Placement { scale: 1.0, origin: (0.0, 0.0) };
+        let px = render(&d, 100, 100, &at, 2.0).unwrap();
+        let alpha = |x: u32, y: u32| px.pixel(x, y).map_or(0, |p| p.alpha());
+        assert_eq!(alpha(50, 35), 255, "the ring");
+        assert_eq!(alpha(50, 50), 0, "the hole");
+        assert_eq!(alpha(5, 5), 0);
+        assert_eq!(alpha(50, 90), 255, "the line");
+        d.get_mut(id).unwrap().hidden = true;
+        let px = render(&d, 100, 100, &at, 2.0).unwrap();
+        assert_eq!(px.pixel(50, 35).map_or(0, |p| p.alpha()), 0, "hidden shapes aren't drawn");
+    }
+}

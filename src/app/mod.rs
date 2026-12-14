@@ -4,6 +4,7 @@
 mod assets;
 mod canvas;
 mod commands;
+mod design;
 mod dialogs;
 mod doc;
 mod inspector;
@@ -573,54 +574,67 @@ impl App {
 
     // ---- commands ----
 
-    fn palette_items(&self) -> Vec<PaletteItem> {
+    /// Whether a command can run now: as the palette shows it, and for its shortcut.
+    fn command_enabled(&self, id: &str) -> bool {
+        if let Some(enabled) = self.design_command_enabled(id) {
+            return enabled;
+        }
+        // A design has no cards, sheets or sheet printing of the card kind.
+        if self.designing()
+            && (id.starts_with("cards.") || id.starts_with("print.") || id.starts_with("sheet.") || matches!(id, "file.export" | "cut.sheet"))
+        {
+            return false;
+        }
         let has_doc = self.doc().is_some();
         let has_cards = self.doc().is_some_and(|d| !d.project.cards.is_empty());
         let spots = self.doc().map_or(0, |d| d.project.empty_spots());
+        match id {
+            "file.save" | "file.save_as" | "file.close" | "cards.add_deck" | "cards.add_images" | "cards.import_file" => has_doc,
+            "file.export" | "print.print" | "cards.clear" => has_cards,
+            "file.combine" => self.docs.iter().filter(|d| !d.project.is_design()).count() >= 2,
+            "cards.forget_collection" => self.collection.is_some(),
+            "cut.sheet" => has_cards && !self.cutting(),
+            "cut.test" | "cut.calibration_cut" => !self.cutting(),
+            "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
+            "cards.make_card" => has_doc,
+            "cards.low_ink_copy" => has_cards && !self.jobs.is_running(LOW_INK_JOB),
+            "cards.edit_card" => self.doc().is_some_and(|d| d.selected.and_then(|i| d.project.cards.get(i)).is_some_and(|c| c.playtest.is_some())),
+            "cards.check_deck" => self.doc().is_some_and(|d| d.project.source.is_some()) && !self.jobs.is_running("Looking at the deck"),
+            "cards.fill_tokens" => spots > 0 && !self.jobs.is_running("Finding tokens"),
+            "cards.fill_reprints" => spots > 0 && self.reprints_waiting() > 0,
+            "cards.fill_copies" => spots > 0 && self.doc().is_some_and(|d| d.selected.is_some()),
+            "cards.export_list" => has_cards,
+            "print.sheet" | "print.range" | "print.color_test" => has_cards,
+            "print.backs" | "print.backs_sheet" | "print.backs_range" => {
+                has_cards && self.settings.print.prints_backs(self.doc().is_some_and(|d| d.project.has_two_sided()))
+            }
+            "print.reset_color" => !self.settings.print.paper.color.sliders_at_zero(),
+            "print.forget_measurement" => self.settings.print.paper.color.measured.is_some(),
+            "print.remove_paper" => !self.settings.print.papers.is_empty(),
+            "print.restore_paper" => self.removed_paper.is_some(),
+            "cut.stop" => self.cutting(),
+            "app.show_setup" => self.settings.setup.hidden,
+            "app.hide_setup" => !self.settings.setup.hidden,
+            "cards.remove" | "cards.replace_image" | "cards.reprint" => self.doc().is_some_and(|d| d.selected.is_some()),
+            "cards.open_reprints" => self.reprint_doc.is_some_and(|id| self.docs.iter().any(|d| d.id == id)),
+            "cards.choose_printing" => {
+                self.doc().is_some_and(|d| d.selected.and_then(|i| d.project.cards.get(i)).is_some_and(printings::has_printings))
+            }
+            "cards.choose_printings" => self.doc().is_some_and(|d| d.project.cards.iter().any(|c| c.default_printing)),
+            "edit.undo" => self.doc().is_some_and(Doc::can_undo),
+            "edit.delete" => self.doc().is_some_and(|d| d.selected.is_some()),
+            "edit.redo" => self.doc().is_some_and(Doc::can_redo),
+            "sheet.next" => self.doc().is_some_and(|d| d.sheet + 1 < d.sheets()),
+            "sheet.prev" => self.doc().is_some_and(|d| d.sheet > 0),
+            _ => true,
+        }
+    }
+
+    fn palette_items(&self) -> Vec<PaletteItem> {
         let mut items: Vec<PaletteItem> = COMMANDS
             .iter()
             .map(|c| {
-                let enabled = match c.id {
-                    "file.save" | "file.save_as" | "file.close" | "cards.add_deck" | "cards.add_images" | "cards.import_file" => has_doc,
-                    "file.export" | "print.print" | "cards.clear" => has_cards,
-                    "file.combine" => self.docs.len() >= 2,
-                    "cards.forget_collection" => self.collection.is_some(),
-                    "cut.sheet" => has_cards && !self.cutting(),
-                    "cut.test" | "cut.calibration_cut" => !self.cutting(),
-                    "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
-                    "cards.make_card" => has_doc,
-                    "cards.low_ink_copy" => has_cards && !self.jobs.is_running(LOW_INK_JOB),
-                    "cards.edit_card" => {
-                        self.doc().is_some_and(|d| d.selected.and_then(|i| d.project.cards.get(i)).is_some_and(|c| c.playtest.is_some()))
-                    }
-                    "cards.check_deck" => self.doc().is_some_and(|d| d.project.source.is_some()) && !self.jobs.is_running("Looking at the deck"),
-                    "cards.fill_tokens" => spots > 0 && !self.jobs.is_running("Finding tokens"),
-                    "cards.fill_reprints" => spots > 0 && self.reprints_waiting() > 0,
-                    "cards.fill_copies" => spots > 0 && self.doc().is_some_and(|d| d.selected.is_some()),
-                    "cards.export_list" => has_cards,
-                    "print.sheet" | "print.range" | "print.color_test" => has_cards,
-                    "print.backs" | "print.backs_sheet" | "print.backs_range" => {
-                        has_cards && self.settings.print.prints_backs(self.doc().is_some_and(|d| d.project.has_two_sided()))
-                    }
-                    "print.reset_color" => !self.settings.print.paper.color.sliders_at_zero(),
-                    "print.forget_measurement" => self.settings.print.paper.color.measured.is_some(),
-                    "print.remove_paper" => !self.settings.print.papers.is_empty(),
-                    "print.restore_paper" => self.removed_paper.is_some(),
-                    "cut.stop" => self.cutting(),
-                    "app.show_setup" => self.settings.setup.hidden,
-                    "app.hide_setup" => !self.settings.setup.hidden,
-                    "cards.remove" | "cards.replace_image" | "cards.reprint" => self.doc().is_some_and(|d| d.selected.is_some()),
-                    "cards.open_reprints" => self.reprint_doc.is_some_and(|id| self.docs.iter().any(|d| d.id == id)),
-                    "cards.choose_printing" => {
-                        self.doc().is_some_and(|d| d.selected.and_then(|i| d.project.cards.get(i)).is_some_and(printings::has_printings))
-                    }
-                    "cards.choose_printings" => self.doc().is_some_and(|d| d.project.cards.iter().any(|c| c.default_printing)),
-                    "edit.undo" => self.doc().is_some_and(Doc::can_undo),
-                    "edit.redo" => self.doc().is_some_and(Doc::can_redo),
-                    "sheet.next" => self.doc().is_some_and(|d| d.sheet + 1 < d.sheets()),
-                    "sheet.prev" => self.doc().is_some_and(|d| d.sheet > 0),
-                    _ => true,
-                };
+                let enabled = self.command_enabled(c.id);
                 let mut item = PaletteItem::command(c.id, c.label).detail(c.detail).keywords(c.keywords).enabled(enabled);
                 if let Some(i) = c.icon {
                     item = item.icon(i);
@@ -648,6 +662,7 @@ impl App {
         }
         for c in COMMANDS {
             if let Some(s) = c.shortcut
+                && self.command_enabled(c.id)
                 && ctx.input_mut(|i| i.consume_shortcut(&s))
             {
                 self.pending.push(c.id.to_owned());
@@ -657,7 +672,11 @@ impl App {
 
     fn run(&mut self, ctx: &egui::Context, id: &str) {
         let now = ctx.input(|i| i.time);
+        if self.run_design(ctx, id) {
+            return;
+        }
         match id {
+            "edit.delete" => self.pending.push("cards.remove".into()),
             "file.new" => self.new_project(),
             "cards.import_collection" => self.jobs.dialog(ctx, DialogPurpose::ImportCollection, || {
                 rfd::FileDialog::new()
@@ -676,11 +695,16 @@ impl App {
             },
             "file.combine" => {
                 if self.docs.len() >= 2 {
-                    self.combine = Some(self.docs.iter().map(|d| (d.id, !d.project.cards.is_empty())).collect());
+                    self.combine = Some(self.docs.iter().filter(|d| !d.project.is_design()).map(|d| (d.id, !d.project.cards.is_empty())).collect());
                 }
             }
             "file.open" => self.jobs.dialog(ctx, DialogPurpose::OpenProject, || {
-                rfd::FileDialog::new().set_title("Open project").add_filter("Proxy project", &[project::EXTENSION]).pick_file().into_iter().collect()
+                rfd::FileDialog::new()
+                    .set_title("Open project")
+                    .add_filter("Projects and designs", &[project::EXTENSION, crate::design::EXTENSION])
+                    .pick_file()
+                    .into_iter()
+                    .collect()
             }),
             "file.save" => self.save(ctx, false),
             "file.save_as" => self.save_as(ctx, false),
@@ -1018,15 +1042,11 @@ impl App {
 
     fn save_as(&mut self, ctx: &egui::Context, then_close: bool) {
         let Some(d) = self.doc() else { return };
-        let (doc, name) = (d.id, format!("{}.{}", d.title(), project::EXTENSION));
+        let ext = d.project.extension();
+        let (doc, name) = (d.id, format!("{}.{ext}", d.title()));
+        let (title, filter) = if d.project.is_design() { ("Save design", "Design") } else { ("Save project", "Proxy project") };
         self.jobs.dialog(ctx, DialogPurpose::SaveProject { doc, then_close }, move || {
-            rfd::FileDialog::new()
-                .set_title("Save project")
-                .set_file_name(name)
-                .add_filter("Proxy project", &[project::EXTENSION])
-                .save_file()
-                .into_iter()
-                .collect()
+            rfd::FileDialog::new().set_title(title).set_file_name(name).add_filter(filter, &[ext]).save_file().into_iter().collect()
         });
     }
 
@@ -1766,8 +1786,8 @@ impl App {
         match purpose {
             DialogPurpose::OpenProject => self.open_project(&first),
             DialogPurpose::SaveProject { doc, then_close } => {
-                let path = if first.extension().is_some() { first } else { first.with_extension(project::EXTENSION) };
                 let Some(d) = self.doc_by_id(doc) else { return };
+                let path = if first.extension().is_some() { first } else { first.with_extension(d.project.extension()) };
                 match d.save_to(&path) {
                     Ok(()) => {
                         self.settings.add_recent(path);
@@ -1886,11 +1906,12 @@ impl App {
         let now = ctx.input(|i| i.time);
         let is_image =
             |p: &PathBuf| p.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
-        for p in dropped.iter().filter(|p| p.extension().is_some_and(|e| e == project::EXTENSION)) {
+        for p in dropped.iter().filter(|p| p.extension().is_some_and(|e| e == project::EXTENSION || e == crate::design::EXTENSION)) {
             self.open_project(p);
         }
         let lists: Vec<&PathBuf> = dropped.iter().filter(|p| import::is_list_file(p)).collect();
-        if !lists.is_empty() && self.doc().is_none() {
+        // Cards go in a card project: a new one when a design is open.
+        if !lists.is_empty() && self.doc().is_none_or(|d| d.project.is_design()) {
             self.new_project();
         }
         if let Some(doc) = self.doc().map(|d| d.id) {
@@ -1906,7 +1927,7 @@ impl App {
         }
         let images: Vec<CardEntry> = dropped.iter().filter(|p| is_image(p)).map(|p| CardEntry::from_image(p)).collect();
         if !images.is_empty() {
-            if self.doc().is_none() {
+            if self.doc().is_none_or(|d| d.project.is_design()) {
                 self.new_project();
             }
             if let Some(doc) = self.doc().map(|d| d.id) {
@@ -1954,10 +1975,12 @@ impl App {
                     ui.add_space(gap);
                 }
                 if !self.home && !self.docs.is_empty() {
-                    let mut i = Mode::ALL.iter().position(|m| *m == self.mode).unwrap_or(0);
-                    let labels: Vec<&str> = Mode::ALL.iter().map(|m| m.label()).collect();
+                    let modes = self.modes();
+                    let design = self.designing();
+                    let mut i = modes.iter().position(|m| *m == self.mode).unwrap_or(0);
+                    let labels: Vec<&str> = modes.iter().map(|m| m.label_for(design)).collect();
                     if craft_ui::segmented(ui, &mut i, &labels).changed() {
-                        self.pending.push(Mode::ALL.get(i).copied().unwrap_or_default().command().into());
+                        self.pending.push(modes.get(i).copied().unwrap_or_default().command().into());
                     }
                     ui.add_space(space::MD);
                 }
@@ -1969,12 +1992,20 @@ impl App {
         });
     }
 
+    /// The steps the active project has: a design is made, then cut.
+    fn modes(&self) -> Vec<Mode> {
+        if self.designing() { vec![Mode::Cards] } else { Mode::ALL.to_vec() }
+    }
+
     /// The step's main action (right of the top bar), and one secondary beside it.
     fn primary_actions(&mut self, ui: &mut Ui) {
         if self.home {
             return; // Home's own buttons carry its actions
         }
         let Some(d) = self.doc() else { return };
+        if d.project.is_design() {
+            return; // the rail and the inspector carry a design's actions
+        }
         let has_cards = !d.project.cards.is_empty() && d.layout.is_ok();
         let sheets = d.sheets();
         match self.mode {
@@ -2022,7 +2053,18 @@ impl App {
         let small = |s: &str, c| egui::RichText::new(s).size(type_size::SMALL).color(c);
         ui.scope_builder(UiBuilder::new().max_rect(rect.shrink2(vec2(space::MD, 0.0))), |ui| {
             ui.horizontal_centered(|ui| {
-                if let Some(d) = self.doc() {
+                if let Some(d) = self.doc()
+                    && let Some(design) = d.design()
+                {
+                    let n = design.shapes.len();
+                    let (w, h) = design.mat_size();
+                    let parts = [
+                        if n == 1 { "1 shape".to_owned() } else { format!("{n} shapes") },
+                        format!("{} × {} mat", crate::design::length_text(w, design.inches), crate::design::length_text(h, design.inches)),
+                        format!("Zoom {:.0}%", d.view.zoom_percent()),
+                    ];
+                    ui.label(small(&parts.join("   ·   "), t.text_muted));
+                } else if let Some(d) = self.doc() {
                     let cards = d.project.total_cards();
                     let mut parts = vec![if cards == 1 { "1 card".to_owned() } else { format!("{cards} cards") }];
                     if let Ok(l) = &d.layout {
@@ -2172,9 +2214,17 @@ impl App {
         } else {
             let insp = Rect::from_min_max(egui::pos2(body.right() - INSPECTOR_W, body.top()), body.max);
             let canvas_rect = Rect::from_min_max(body.min, egui::pos2(insp.left(), body.bottom()));
+            if !self.modes().contains(&self.mode) {
+                self.mode = Mode::Cards;
+            }
             let mode = self.mode;
             let cut = self.settings.cut.clone();
-            let actions = match self.docs.get(self.active) {
+            let actions = match self.docs.get_mut(self.active) {
+                Some(doc) if doc.project.is_design() => {
+                    let commands = ui.scope_builder(UiBuilder::new().max_rect(canvas_rect), |ui| design::show(ui, doc, &t)).inner;
+                    self.pending.extend(commands);
+                    Vec::new()
+                }
                 Some(doc) => {
                     ui.scope_builder(UiBuilder::new().max_rect(canvas_rect), |ui| canvas::show(ui, doc, &mut self.thumbs, mode, &cut, &t)).inner
                 }
@@ -2309,7 +2359,11 @@ impl App {
                 }
             }
             if let (Some(d), Ok(sel)) = (self.docs.get_mut(self.active), std::env::var("MTGPP_SELECT")) {
-                d.selected = sel.parse().ok();
+                if d.project.is_design() {
+                    d.view.selection = sel.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                } else {
+                    d.selected = sel.parse().ok();
+                }
             }
             // The printings of card N, from Scryfall.
             if let Some(e) = std::env::var("MTGPP_PRINTING").ok().and_then(|v| v.parse().ok()) {

@@ -84,6 +84,9 @@ pub struct Project {
     /// The deck the cards came from, to look at again for what's changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<DeckSource>,
+    /// A design of your own, laid out on the mat, rather than cards on sheets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design: Option<crate::design::Design>,
 }
 
 /// Where a project's cards came from, and how they were found, to find them the same way again.
@@ -147,6 +150,7 @@ impl Default for Project {
             proxy_mark: ProxyMark::Off,
             progress: Vec::new(),
             source: None,
+            design: None,
         }
     }
 }
@@ -240,6 +244,21 @@ impl From<LayoutError> for ProjectError {
 }
 
 impl Project {
+    /// A new, empty design.
+    pub fn new_design() -> Self {
+        Project { design: Some(crate::design::Design::default()), ..Project::default() }
+    }
+
+    /// Whether this is a design of your own rather than cards.
+    pub fn is_design(&self) -> bool {
+        self.design.is_some()
+    }
+
+    /// The extension the project saves with.
+    pub fn extension(&self) -> &'static str {
+        if self.is_design() { crate::design::EXTENSION } else { EXTENSION }
+    }
+
     pub fn load(path: &Path) -> Result<Self, ProjectError> {
         let text = std::fs::read_to_string(path).map_err(|e| ProjectError(format!("Couldn't open {}: {e}", path.display())))?;
         let mut p: Project = serde_json::from_str(&text).map_err(|e| ProjectError(format!("{} isn't a project file: {e}", path.display())))?;

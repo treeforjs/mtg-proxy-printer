@@ -218,6 +218,7 @@ fn status_line(ui: &mut Ui, icon: &str, colour: egui::Color32, text: &str, t: &T
 impl App {
     pub(super) fn inspector(&mut self, ui: &mut Ui, t: &Tokens) {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.mode {
+            Mode::Cards if self.designing() => self.design_panel(ui, t),
             Mode::Cards => self.cards_panel(ui, t),
             Mode::Print => self.print_panel(ui, t),
             Mode::Cut => self.cut_panel(ui, t),

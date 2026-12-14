@@ -32,6 +32,7 @@
   <provides>
     <binary>magiccraft</binary>
     <mediatype>application/x-mtgproxy</mediatype>
+    <mediatype>application/x-mcdesign</mediatype>
   </provides>
   <categories>
     <category>Graphics</category>

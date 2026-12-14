@@ -3,6 +3,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use super::design::View;
 use crate::layout::{LayoutError, PageLayout};
 use crate::project::{Project, ProjectError, SheetMarks};
 
@@ -31,6 +32,8 @@ pub struct Doc {
     pub revision: u64,
     /// The revision of the copy kept in case of a crash, if one is kept.
     pub autosaved: Option<u64>,
+    /// Where a design's canvas looks, and what's selected on it.
+    pub view: View,
 }
 
 impl Doc {
@@ -51,6 +54,7 @@ impl Doc {
             range: None,
             revision: 0,
             autosaved: None,
+            view: View::default(),
         }
     }
 

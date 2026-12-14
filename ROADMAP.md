@@ -17,7 +17,7 @@ Ticked off as each one is done:
 
 ### Designing
 
-- [ ] A design canvas the size of the mat: rulers, snapping, align and distribute,
+- [x] A design canvas the size of the mat: rulers, snapping, align and distribute,
       group, layers
 - [ ] Shapes, and a starter library of them
 - [ ] Text in any installed font, with letter and line spacing, and curved text

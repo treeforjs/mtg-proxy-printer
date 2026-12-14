@@ -3,6 +3,20 @@
 Each release's downloads (a `.deb` and a tarball that installs without building) are on
 the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 
+## 0.3.0 (not released yet)
+
+### Designs of your own
+
+- **New design** (on Home, or Ctrl+Shift+N) opens a canvas the size of the Cameo's
+  mat, for shapes of your own rather than cards: squares, circles, triangles,
+  pentagons, hexagons, octagons, stars, hearts and lines, from the rail on the left.
+  Select, move, size and turn them with the mouse or in the inspector, with rulers,
+  snapping to the grid and to other shapes, align and space evenly, front and back,
+  groups, duplicate, flip, copy and paste between designs, and a Layers list to
+  select, hide and lock shapes. The mat is 12 × 12 or 12 × 24 in, with the material
+  on it sized as you like, measured in millimetres or inches. Designs save as
+  `.mcdesign` files, with undo and crash recovery like any project.
+
 ## 0.2.0 (2026-12-13)
 
 ### Cards

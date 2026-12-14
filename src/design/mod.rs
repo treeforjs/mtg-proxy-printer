@@ -1,0 +1,892 @@
+//! Designs of your own: shapes laid out on the cutter's mat, to cut, draw, score or print.
+//! A design is part of a project, so it saves, undoes and comes back after a crash the same
+//! way the cards do.
+
+pub mod geom;
+pub mod render;
+
+use serde::{Deserialize, Serialize};
+
+use crate::cutter::gpgl::Mat;
+use geom::{Affine, Bounds, El, Point, Poly};
+
+/// The extension a design is saved with. It's a project like any other inside.
+pub const EXTENSION: &str = "mcdesign";
+/// The smallest a shape can be made, in millimetres.
+pub const MIN_SIZE_MM: f64 = 0.5;
+pub const MM_PER_INCH: f64 = 25.4;
+
+/// The colours new shapes take in turn, so each stands apart from the last.
+pub const COLOURS: [[u8; 3]; 8] = [
+    [0x4F, 0x5B, 0xD5],
+    [0xE0, 0x5A, 0x47],
+    [0x2E, 0x9E, 0x6B],
+    [0xE8, 0xA3, 0x17],
+    [0x8E, 0x4F, 0xC2],
+    [0x1C, 0x9A, 0xC4],
+    [0xD6, 0x4F, 0x9A],
+    [0x5C, 0x6B, 0x73],
+];
+
+/// What the cutter does with a shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Op {
+    /// Cut along the outline.
+    #[default]
+    Cut,
+}
+
+/// The outline a shape has before it's moved, turned or stretched.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Kind {
+    Rect {
+        w: f64,
+        h: f64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        corner: f64,
+    },
+    Ellipse {
+        w: f64,
+        h: f64,
+    },
+    Polygon {
+        w: f64,
+        h: f64,
+        sides: u32,
+    },
+    Star {
+        w: f64,
+        h: f64,
+        points: u32,
+        /// How far out the inner corners are, 0–1.
+        inner: f64,
+    },
+    Heart {
+        w: f64,
+        h: f64,
+    },
+    /// A straight line across, such as a fold to score.
+    Line {
+        length: f64,
+    },
+    /// Any outline, centred on the origin.
+    Path {
+        #[serde(with = "geom::svg_data")]
+        d: Vec<El>,
+    },
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
+}
+
+impl Kind {
+    /// The outline, centred on the origin.
+    pub fn outline(&self) -> Vec<El> {
+        match self {
+            Kind::Rect { w, h, corner } => geom::rect(*w, *h, *corner),
+            Kind::Ellipse { w, h } => geom::ellipse(*w, *h),
+            Kind::Polygon { w, h, sides } => geom::polygon(*w, *h, *sides),
+            Kind::Star { w, h, points, inner } => geom::star(*w, *h, *points, *inner),
+            Kind::Heart { w, h } => geom::heart(*w, *h),
+            Kind::Line { length } => vec![El::Move((-length / 2.0, 0.0)), El::Line((length / 2.0, 0.0))],
+            Kind::Path { d } => d.clone(),
+        }
+    }
+
+    /// The width and height the outline has before it's stretched.
+    pub fn natural_size(&self) -> (f64, f64) {
+        match self {
+            Kind::Rect { w, h, .. } | Kind::Ellipse { w, h } | Kind::Polygon { w, h, .. } | Kind::Star { w, h, .. } | Kind::Heart { w, h } => {
+                (*w, *h)
+            }
+            Kind::Line { length } => (*length, 0.0),
+            Kind::Path { d } => Bounds::of_polys(&geom::flatten(d, geom::TOLERANCE_MM)).map_or((0.0, 0.0), |b| (b.w(), b.h())),
+        }
+    }
+
+    /// Whether the size is part of the outline (so a rounded corner stays round when it's
+    /// stretched), rather than a stretch of it.
+    fn sized_by_itself(&self) -> bool {
+        !matches!(self, Kind::Path { .. })
+    }
+
+    /// A name for a new shape of this kind.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Kind::Rect { w, h, .. } if (w - h).abs() < 1e-9 => "Square",
+            Kind::Rect { .. } => "Rectangle",
+            Kind::Ellipse { w, h } if (w - h).abs() < 1e-9 => "Circle",
+            Kind::Ellipse { .. } => "Ellipse",
+            Kind::Polygon { sides: 3, .. } => "Triangle",
+            Kind::Polygon { sides: 5, .. } => "Pentagon",
+            Kind::Polygon { sides: 6, .. } => "Hexagon",
+            Kind::Polygon { sides: 8, .. } => "Octagon",
+            Kind::Polygon { .. } => "Polygon",
+            Kind::Star { .. } => "Star",
+            Kind::Heart { .. } => "Heart",
+            Kind::Line { .. } => "Line",
+            Kind::Path { .. } => "Shape",
+        }
+    }
+}
+
+/// The basic shapes, to add from the tool rail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Basic {
+    Square,
+    Circle,
+    Triangle,
+    Pentagon,
+    Hexagon,
+    Octagon,
+    Star,
+    Heart,
+    Line,
+}
+
+impl Basic {
+    pub const ALL: [Basic; 9] =
+        [Basic::Square, Basic::Circle, Basic::Triangle, Basic::Pentagon, Basic::Hexagon, Basic::Octagon, Basic::Star, Basic::Heart, Basic::Line];
+
+    /// A new shape of this kind, 50 mm across.
+    pub fn kind(self) -> Kind {
+        let s = 50.0;
+        match self {
+            Basic::Square => Kind::Rect { w: s, h: s, corner: 0.0 },
+            Basic::Circle => Kind::Ellipse { w: s, h: s },
+            Basic::Triangle => Kind::Polygon { w: s, h: s * 0.866, sides: 3 },
+            Basic::Pentagon => Kind::Polygon { w: s, h: s * 0.951, sides: 5 },
+            Basic::Hexagon => Kind::Polygon { w: s * 0.866, h: s, sides: 6 },
+            Basic::Octagon => Kind::Polygon { w: s, h: s, sides: 8 },
+            Basic::Star => Kind::Star { w: s, h: s * 0.951, points: 5, inner: 0.4 },
+            Basic::Heart => Kind::Heart { w: s, h: s * 0.9 },
+            Basic::Line => Kind::Line { length: s * 2.0 },
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Basic::Square => "Square",
+            Basic::Circle => "Circle",
+            Basic::Triangle => "Triangle",
+            Basic::Pentagon => "Pentagon",
+            Basic::Hexagon => "Hexagon",
+            Basic::Octagon => "Octagon",
+            Basic::Star => "Star",
+            Basic::Heart => "Heart",
+            Basic::Line => "Line",
+        }
+    }
+
+    pub fn command(self) -> &'static str {
+        match self {
+            Basic::Square => "design.add_square",
+            Basic::Circle => "design.add_circle",
+            Basic::Triangle => "design.add_triangle",
+            Basic::Pentagon => "design.add_pentagon",
+            Basic::Hexagon => "design.add_hexagon",
+            Basic::Octagon => "design.add_octagon",
+            Basic::Star => "design.add_star",
+            Basic::Heart => "design.add_heart",
+            Basic::Line => "design.add_line",
+        }
+    }
+
+    pub fn from_command(id: &str) -> Option<Basic> {
+        Basic::ALL.into_iter().find(|b| b.command() == id)
+    }
+}
+
+/// One thing on the mat.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shape {
+    pub id: u64,
+    pub name: String,
+    #[serde(flatten)]
+    pub kind: Kind,
+    /// Where the middle of the shape is, in millimetres from the mat's top-left corner.
+    pub x: f64,
+    pub y: f64,
+    /// Turned clockwise, in degrees.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation: f64,
+    /// Stretched across and down; negative mirrors it.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub sx: f64,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub sy: f64,
+    pub colour: [u8; 3],
+    #[serde(default)]
+    pub op: Op,
+    /// Shapes with the same group move and change together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+impl Shape {
+    pub fn new(kind: Kind, at: Point) -> Self {
+        Self {
+            id: 0,
+            name: kind.name().to_owned(),
+            kind,
+            x: at.0,
+            y: at.1,
+            rotation: 0.0,
+            sx: 1.0,
+            sy: 1.0,
+            colour: COLOURS[0],
+            op: Op::Cut,
+            group: None,
+            hidden: false,
+            locked: false,
+        }
+    }
+
+    /// A shape of any outline, placed where the outline already is.
+    pub fn from_path(d: &[El], name: &str) -> Self {
+        let (d, at) = geom::centred(d);
+        Self { name: name.to_owned(), ..Self::new(Kind::Path { d }, at) }
+    }
+
+    /// From the shape's own outline to the mat.
+    pub fn matrix(&self) -> Affine {
+        Affine::scale(self.sx, self.sy).then(&Affine::rotate(self.rotation)).then(&Affine::translate(self.x, self.y))
+    }
+
+    /// The outline where it is on the mat.
+    pub fn world(&self) -> Vec<El> {
+        geom::transform(&self.kind.outline(), &self.matrix())
+    }
+
+    pub fn polys(&self) -> Vec<Poly> {
+        geom::flatten(&self.world(), geom::TOLERANCE_MM)
+    }
+
+    pub fn bounds(&self) -> Option<Bounds> {
+        Bounds::of_polys(&self.polys())
+    }
+
+    /// The width and height before turning.
+    pub fn size(&self) -> (f64, f64) {
+        let (w, h) = self.kind.natural_size();
+        (w * self.sx.abs(), h * self.sy.abs())
+    }
+
+    /// Make the shape `w` × `h` before turning, keeping its middle where it is.
+    pub fn set_size(&mut self, w: f64, h: f64) {
+        let (w, h) = (w.max(MIN_SIZE_MM), h.max(MIN_SIZE_MM));
+        if self.kind.sized_by_itself() {
+            match &mut self.kind {
+                Kind::Rect { w: kw, h: kh, corner } => {
+                    (*kw, *kh) = (w, h);
+                    *corner = corner.min(w.min(h) / 2.0);
+                }
+                Kind::Ellipse { w: kw, h: kh }
+                | Kind::Polygon { w: kw, h: kh, .. }
+                | Kind::Star { w: kw, h: kh, .. }
+                | Kind::Heart { w: kw, h: kh } => (*kw, *kh) = (w, h),
+                Kind::Line { length } => *length = w,
+                Kind::Path { .. } => {}
+            }
+            self.sx = self.sx.signum();
+            self.sy = self.sy.signum();
+        } else {
+            let (nw, nh) = self.kind.natural_size();
+            if nw > 1e-9 {
+                self.sx = self.sx.signum() * w / nw;
+            }
+            if nh > 1e-9 {
+                self.sy = self.sy.signum() * h / nh;
+            }
+        }
+    }
+
+    /// Whether the point (on the mat) is on the shape: inside a closed outline, or within
+    /// `slop` of its line.
+    pub fn hit(&self, p: Point, slop: f64) -> bool {
+        if self.bounds().is_none_or(|b| !b.expand(slop).contains(p)) {
+            return false;
+        }
+        let polys = self.polys();
+        geom::inside(&polys, p) || geom::distance_to(&polys, p) <= slop
+    }
+
+    /// Whether the outline has an inside to fill.
+    pub fn is_closed(&self) -> bool {
+        !matches!(self.kind, Kind::Line { .. })
+    }
+}
+
+/// Lining shapes up, as the Align menu does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Centre,
+    Right,
+    Top,
+    Middle,
+    Bottom,
+}
+
+impl Align {
+    pub const ALL: [Align; 6] = [Align::Left, Align::Centre, Align::Right, Align::Top, Align::Middle, Align::Bottom];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Align::Left => "Align left edges",
+            Align::Centre => "Centre across",
+            Align::Right => "Align right edges",
+            Align::Top => "Align top edges",
+            Align::Middle => "Centre down",
+            Align::Bottom => "Align bottom edges",
+        }
+    }
+
+    pub fn command(self) -> &'static str {
+        match self {
+            Align::Left => "design.align_left",
+            Align::Centre => "design.align_centre",
+            Align::Right => "design.align_right",
+            Align::Top => "design.align_top",
+            Align::Middle => "design.align_middle",
+            Align::Bottom => "design.align_bottom",
+        }
+    }
+
+    pub fn from_command(id: &str) -> Option<Align> {
+        Align::ALL.into_iter().find(|a| a.command() == id)
+    }
+}
+
+/// Moving shapes in front of or behind others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrange {
+    Front,
+    Forward,
+    Backward,
+    Back,
+}
+
+/// How the material sits on the mat: its size, from the mat's top-left corner.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Material {
+    pub w: f64,
+    pub h: f64,
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Self { w: 304.8, h: 304.8 }
+    }
+}
+
+/// Material sizes to choose from: (name, width, height) in millimetres.
+pub const MATERIAL_SIZES: [(&str, f64, f64); 6] = [
+    ("12 × 12 in", 304.8, 304.8),
+    ("12 × 24 in", 304.8, 609.6),
+    ("Letter", 215.9, 279.4),
+    ("A4", 210.0, 297.0),
+    ("8.5 × 14 in", 215.9, 355.6),
+    ("6 × 12 in", 152.4, 304.8),
+];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Design {
+    pub shapes: Vec<Shape>,
+    pub mat: Mat,
+    pub material: Material,
+    /// Measure in inches rather than millimetres.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub inches: bool,
+    /// Moving and sizing snap to the grid and to other shapes.
+    pub snap: bool,
+    pub next_id: u64,
+}
+
+impl Default for Design {
+    fn default() -> Self {
+        Self { shapes: Vec::new(), mat: Mat::Mat12x12, material: Material::default(), inches: false, snap: true, next_id: 1 }
+    }
+}
+
+impl Design {
+    /// The mat's cutting area, (width, length) in millimetres.
+    pub fn mat_size(&self) -> (f64, f64) {
+        match self.mat {
+            Mat::Mat12x12 => (304.8, 304.8),
+            Mat::Mat12x24 => (304.8, 609.6),
+            Mat::None => (self.material.w, self.material.h),
+        }
+    }
+
+    /// Where a new shape goes: the middle of the material.
+    pub fn middle(&self) -> Point {
+        (self.material.w / 2.0, self.material.h / 2.0)
+    }
+
+    pub fn get(&self, id: u64) -> Option<&Shape> {
+        self.shapes.iter().find(|s| s.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: u64) -> Option<&mut Shape> {
+        self.shapes.iter_mut().find(|s| s.id == id)
+    }
+
+    fn new_id(&mut self) -> u64 {
+        let used = self.shapes.iter().flat_map(|s| [s.id, s.group.unwrap_or(0)]).max().unwrap_or(0);
+        self.next_id = self.next_id.max(used + 1);
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    /// "Square 2" when there's already a Square.
+    fn fresh_name(&self, base: &str) -> String {
+        let base = match base.rsplit_once(' ') {
+            Some((b, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => b,
+            _ => base,
+        };
+        let taken = |n: &str| self.shapes.iter().any(|s| s.name == n);
+        if !taken(base) {
+            return base.to_owned();
+        }
+        (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_owned())
+    }
+
+    /// Add a shape on top, with a colour of its own. Returns its id.
+    pub fn add(&mut self, mut shape: Shape) -> u64 {
+        shape.id = self.new_id();
+        shape.name = self.fresh_name(&shape.name);
+        if shape.colour == COLOURS[0] {
+            shape.colour = COLOURS.get(self.shapes.len() % COLOURS.len()).copied().unwrap_or(COLOURS[0]);
+        }
+        let id = shape.id;
+        self.shapes.push(shape);
+        id
+    }
+
+    /// The ids with every shape grouped with them, in drawing order.
+    pub fn with_groups(&self, ids: &[u64]) -> Vec<u64> {
+        let groups: Vec<u64> = ids.iter().filter_map(|&id| self.get(id)?.group).collect();
+        self.shapes.iter().filter(|s| ids.contains(&s.id) || s.group.is_some_and(|g| groups.contains(&g))).map(|s| s.id).collect()
+    }
+
+    /// The shapes as things that move on their own: each group, and each shape outside one.
+    pub fn units(&self, ids: &[u64]) -> Vec<Vec<u64>> {
+        let mut out: Vec<Vec<u64>> = Vec::new();
+        let mut seen_groups = Vec::new();
+        for s in self.shapes.iter().filter(|s| ids.contains(&s.id)) {
+            match s.group {
+                Some(g) if seen_groups.contains(&g) => {}
+                Some(g) => {
+                    seen_groups.push(g);
+                    out.push(self.shapes.iter().filter(|o| o.group == Some(g)).map(|o| o.id).collect());
+                }
+                None => out.push(vec![s.id]),
+            }
+        }
+        out
+    }
+
+    /// The box around the shapes.
+    pub fn bounds(&self, ids: &[u64]) -> Option<Bounds> {
+        geom::union_all(self.shapes.iter().filter(|s| ids.contains(&s.id)).filter_map(Shape::bounds))
+    }
+
+    /// The topmost shape shown at the point, if it isn't locked.
+    pub fn hit(&self, p: Point, slop: f64) -> Option<u64> {
+        self.shapes.iter().rev().find(|s| !s.hidden && !s.locked && s.hit(p, slop)).map(|s| s.id)
+    }
+
+    /// The shapes shown whose boxes meet `area`.
+    pub fn in_area(&self, area: &Bounds) -> Vec<u64> {
+        self.shapes.iter().filter(|s| !s.hidden && !s.locked && s.bounds().is_some_and(|b| b.intersects(area))).map(|s| s.id).collect()
+    }
+
+    pub fn move_by(&mut self, ids: &[u64], dx: f64, dy: f64) {
+        for s in self.shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
+            s.x += dx;
+            s.y += dy;
+        }
+    }
+
+    pub fn delete(&mut self, ids: &[u64]) {
+        self.shapes.retain(|s| !ids.contains(&s.id));
+    }
+
+    /// Copies of the shapes, `offset` down and right, on top. Groups stay groups (new ones).
+    /// Returns the copies' ids.
+    pub fn duplicate(&mut self, ids: &[u64], offset: f64) -> Vec<u64> {
+        let copies: Vec<Shape> = self.shapes.iter().filter(|s| ids.contains(&s.id)).cloned().collect();
+        self.paste(copies, offset)
+    }
+
+    /// Add shapes copied from somewhere, `offset` down and right. Returns their new ids.
+    pub fn paste(&mut self, shapes: Vec<Shape>, offset: f64) -> Vec<u64> {
+        let mut groups: Vec<(u64, u64)> = Vec::new();
+        let mut out = Vec::new();
+        for mut s in shapes {
+            s.x += offset;
+            s.y += offset;
+            if let Some(g) = s.group {
+                let new = match groups.iter().find(|(old, _)| *old == g) {
+                    Some((_, n)) => *n,
+                    None => {
+                        let n = self.new_id();
+                        groups.push((g, n));
+                        n
+                    }
+                };
+                s.group = Some(new);
+            }
+            s.id = self.new_id();
+            s.name = self.fresh_name(&s.name);
+            out.push(s.id);
+            self.shapes.push(s);
+        }
+        out
+    }
+
+    /// Group the shapes (and any groups they're in) into one. Returns the group's id.
+    pub fn group(&mut self, ids: &[u64]) -> Option<u64> {
+        let all = self.with_groups(ids);
+        if self.units(&all).len() < 2 {
+            return None;
+        }
+        let g = self.new_id();
+        // Grouped shapes sit together, where the topmost of them was.
+        let top = self.shapes.iter().rposition(|s| all.contains(&s.id))?;
+        let (mut members, mut rest): (Vec<Shape>, Vec<Shape>) = (Vec::new(), Vec::new());
+        let mut insert_at = 0;
+        for (i, s) in std::mem::take(&mut self.shapes).into_iter().enumerate() {
+            if all.contains(&s.id) {
+                members.push(Shape { group: Some(g), ..s });
+            } else {
+                if i < top {
+                    insert_at += 1;
+                }
+                rest.push(s);
+            }
+        }
+        rest.splice(insert_at..insert_at, members);
+        self.shapes = rest;
+        Some(g)
+    }
+
+    pub fn ungroup(&mut self, ids: &[u64]) {
+        for id in self.with_groups(ids) {
+            if let Some(s) = self.get_mut(id) {
+                s.group = None;
+            }
+        }
+    }
+
+    /// Line the shapes up with the box around them all, each group as one; a single shape
+    /// or group lines up with the material.
+    pub fn align(&mut self, ids: &[u64], how: Align) {
+        let units = self.units(ids);
+        let target = if units.len() < 2 { Some(Bounds::new(0.0, 0.0, self.material.w, self.material.h)) } else { self.bounds(ids) };
+        let Some(t) = target else { return };
+        for unit in units {
+            let Some(b) = self.bounds(&unit) else { continue };
+            let (dx, dy) = match how {
+                Align::Left => (t.x0 - b.x0, 0.0),
+                Align::Centre => (t.center().0 - b.center().0, 0.0),
+                Align::Right => (t.x1 - b.x1, 0.0),
+                Align::Top => (0.0, t.y0 - b.y0),
+                Align::Middle => (0.0, t.center().1 - b.center().1),
+                Align::Bottom => (0.0, t.y1 - b.y1),
+            };
+            self.move_by(&unit, dx, dy);
+        }
+    }
+
+    /// Space three or more shapes (or groups) evenly, across or down, between the outermost.
+    pub fn distribute(&mut self, ids: &[u64], across: bool) {
+        let mut units: Vec<(Vec<u64>, Bounds)> = self.units(ids).into_iter().filter_map(|u| self.bounds(&u).map(|b| (u, b))).collect();
+        if units.len() < 3 {
+            return;
+        }
+        let key = |b: &Bounds| if across { b.x0 } else { b.y0 };
+        let size = |b: &Bounds| if across { b.w() } else { b.h() };
+        units.sort_by(|a, b| key(&a.1).total_cmp(&key(&b.1)));
+        let (Some(first), Some(last)) = (units.first(), units.last()) else { return };
+        let span = if across { last.1.x1 - first.1.x0 } else { last.1.y1 - first.1.y0 };
+        let used: f64 = units.iter().map(|(_, b)| size(b)).sum();
+        let gap = (span - used) / (units.len() - 1) as f64;
+        let mut at = key(&first.1);
+        for (unit, b) in &units {
+            let d = at - key(b);
+            if across {
+                self.move_by(unit, d, 0.0);
+            } else {
+                self.move_by(unit, 0.0, d);
+            }
+            at += size(b) + gap;
+        }
+    }
+
+    /// Move the shapes in front of or behind the others, keeping their own order.
+    pub fn arrange(&mut self, ids: &[u64], how: Arrange) {
+        let ids = self.with_groups(ids);
+        if ids.is_empty() {
+            return;
+        }
+        match how {
+            Arrange::Front | Arrange::Back => {
+                let (moved, rest): (Vec<Shape>, Vec<Shape>) = std::mem::take(&mut self.shapes).into_iter().partition(|s| ids.contains(&s.id));
+                self.shapes = if how == Arrange::Front { [rest, moved].concat() } else { [moved, rest].concat() };
+            }
+            Arrange::Forward | Arrange::Backward => {
+                // Swap each unit with the shape (or group) next to it.
+                let forward = how == Arrange::Forward;
+                let n = self.shapes.len();
+                let order: Vec<usize> = if forward { (0..n).rev().collect() } else { (0..n).collect() };
+                for i in order {
+                    let Some(s) = self.shapes.get(i) else { continue };
+                    if !ids.contains(&s.id) {
+                        continue;
+                    }
+                    let j = if forward { i + 1 } else { i.wrapping_sub(1) };
+                    if self.shapes.get(j).is_some_and(|o| !ids.contains(&o.id)) {
+                        self.shapes.swap(i, j);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stretch the shapes by `fx` across and `fy` down, from the fixed point `anchor`.
+    /// Turned shapes keep their shape: they're stretched by the same amount both ways.
+    pub fn scale_about(&mut self, ids: &[u64], anchor: Point, fx: f64, fy: f64) {
+        for s in self.shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
+            s.x = anchor.0 + (s.x - anchor.0) * fx;
+            s.y = anchor.1 + (s.y - anchor.1) * fy;
+            let (w, h) = s.size();
+            let quarter = (s.rotation.rem_euclid(90.0)).min(90.0 - s.rotation.rem_euclid(90.0)) < 1e-6;
+            let (fw, fh) = if !quarter {
+                let f = (fx * fy).abs().sqrt();
+                (f, f)
+            } else if (s.rotation.rem_euclid(180.0) - 90.0).abs() < 1e-6 {
+                (fy.abs(), fx.abs())
+            } else {
+                (fx.abs(), fy.abs())
+            };
+            s.set_size(w * fw, h * fh);
+        }
+    }
+
+    /// Mirror the shapes across (left for right) or down (top for bottom), in place.
+    pub fn flip(&mut self, ids: &[u64], across: bool) {
+        let Some(b) = self.bounds(ids) else { return };
+        let (cx, cy) = b.center();
+        for s in self.shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
+            if across {
+                s.x = 2.0 * cx - s.x;
+                s.sx = -s.sx;
+            } else {
+                s.y = 2.0 * cy - s.y;
+                s.sy = -s.sy;
+            }
+            s.rotation = (-s.rotation).rem_euclid(360.0);
+        }
+    }
+
+    /// Turn the shapes clockwise by `degrees` about `centre`.
+    pub fn rotate_about(&mut self, ids: &[u64], centre: Point, degrees: f64) {
+        let m = Affine::translate(-centre.0, -centre.1).then(&Affine::rotate(degrees)).then(&Affine::translate(centre.0, centre.1));
+        for s in self.shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
+            (s.x, s.y) = m.apply((s.x, s.y));
+            s.rotation = (s.rotation + degrees).rem_euclid(360.0);
+        }
+    }
+}
+
+/// A length as the design measures it: "25.4 mm" or "1 in".
+pub fn length_text(mm: f64, inches: bool) -> String {
+    if inches { format!("{} in", geom::short(mm / MM_PER_INCH)) } else { format!("{} mm", geom::short(mm)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn square(d: &mut Design, x: f64, y: f64, size: f64) -> u64 {
+        d.add(Shape::new(Kind::Rect { w: size, h: size, corner: 0.0 }, (x, y)))
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn a_design_saves_and_reads_back() {
+        let mut d = Design::default();
+        square(&mut d, 50.0, 50.0, 20.0);
+        d.add(Shape::from_path(&geom::parse_svg("M10 10 L30 10 L20 30 Z").unwrap(), "Wedge"));
+        d.add(Shape::new(Basic::Star.kind(), (100.0, 100.0)));
+        d.inches = true;
+        let json = serde_json::to_string(&d).unwrap();
+        assert!(json.contains(r#""type":"path","d":"M-10-"#), "{json}");
+        let back: Design = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.shapes.len(), 3);
+        assert_eq!(back.shapes[1].name, "Wedge");
+        assert!(near(back.shapes[1].x, 20.0) && back.inches);
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    }
+
+    #[test]
+    fn shapes_get_names_colours_and_ids_of_their_own() {
+        let mut d = Design::default();
+        let a = square(&mut d, 0.0, 0.0, 10.0);
+        let b = square(&mut d, 0.0, 0.0, 10.0);
+        assert_ne!(a, b);
+        assert_eq!(d.get(b).unwrap().name, "Square 2");
+        assert_ne!(d.get(a).unwrap().colour, d.get(b).unwrap().colour);
+        let c = d.duplicate(&[b], 5.0);
+        assert_eq!(d.get(c[0]).unwrap().name, "Square 3");
+        assert!(near(d.get(c[0]).unwrap().x, 5.0));
+    }
+
+    #[test]
+    fn sizing_keeps_corners_round_and_stretches_outlines() {
+        let mut s = Shape::new(Kind::Rect { w: 20.0, h: 10.0, corner: 3.0 }, (0.0, 0.0));
+        s.set_size(40.0, 30.0);
+        assert_eq!(s.kind, Kind::Rect { w: 40.0, h: 30.0, corner: 3.0 });
+        let mut p = Shape::from_path(&geom::rect(10.0, 10.0, 0.0), "Box");
+        p.sx = -1.0; // mirrored
+        p.set_size(30.0, 5.0);
+        assert!(near(p.sx, -3.0) && near(p.sy, 0.5));
+        let (w, h) = p.size();
+        assert!(near(w, 30.0) && near(h, 5.0));
+        let b = p.bounds().unwrap();
+        assert!(near(b.w(), 30.0) && near(b.h(), 5.0));
+    }
+
+    #[test]
+    fn turned_shapes_are_hit_where_they_are() {
+        let mut s = Shape::new(Kind::Rect { w: 40.0, h: 4.0, corner: 0.0 }, (50.0, 50.0));
+        assert!(s.hit((65.0, 50.0), 0.0));
+        s.rotation = 90.0;
+        assert!(!s.hit((65.0, 50.0), 0.0));
+        assert!(s.hit((50.0, 65.0), 0.0));
+        let line = Shape::new(Kind::Line { length: 20.0 }, (0.0, 0.0));
+        assert!(line.hit((5.0, 0.5), 1.0) && !line.hit((5.0, 2.0), 1.0));
+    }
+
+    #[test]
+    fn groups_move_as_one() {
+        let mut d = Design::default();
+        let a = square(&mut d, 10.0, 10.0, 10.0);
+        let b = square(&mut d, 40.0, 10.0, 10.0);
+        let c = square(&mut d, 80.0, 40.0, 10.0);
+        let g = d.group(&[a, c]).unwrap();
+        assert_eq!(d.with_groups(&[a]), vec![a, c]);
+        assert_eq!(d.units(&[a, b, c]).len(), 2);
+        // Grouped shapes sit together, where the topmost was.
+        assert_eq!(d.shapes.iter().map(|s| s.id).collect::<Vec<_>>(), vec![b, a, c]);
+        assert_eq!(d.get(c).unwrap().group, Some(g));
+        // Copies of a group are a new group.
+        let copies = d.duplicate(&[a, c], 10.0);
+        let cg = d.get(copies[0]).unwrap().group;
+        assert!(cg.is_some() && cg != Some(g) && cg == d.get(copies[1]).unwrap().group);
+        d.ungroup(&[a]);
+        assert!(d.get(a).unwrap().group.is_none() && d.get(c).unwrap().group.is_none());
+        assert!(d.group(&[a]).is_none(), "one shape is no group");
+    }
+
+    #[test]
+    fn shapes_line_up_and_space_out() {
+        let mut d = Design::default();
+        let a = square(&mut d, 10.0, 10.0, 10.0);
+        let b = square(&mut d, 50.0, 30.0, 20.0);
+        let c = square(&mut d, 100.0, 20.0, 10.0);
+        d.align(&[a, b, c], Align::Top);
+        for id in [a, b, c] {
+            assert!(near(d.bounds(&[id]).unwrap().y0, 5.0));
+        }
+        d.distribute(&[a, b, c], true);
+        let (ba, bb, bc) = (d.bounds(&[a]).unwrap(), d.bounds(&[b]).unwrap(), d.bounds(&[c]).unwrap());
+        assert!(near(bb.x0 - ba.x1, bc.x0 - bb.x1), "even gaps");
+        assert!(near(ba.x0, 5.0) && near(bc.x1, 105.0), "the outermost stay put");
+        // One shape lines up with the material.
+        d.align(&[a], Align::Centre);
+        assert!(near(d.get(a).unwrap().x, d.material.w / 2.0));
+    }
+
+    #[test]
+    fn shapes_go_in_front_and_behind() {
+        let mut d = Design::default();
+        let [a, b, c] = [0.0, 1.0, 2.0].map(|x| square(&mut d, x, 0.0, 1.0));
+        let order = |d: &Design| d.shapes.iter().map(|s| s.id).collect::<Vec<_>>();
+        d.arrange(&[a], Arrange::Front);
+        assert_eq!(order(&d), vec![b, c, a]);
+        d.arrange(&[a], Arrange::Backward);
+        assert_eq!(order(&d), vec![b, a, c]);
+        d.arrange(&[c], Arrange::Back);
+        assert_eq!(order(&d), vec![c, b, a]);
+        d.arrange(&[c], Arrange::Forward);
+        assert_eq!(order(&d), vec![b, c, a]);
+    }
+
+    #[test]
+    fn scaling_and_turning_a_selection_moves_its_shapes_too() {
+        let mut d = Design::default();
+        let a = square(&mut d, 10.0, 10.0, 10.0);
+        let b = square(&mut d, 30.0, 10.0, 10.0);
+        d.scale_about(&[a, b], (5.0, 5.0), 2.0, 2.0);
+        assert!(near(d.get(b).unwrap().x, 55.0) && near(d.get(b).unwrap().size().0, 20.0));
+        d.rotate_about(&[a, b], (35.0, 15.0), 90.0);
+        let sa = d.get(a).unwrap();
+        assert!(near(sa.x, 35.0) && near(sa.y, -5.0) && near(sa.rotation, 90.0), "{sa:?}");
+        // A turned shape stretched across one way changes along its own sides.
+        d.scale_about(&[a], (sa.x, sa.y), 1.0, 2.0);
+        let (w, h) = d.get(a).unwrap().size();
+        assert!(near(w, 40.0) && near(h, 20.0), "{w} {h}");
+    }
+
+    #[test]
+    fn flipping_mirrors_in_place() {
+        let mut d = Design::default();
+        let a = d.add(Shape::from_path(&geom::parse_svg("M0 0 L10 0 L0 5 Z").unwrap(), "Wedge"));
+        let b = square(&mut d, 30.0, 2.5, 5.0);
+        d.get_mut(a).unwrap().rotation = 30.0;
+        let before = d.bounds(&[a, b]).unwrap();
+        let outline = |d: &Design| d.get(a).unwrap().polys()[0].pts.clone();
+        let pts = outline(&d);
+        d.flip(&[a, b], true);
+        let after = d.bounds(&[a, b]).unwrap();
+        assert!(near(before.x0, after.x0) && near(before.x1, after.x1) && near(before.y0, after.y0));
+        assert!(near(d.get(b).unwrap().x, before.x0 + before.x1 - 30.0));
+        // Every point of the wedge is mirrored about the middle of the selection.
+        let mirrored = outline(&d);
+        let cx = before.center().0;
+        for p in &pts {
+            assert!(mirrored.iter().any(|q| near(q.0, 2.0 * cx - p.0) && near(q.1, p.1)), "{p:?}");
+        }
+        d.flip(&[a, b], true);
+        assert!(outline(&d).iter().zip(&pts).all(|(p, q)| near(p.0, q.0) && near(p.1, q.1)), "twice is back");
+    }
+
+    #[test]
+    fn lengths_read_in_either_unit() {
+        assert_eq!(length_text(25.4, true), "1 in");
+        assert_eq!(length_text(12.345, false), "12.35 mm");
+    }
+}

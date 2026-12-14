@@ -64,6 +64,9 @@ out with rounded corners. No Silhouette Studio, no Windows.
 - **Calibrate** once with a printable target sheet. Five targets measure the
   printer's shift and any stretch from the paper feed, so cuts land on the card edges
   across the whole sheet.
+- **Design your own** shapes to cut, not only cards: for paper crafts, vinyl, iron-on
+  and stickers. Squares, circles, stars, hearts, polygons and lines on a canvas the
+  size of the mat, with rulers, snapping, align and distribute, groups and layers.
 - Several projects open in tabs, undo for every edit, a command palette (Ctrl+K),
   light and dark appearances, and unsaved work kept safe from a crash. A command line covers the same jobs for scripts.
 
@@ -602,6 +605,40 @@ square on the mat.
 Cut the calibration sheet again to check: every reading should be close to 0. Each
 sheet refines the last.
 
+### 5. Designs of your own
+
+Not everything has to be a card. **New design** (on Home, or Ctrl+Shift+N) opens a
+canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and stickers.
+
+![A design on the 12 × 12 in mat, with the star selected](docs/images/design-light.jpg)
+
+- **Add shapes** from the rail on the left: squares, circles, triangles, stars,
+  hearts and lines, and pentagons, hexagons and octagons under the shapes button.
+  Each comes in a colour of its own, in the middle of the material.
+- **Select** by clicking, Shift-click to add to the selection, or drag a box over
+  shapes. Drag to move. Drag a corner to size (hold Shift to stretch freely), a side
+  to stretch one way, and the round handle above to turn (Shift turns in steps of
+  15°). The arrow keys nudge, further with Shift.
+- **Snapping**: moving and sizing snap to the grid and to the edges and middles of
+  other shapes and of the material, with a guide showing what lined up. Hold Alt to
+  place freely, or turn snapping off under Mat.
+- **The inspector** shows the selection's position, size (with its proportions kept
+  or not), turn and colour, and what its kind of shape has: a rectangle's corners, a
+  polygon's sides, a star's points.
+- **Arrange**: line shapes up by their edges or middles, space three or more evenly,
+  and put them in front or behind. A single shape or group lines up with the
+  material.
+- **Group** shapes (Ctrl+G) to move and size them as one, and **Ungroup** them with
+  Ctrl+Shift+G. Duplicate with Ctrl+D. Copy and paste go through the clipboard, so
+  shapes can go from one design to another.
+- **Layers** lists every shape, the topmost first, with groups together. Hide a
+  shape to leave it out, or lock it to keep it where it is.
+- **Mat**: 12 × 12 or 12 × 24 in, the size of the material on it (Letter, A4,
+  12 × 12 in and others, or your own), and millimetres or inches.
+
+Designs save as `.mcdesign` files, with undo, tabs and crash recovery like any
+project. Put the material in the top-left corner of the mat, where the cutter starts.
+
 ## Command line
 
 The app's jobs can also run from a terminal. They share the app's blade, printer and
@@ -697,6 +734,7 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | What | Where |
 | --- | --- |
 | Projects | `*.mtgproxy` (JSON). Images beside the project are stored as relative paths |
+| Designs | `*.mcdesign` (JSON, a project with a design in it) |
 | Settings | `~/.config/magiccraft/settings.json` |
 | Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |
 | Scans made in the app | `~/.local/share/magiccraft/scans/` |

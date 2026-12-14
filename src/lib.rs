@@ -11,6 +11,7 @@ pub mod cost;
 pub mod cutpaths;
 pub mod cutter;
 pub mod deck;
+pub mod design;
 pub mod export;
 pub mod fonts;
 pub mod host;

@@ -140,6 +140,12 @@ impl App {
                     if craft_ui::button_with_icon(ui, Some("file-plus"), "New project", Variant::Primary).clicked() {
                         self.pending.push("file.new".into());
                     }
+                    if craft_ui::button_with_icon(ui, Some("shapes"), "New design", Variant::Secondary)
+                        .on_hover_text("Shapes of your own to cut: paper crafts, vinyl, iron-on and stickers")
+                        .clicked()
+                    {
+                        self.pending.push("file.new_design".into());
+                    }
                     if craft_ui::button_with_icon(ui, Some("folder-open"), "Open project", Variant::Secondary).clicked() {
                         self.pending.push("file.open".into());
                     }

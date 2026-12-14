@@ -5,4 +5,9 @@
     <sub-class-of type="application/json"/>
     <glob pattern="*.mtgproxy"/>
   </mime-type>
+  <mime-type type="application/x-mcdesign">
+    <comment>MagicCraft design</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.mcdesign"/>
+  </mime-type>
 </mime-info>
