@@ -1,0 +1,193 @@
+//! New outlines from the selection, in the inspector: weld, slice and the other ways of
+//! combining shapes, and the commands behind them.
+
+use egui::{RichText, Ui};
+
+use craft_ui::tokens::type_size;
+use craft_ui::{Tip, Toast, Tokens, Variant};
+
+use super::super::App;
+use super::super::doc::Doc;
+use crate::design::Design;
+use crate::design::boolean::Combine;
+
+const SLICE_TIP: &str = "Slice: cut two overlapping shapes into their separate pieces, or a shape in two along a line across it";
+
+fn note(ui: &mut Ui, text: &str, t: &Tokens) {
+    ui.add(egui::Label::new(RichText::new(text).size(type_size::SMALL).color(t.text_muted)).wrap());
+}
+
+/// Whether the selection is two things to slice: two shapes, or two groups.
+fn two(design: &Design, sel: &[u64]) -> bool {
+    sel.len() == 2 || design.units(sel).len() == 2
+}
+
+fn combined(design: &Design, sel: &[u64]) -> bool {
+    sel.iter().any(|i| design.get(*i).is_some_and(|s| !s.parts.is_empty()))
+}
+
+impl App {
+    /// Whether one of these commands can run now; None for any other command.
+    pub(in crate::app) fn geometry_command_enabled(&self, id: &str) -> Option<bool> {
+        if Combine::from_command(id).is_none() && !matches!(id, "design.slice" | "design.uncombine") {
+            return None;
+        }
+        let doc = self.doc().filter(|d| d.project.is_design());
+        let (Some(doc), Some(design)) = (doc, doc.and_then(Doc::design)) else { return Some(false) };
+        let sel = doc.view.selection.as_slice();
+        Some(match id {
+            "design.slice" => two(design, sel),
+            "design.uncombine" => combined(design, sel),
+            _ => sel.len() >= 2,
+        })
+    }
+
+    /// Run one of these commands. Returns false for any other command.
+    pub(in crate::app) fn run_geometry(&mut self, ctx: &egui::Context, id: &str) -> bool {
+        let how = Combine::from_command(id);
+        if how.is_none() && !matches!(id, "design.slice" | "design.uncombine") {
+            return false;
+        }
+        let now = ctx.input(|i| i.time);
+        let outcome = {
+            let Some(d) = self.doc_mut() else { return true };
+            let sel = d.view.selection.clone();
+            let mut outcome = Ok(Vec::new());
+            d.edit_design("", now, |design| {
+                outcome = match how {
+                    Some(how) => design.combine(&sel, how).map(|id| vec![id]),
+                    None if id == "design.slice" => design.slice(&sel),
+                    None => Ok(design.uncombine(&sel)),
+                };
+            });
+            if let Ok(ids) = &outcome
+                && !ids.is_empty()
+            {
+                d.view.selection = ids.clone();
+            }
+            outcome
+        };
+        if let Err(e) = outcome {
+            self.toasts.push(Toast::error(e));
+        }
+        true
+    }
+}
+
+/// The inspector's sections for making new outlines from the selection.
+pub(super) fn sections(ui: &mut Ui, design: &Design, sel: &[u64], t: &Tokens, pending: &mut Vec<String>) {
+    combine_section(ui, design, sel, t, pending);
+}
+
+/// Weld, unite, subtract, intersect, exclude and slice the selection, and take apart what
+/// was combined.
+fn combine_section(ui: &mut Ui, design: &Design, sel: &[u64], t: &Tokens, pending: &mut Vec<String>) {
+    let combined = combined(design, sel);
+    if sel.len() < 2 && !combined {
+        return;
+    }
+    craft_ui::section(ui, "design_combine", "Combine", true, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(sel.len() >= 2, |ui| {
+                for how in Combine::ALL {
+                    if craft_ui::icon_button(ui, how.icon(), &Tip::new(how.tip()), false).clicked() {
+                        pending.push(how.command().into());
+                    }
+                }
+            });
+            ui.separator();
+            ui.add_enabled_ui(two(design, sel), |ui| {
+                if craft_ui::icon_button(ui, "slice", &Tip::new(SLICE_TIP), false).clicked() {
+                    pending.push("design.slice".into());
+                }
+            });
+        });
+        if combined {
+            if craft_ui::button_with_icon(ui, Some("split"), "Uncombine", Variant::Secondary)
+                .on_hover_text("Bring back the shapes it was made from")
+                .clicked()
+            {
+                pending.push("design.uncombine".into());
+            }
+        } else {
+            note(ui, "Weld joins shapes for good. What Unite, Subtract, Intersect and Exclude make can be taken apart again.", t);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Pos2, Rect, Vec2, vec2};
+
+    use super::super::super::App;
+    use super::*;
+    use crate::design::Kind;
+
+    fn frame_with(ctx: &egui::Context, app: &mut App, size: Vec2, time: &mut f64, events: Vec<egui::Event>) {
+        *time += 0.05;
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(*time), events, ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+        out.textures_delta.clear();
+    }
+
+    fn run(ctx: &egui::Context, app: &mut App, size: Vec2, time: &mut f64, commands: &[&str]) {
+        for c in commands {
+            app.pending.push((*c).into());
+            frame_with(ctx, app, size, time, Vec::new());
+        }
+    }
+
+    fn design(app: &App) -> &Design {
+        app.doc().and_then(Doc::design).unwrap()
+    }
+
+    fn toasts(app: &App) -> Vec<String> {
+        app.toasts.items().iter().map(|t| t.message.clone()).collect()
+    }
+
+    #[test]
+    fn shapes_weld_unite_and_come_apart_from_the_inspector() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["design.add_square"]);
+        assert!(!app.command_enabled("design.weld") && !app.command_enabled("design.slice"), "one shape");
+        run(&ctx, &mut app, size, &mut time, &["design.add_heart", "edit.select_all"]);
+        assert!(app.command_enabled("design.weld") && app.command_enabled("design.slice") && !app.command_enabled("design.uncombine"));
+        run(&ctx, &mut app, size, &mut time, &["design.weld"]);
+        assert_eq!(design(&app).shapes.len(), 1);
+        assert!(matches!(design(&app).shapes[0].kind, Kind::Path { .. }));
+        assert_eq!(app.doc().unwrap().view.selection, vec![design(&app).shapes[0].id], "the new shape is selected");
+        assert!(!app.command_enabled("design.uncombine"), "welding is for good");
+        run(&ctx, &mut app, size, &mut time, &["edit.undo", "edit.select_all", "design.subtract"]);
+        assert!(app.command_enabled("design.uncombine"));
+        run(&ctx, &mut app, size, &mut time, &["design.uncombine"]);
+        assert_eq!(design(&app).shapes.len(), 2);
+        assert_eq!(app.doc().unwrap().view.selection.len(), 2, "the shapes it was made from are selected");
+        // Slice needs exactly two.
+        run(&ctx, &mut app, size, &mut time, &["design.add_circle", "edit.select_all"]);
+        assert!(!app.command_enabled("design.slice") && app.command_enabled("design.exclude"));
+        run(&ctx, &mut app, size, &mut time, &["design.intersect"]);
+        assert_eq!(design(&app).shapes.len(), 1);
+    }
+
+    #[test]
+    fn what_cannot_be_done_is_said_and_changes_nothing() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["design.add_square", "design.add_line"]);
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| {
+                if let Some(s) = d.shapes.last_mut() {
+                    s.y += 100.0; // well clear of the square
+                }
+            });
+        }
+        run(&ctx, &mut app, size, &mut time, &["edit.select_all", "design.slice", "design.weld"]);
+        assert_eq!(design(&app).shapes.len(), 2);
+        let said = toasts(&app);
+        assert!(said.iter().any(|m| m.contains("doesn't cross")), "{said:?}");
+        assert!(said.iter().any(|m| m.contains("two or more shapes with an inside")), "{said:?}");
+    }
+}

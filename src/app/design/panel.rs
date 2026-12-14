@@ -73,6 +73,9 @@ impl App {
 
     /// Whether a design command can run now; None for commands that aren't about designs.
     pub(in crate::app) fn design_command_enabled(&self, id: &str) -> Option<bool> {
+        if let Some(enabled) = self.geometry_command_enabled(id) {
+            return Some(enabled);
+        }
         let doc = self.doc().filter(|d| d.project.is_design());
         let design = doc.and_then(Doc::design);
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
@@ -149,6 +152,9 @@ impl App {
         }
         if id == "design.nest" {
             self.start_nesting(ctx);
+            return true;
+        }
+        if self.run_geometry(ctx, id) {
             return true;
         }
         let Some(d) = self.doc_mut() else { return false };
@@ -282,6 +288,7 @@ impl App {
         ui.add_space(space::XS);
         if !sel.is_empty() {
             selection_section(ui, doc, &design, &sel, now, t, &mut self.pending);
+            super::geometry::sections(ui, &design, &sel, t, &mut self.pending);
             arrange_section(ui, &design, &sel, t, &mut self.pending);
         }
         if !design.shapes.is_empty() {

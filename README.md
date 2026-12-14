@@ -688,6 +688,18 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
 - **Group** shapes (Ctrl+G) to move and size them as one, and **Ungroup** them with
   Ctrl+Shift+G. Duplicate with Ctrl+D. Copy and paste go through the clipboard, so
   shapes can go from one design to another.
+- **Combine** two or more shapes into one, from the inspector. **Weld** joins
+  overlapping shapes into one outline, with no cuts left where they overlapped:
+  letters of a script font into one word, say. **Unite** joins them too,
+  **Subtract** cuts the shapes on top out of the bottom one, **Intersect** keeps
+  only where they all overlap, and **Exclude** leaves that out. Weld is for good;
+  what the other four make can be taken apart again with **Uncombine**, even after
+  it's been moved, turned or sized. **Slice** cuts two overlapping shapes into their
+  separate pieces (what's left of each, and the overlap), or a shape in two along a
+  line drawn across it. A group counts as one shape; a group on its own combines its
+  shapes with each other. Text works too, by its letters' outlines. Each new shape
+  takes the colour that showed there, and the place in the layers of the shape it
+  came from.
 - **Layers** lists every shape, the topmost first, with groups together. Hide a
   shape to leave it out, or lock it to keep it where it is.
 - **Nesting** fits shapes close together to waste as little material as possible:

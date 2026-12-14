@@ -2,6 +2,7 @@
 //! A design is part of a project, so it saves, undoes and comes back after a crash the same
 //! way the cards do.
 
+pub mod boolean;
 pub mod cut;
 pub mod geom;
 pub mod import;
@@ -244,6 +245,10 @@ pub struct Shape {
     pub hidden: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// The shapes this one was made from by Unite, Subtract, Intersect or Exclude, in its
+    /// own frame, to take it apart again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Shape>,
 }
 
 fn one() -> f64 {
@@ -270,6 +275,7 @@ impl Shape {
             group: None,
             hidden: false,
             locked: false,
+            parts: Vec::new(),
         }
     }
 

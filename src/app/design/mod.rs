@@ -1,6 +1,7 @@
 //! The design canvas: the mat and its shapes, with a rail of shapes to add, rulers along the
 //! top and left, and selecting, moving, sizing and turning shapes with the mouse.
 
+mod geometry;
 mod layout;
 mod panel;
 

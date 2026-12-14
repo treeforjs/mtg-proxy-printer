@@ -23,7 +23,7 @@ Ticked off as each one is done:
 - [x] Text in any installed font, with letter and line spacing, and curved text
 - [x] SVG and DXF import
 - [ ] Pictures (PNG and JPG), with background removal and image trace
-- [ ] Weld, slice, unite, subtract, intersect and exclude
+- [x] Weld, slice, unite, subtract, intersect and exclude
 - [ ] Offset
 - [ ] Contour: leave out parts of a shape's outline
 - [ ] Attach: keep shapes where they are on the mat

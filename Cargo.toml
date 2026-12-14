@@ -23,6 +23,8 @@ rustybuzz = "0.20"
 usvg = { version = "0.45", default-features = false, features = ["text"] }
 # Draws designs: on the canvas, and for printing.
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
+# Welds, slices and offsets designs' outlines.
+i_overlay = "9"
 # Checks an update's download against the release's checksums.
 ring = "0.17"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff"] }

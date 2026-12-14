@@ -105,6 +105,13 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.import", "Import an SVG or DXF…", "Design", Some("file-up")), "open outline vector cut file inkscape illustrator cad"),
     kw(cmd("design.text_to_letters", "Turn text into letters", "Design › Text", Some("ungroup")), "split separate characters"),
     kw(cmd("design.text_to_shape", "Turn text into a shape", "Design › Text", Some("spline")), "outline convert path"),
+    kw(cmd("design.weld", "Weld", "Design › Combine", Some("merge")), "join fuse union merge outline overlap cricut silhouette"),
+    kw(cmd("design.unite", "Unite", "Design › Combine", Some("blend")), "join union merge combine"),
+    kw(cmd("design.subtract", "Subtract", "Design › Combine", Some("copy-minus")), "cut out punch knock minus difference remove"),
+    kw(cmd("design.intersect", "Intersect", "Design › Combine", Some("crop")), "overlap common keep crop"),
+    kw(cmd("design.exclude", "Exclude", "Design › Combine", Some("copy-x")), "xor overlap leave out remove"),
+    kw(cmd("design.slice", "Slice", "Design › Combine", Some("slice")), "cut divide split pieces knife line"),
+    kw(cmd("design.uncombine", "Uncombine", "Design › Combine", Some("split")), "take apart separate break"),
     with_key(kw(cmd("design.duplicate", "Duplicate", "Design", Some("copy")), "copy clone again"), Modifiers::COMMAND, Key::D),
     with_key(cmd("design.group", "Group", "Design", Some("group")), Modifiers::COMMAND, Key::G),
     with_key(cmd("design.ungroup", "Ungroup", "Design", Some("ungroup")), CMD_SHIFT, Key::G),
@@ -291,6 +298,13 @@ pub const ICONS_USED: &[&str] = &[
     "file-up",
     "stamp",
     "layout-dashboard",
+    "merge",
+    "blend",
+    "copy-minus",
+    "crop",
+    "copy-x",
+    "slice",
+    "split",
 ];
 
 #[cfg(test)]

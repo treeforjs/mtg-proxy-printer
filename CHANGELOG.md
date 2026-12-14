@@ -26,6 +26,14 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   place on the page, text included; DXFs keep their units and layers, and loose
   lines and arcs that meet are joined into whole outlines. `cut DRAWING.svg` (or
   `.dxf`) cuts one straight from the command line.
+- **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
+  inspector. Weld joins overlapping shapes into one outline, with no cuts left where
+  they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the
+  bottom one, Intersect keeps only where they all overlap and Exclude leaves that
+  out; what these four make can be taken apart again with **Uncombine**. Slice cuts
+  two overlapping shapes into their separate pieces, or a shape in two along a line
+  drawn across it. Text works too, letters, holes and all, and each new shape keeps
+  the colour that showed there.
 - **Cut the design** from its Cut step. The mat shows each cut in the order it's
   made, numbered, with the moves between them dashed. Cuts inside a shape go before
   the shape itself, so a piece never comes loose before its holes are cut; then the
