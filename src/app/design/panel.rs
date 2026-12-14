@@ -288,7 +288,7 @@ impl App {
         ui.add_space(space::XS);
         if !sel.is_empty() {
             selection_section(ui, doc, &design, &sel, now, t, &mut self.pending);
-            super::geometry::sections(ui, &design, &sel, t, &mut self.pending);
+            super::geometry::sections(ui, doc, &design, &sel, now, t, &mut self.pending);
             arrange_section(ui, &design, &sel, t, &mut self.pending);
         }
         if !design.shapes.is_empty() {

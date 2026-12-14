@@ -3,6 +3,7 @@
 //! way the cards do.
 
 pub mod boolean;
+pub mod contour;
 pub mod cut;
 pub mod geom;
 pub mod import;
@@ -250,6 +251,10 @@ pub struct Shape {
     /// own frame, to take it apart again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Shape>,
+    /// The separate pieces of the outline that Contour leaves out, counted in the order the
+    /// outline draws them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<usize>,
 }
 
 fn one() -> f64 {
@@ -277,6 +282,7 @@ impl Shape {
             hidden: false,
             locked: false,
             parts: Vec::new(),
+            left_out: Vec::new(),
         }
     }
 
@@ -291,9 +297,20 @@ impl Shape {
         Affine::scale(self.sx, self.sy).then(&Affine::rotate(self.rotation)).then(&Affine::translate(self.x, self.y))
     }
 
+    /// The outline before it's moved, turned or stretched, every piece of it.
+    pub fn full_outline(&self) -> Vec<El> {
+        self.kind.outline()
+    }
+
+    /// The outline that's drawn and cut, before it's moved, turned or stretched: without the
+    /// pieces Contour leaves out.
+    pub fn outline(&self) -> Vec<El> {
+        contour::leave_out(self.full_outline(), &self.left_out)
+    }
+
     /// The outline where it is on the mat.
     pub fn world(&self) -> Vec<El> {
-        geom::transform(&self.kind.outline(), &self.matrix())
+        geom::transform(&self.outline(), &self.matrix())
     }
 
     pub fn polys(&self) -> Vec<Poly> {
@@ -368,7 +385,7 @@ impl Shape {
             Kind::Line { .. } => false,
             Kind::Path { d } => {
                 let mut open = false;
-                for e in d {
+                for e in contour::shown(d, &self.left_out) {
                     match e {
                         El::Move(_) if open => return false,
                         El::Move(_) => open = true,
@@ -786,6 +803,11 @@ impl Design {
         let align = text.align;
         let Some(s) = self.get_mut(id) else { return };
         let (ow, oh) = s.kind.natural_size();
+        if let Kind::Text(old) = &s.kind
+            && !contour::same_pieces(old, &text)
+        {
+            s.left_out.clear();
+        }
         s.kind = Kind::Text(text);
         if let Some(n) = name {
             s.name = n;
@@ -828,13 +850,21 @@ impl Design {
             };
             let m = s.matrix();
             let Some(mut at) = self.shapes.iter().position(|o| o.id == s.id) else { continue };
+            let mut first = 0;
             for l in letters {
+                // Each letter leaves out the pieces of it the text did.
+                let count = contour::count(&l.outline);
+                let left_out = contour::within(&s.left_out, first, count);
+                first += count;
+                if left_out.len() == count {
+                    continue;
+                }
                 let (d, c) = geom::centred(&l.outline);
                 let (x, y) = m.apply(c);
                 let name = self.fresh_name(if l.text.trim().is_empty() { "Letter" } else { l.text.trim() });
                 let id = self.new_id();
                 at += 1;
-                self.shapes.insert(at.min(self.shapes.len()), Shape { id, name, kind: Kind::Path { d }, x, y, group, ..s.clone() });
+                self.shapes.insert(at.min(self.shapes.len()), Shape { id, name, kind: Kind::Path { d }, x, y, group, left_out, ..s.clone() });
                 out.push(id);
             }
             self.shapes.retain(|o| o.id != s.id);

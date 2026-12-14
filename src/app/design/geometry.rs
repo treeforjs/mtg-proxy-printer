@@ -1,5 +1,8 @@
 //! New outlines from the selection, in the inspector: weld, slice and the other ways of
-//! combining shapes, and offsets; and the commands behind them.
+//! combining shapes, offsets, and the pieces of an outline left out; and the commands behind
+//! them.
+
+mod contour;
 
 use egui::{RichText, Ui, vec2};
 
@@ -16,7 +19,7 @@ use crate::design::{Design, MM_PER_INCH};
 const SLICE_TIP: &str = "Slice: cut two overlapping shapes into their separate pieces, or a shape in two along a line across it";
 
 /// The commands here, besides Combine's.
-const COMMANDS: [&str; 3] = ["design.slice", "design.uncombine", "design.offset"];
+const COMMANDS: [&str; 4] = ["design.slice", "design.uncombine", "design.offset", "design.show_every_piece"];
 
 /// Where the offset settings are kept between offsets (and between runs of the app).
 fn offset_id() -> egui::Id {
@@ -53,6 +56,7 @@ impl App {
             "design.slice" => two(design, sel),
             "design.uncombine" => combined(design, sel),
             "design.offset" => !sel.is_empty(),
+            "design.show_every_piece" => sel.iter().any(|i| design.get(*i).is_some_and(|s| !s.left_out.is_empty())),
             _ => sel.len() >= 2,
         })
     }
@@ -74,6 +78,10 @@ impl App {
                     (Some(how), _) => design.combine(&sel, how).map(|id| vec![id]),
                     (None, "design.slice") => design.slice(&sel),
                     (None, "design.offset") => design.offset(&sel, &offset),
+                    (None, "design.show_every_piece") => {
+                        design.show_every_piece(&sel);
+                        Ok(Vec::new())
+                    }
                     (None, _) => Ok(design.uncombine(&sel)),
                 };
             });
@@ -91,8 +99,10 @@ impl App {
     }
 }
 
-/// The inspector's sections for making new outlines from the selection.
-pub(super) fn sections(ui: &mut Ui, design: &Design, sel: &[u64], t: &Tokens, pending: &mut Vec<String>) {
+/// The inspector's sections for changing the selection's outline and making new outlines
+/// from it.
+pub(super) fn sections(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens, pending: &mut Vec<String>) {
+    contour::section(ui, doc, design, sel, now, t);
     combine_section(ui, design, sel, t, pending);
     offset_section(ui, design, sel, t, pending);
 }
@@ -186,8 +196,8 @@ mod tests {
 
     use super::super::super::App;
     use super::*;
-    use crate::design::Kind;
     use crate::design::offset::{Corners, Offset};
+    use crate::design::{Kind, Shape, geom};
 
     fn frame_with(ctx: &egui::Context, app: &mut App, size: Vec2, time: &mut f64, events: Vec<egui::Event>) {
         *time += 0.05;
@@ -284,5 +294,37 @@ mod tests {
         let said = toasts(&app);
         assert!(said.iter().any(|m| m.contains("doesn't cross")), "{said:?}");
         assert!(said.iter().any(|m| m.contains("two or more shapes with an inside")), "{said:?}");
+    }
+
+    #[test]
+    fn pieces_left_out_are_drawn_in_the_inspector_and_brought_back() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["file.new_design"]);
+        let mut id = 0;
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| {
+                let mut ring = geom::ellipse(40.0, 40.0);
+                ring.extend(geom::ellipse(20.0, 20.0));
+                id = d.add(Shape::new(Kind::Path { d: ring }, (100.0, 100.0)));
+            });
+            d.view.selection = vec![id];
+        }
+        // The Contour section draws the ring, with nothing left out yet.
+        frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+        assert!(!app.command_enabled("design.show_every_piece"));
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 1.0, |d| {
+                d.toggle_piece(id, 1);
+            });
+        }
+        frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+        assert!(app.command_enabled("design.show_every_piece"));
+        run(&ctx, &mut app, size, &mut time, &["design.show_every_piece"]);
+        assert!(design(&app).get(id).unwrap().left_out.is_empty());
+        assert_eq!(app.doc().unwrap().view.selection, vec![id], "the selection stays");
+        run(&ctx, &mut app, size, &mut time, &["edit.undo"]);
+        assert_eq!(design(&app).get(id).unwrap().left_out, vec![1], "one step to undo");
     }
 }

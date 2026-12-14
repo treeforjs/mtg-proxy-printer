@@ -706,6 +706,14 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   one outline round them all, joined where they come near each other, or one for
   each. The offset goes behind the selection in a colour no other shape has, so it
   stands out. A line gets a band round it, as wide on each side as the distance.
+- **Contour** leaves out some of the separate outlines a shape is drawn with: the
+  hole in a letter, to fill it in, or one piece of an imported drawing you don't
+  want cut. Select the shape and click the piece in the picture under Contour in
+  the inspector; pieces left out are dashed there, and clicking one again (or
+  **Show all**) brings it back. What's left out isn't drawn, cut or combined, but
+  the shape keeps its size and place, so nothing moves when a piece comes back.
+  Text keeps what's left out through changes of size, spacing and curve, and when
+  it's turned into letters or a shape; other words start with every piece shown.
 - **Layers** lists every shape, the topmost first, with groups together. Hide a
   shape to leave it out, or lock it to keep it where it is.
 - **Nesting** fits shapes close together to waste as little material as possible:

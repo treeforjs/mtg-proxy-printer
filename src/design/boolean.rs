@@ -203,9 +203,10 @@ fn placed(part: &Shape, outer: &Affine) -> Shape {
         p.rotation = r.to_degrees().rem_euclid(360.0);
         (p.sx, p.sy) = (sx, sy);
     } else {
-        let outline = geom::transform(&part.kind.outline(), &Affine([a, b, c, d, 0.0, 0.0]));
+        let outline = geom::transform(&part.outline(), &Affine([a, b, c, d, 0.0, 0.0]));
         let (outline, at) = geom::centred(&outline);
         p.kind = Kind::Path { d: outline };
+        p.left_out.clear();
         (p.x, p.y) = (e + at.0, f + at.1);
         (p.rotation, p.sx, p.sy) = (0.0, 1.0, 1.0);
     }

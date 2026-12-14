@@ -38,6 +38,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   or inside it, with round or sharp corners. Overlapping or grouped shapes get one
   outline round them all, or one each if you'd rather. It goes behind the selection
   in a colour of its own: a border for a sticker or a shadow layer for a card.
+- **Contour**, in the inspector: leave out any of the separate outlines a shape is
+  drawn with, such as the hole in a letter or one piece of an imported drawing, by
+  clicking it in a picture of the shape. What's left out isn't drawn or cut, and
+  clicking it again, or Show all, brings it back.
 - **Cut the design** from its Cut step. The mat shows each cut in the order it's
   made, numbered, with the moves between them dashed. Cuts inside a shape go before
   the shape itself, so a piece never comes loose before its holes are cut; then the

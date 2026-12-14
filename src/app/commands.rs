@@ -113,6 +113,10 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.slice", "Slice", "Design › Combine", Some("slice")), "cut divide split pieces knife line"),
     kw(cmd("design.uncombine", "Uncombine", "Design › Combine", Some("split")), "take apart separate break"),
     kw(cmd("design.offset", "Offset", "Design", Some("square-square")), "outline border sticker shadow grow shrink inset outset layer"),
+    kw(
+        cmd("design.show_every_piece", "Show every piece of the outline", "Design › Contour", Some("eye")),
+        "contour left out hidden holes bring back restore",
+    ),
     with_key(kw(cmd("design.duplicate", "Duplicate", "Design", Some("copy")), "copy clone again"), Modifiers::COMMAND, Key::D),
     with_key(cmd("design.group", "Group", "Design", Some("group")), Modifiers::COMMAND, Key::G),
     with_key(cmd("design.ungroup", "Ungroup", "Design", Some("ungroup")), CMD_SHIFT, Key::G),
