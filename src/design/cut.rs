@@ -79,11 +79,21 @@ fn start_distance(p: &Poly, at: Point) -> f64 {
     if p.closed { first } else { first.min(p.pts.last().map_or(f64::INFINITY, |&q| geom::dist(q, at))) }
 }
 
+/// Everything the blade cuts, in the order it's cut.
+pub fn plan(design: &Design) -> Vec<Piece> {
+    order(pieces(design))
+}
+
 /// The paths to send, in order: each loop closed and carried `overcut` mm past its start,
 /// each piece `passes` times over.
 pub fn cut_paths(design: &Design, overcut: f64, passes: u32) -> Vec<Path> {
+    paths_of(plan(design), overcut, passes)
+}
+
+/// Pieces already in order, as the paths to send.
+pub fn paths_of(pieces: Vec<Piece>, overcut: f64, passes: u32) -> Vec<Path> {
     let mut out = Vec::new();
-    for piece in order(pieces(design)) {
+    for piece in pieces {
         let mut pts = piece.poly.cut_points();
         if piece.poly.closed && overcut > 0.0 {
             let extra = cutpaths::walk(&pts, overcut);
@@ -108,7 +118,9 @@ pub fn check(design: &Design) -> Result<(), String> {
     for p in &pieces {
         if p.poly.pts.iter().any(|&q| !mat.contains(q)) {
             let name = design.get(p.shape).map_or("A shape", |s| s.name.as_str());
-            return Err(format!("{name} is partly off the mat, where the blade can't reach. Move it onto the mat to cut it."));
+            return Err(format!(
+                "{name} is partly off the mat, where the blade can't reach. Move it onto the mat to cut it, or cut the design in tiles (under Mat)."
+            ));
         }
     }
     Ok(())

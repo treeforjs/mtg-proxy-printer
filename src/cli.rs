@@ -90,8 +90,10 @@ Usage:
                                       Cut one printed sheet (sheets count from 1).
                                       --pause waits after the marks are read, to peel
                                       off a sticky note over the card beside a mark
-  magiccraft cut DESIGN.mcdesign [--dry-run] [--svg OUT.svg]
-                                      Cut a design, from the mat's top-left corner
+  magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
+                                      Cut a design, from the mat's top-left corner;
+                                      one cut in tiles a tile at a time (the first
+                                      with something on it, unless --tile says)
   magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
                                       Cut a drawing's outlines: an SVG where its page
                                       puts them (in the middle when they're off the mat),
@@ -381,7 +383,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             measure_color(chart, a.positional.get(1).map(Path::new), a.flag("--dry-run"), a.flag("--even-any"))
         }
         "cut" => {
-            let a = Args::parse(&rest, &["--sheet", "--svg"]);
+            let a = Args::parse(&rest, &["--sheet", "--svg", "--tile"]);
             a.unknown_flags(&["--dry-run", "--pause"])?;
             let path = Path::new(a.arg(0, "the project")?);
             let p = if crate::design::import::can_import(path) {
@@ -396,6 +398,20 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             };
             let settings = Settings::load();
             if let Some(design) = &p.design {
+                if design.tiling.on {
+                    let tile = a.value("--tile").map(|v| v.parse().map_err(|_| format!("{v} isn't a tile number."))).transpose()?;
+                    let (job, said) = crate::design::tile::cli_job(design, &settings.cut, tile)?;
+                    if let Some(svg) = a.value("--svg") {
+                        std::fs::write(svg, cutpaths::paths_to_svg(&job.paths, design.material.w, design.material.h, None))
+                            .map_err(|e| e.to_string())?;
+                        println!("Wrote {svg}");
+                    }
+                    eprintln!("{said}");
+                    return cut(&job, a.flag("--dry-run"));
+                }
+                if a.value("--tile").is_some() {
+                    return Err("This design isn't cut in tiles. Turn on Cut in tiles under Mat first.".into());
+                }
                 let job = crate::design::cut::job(design, &settings.cut)?;
                 if let Some(svg) = a.value("--svg") {
                     let (w, h) = design.mat_size();
@@ -1368,6 +1384,16 @@ mod tests {
         }
         p.save(&file).unwrap();
         assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run"])), 1);
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--tile", "2", "--dry-run"])), 1, "not cut in tiles");
+        // In tiles it cuts, a tile at a time: the first with something on it, or the one asked.
+        if let Some(d) = &mut p.design {
+            d.tiling.on = true;
+        }
+        p.save(&file).unwrap();
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run", "--svg", svg.to_str().unwrap()])), 0);
+        assert!(std::fs::read_to_string(&svg).unwrap().contains("<path d=\"M"));
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--tile", "1", "--dry-run"])), 1, "nothing on tile 1");
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--tile", "one", "--dry-run"])), 1);
         // A drawing cuts as it is.
         let drawing = dir.join("box.svg");
         std::fs::write(&drawing, r#"<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50"><rect x="5" y="5" width="40" height="40"/></svg>"#).unwrap();

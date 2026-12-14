@@ -701,6 +701,14 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   back.
 - **Mat**: 12 × 12 or 12 × 24 in, the size of the material on it (Letter, A4,
   12 × 12 in and others, or your own), and millimetres or inches.
+- **Cut in tiles**, under Mat, for a design bigger than the material: it's cut a
+  tile the size of the material at a time, each tile overlapping the next by as much
+  as you set. The tiles show on the mat, numbered, with their overlaps shaded. Shapes
+  that cross a tile's edge are cut exactly at it, so the parts meet. Join the tiles
+  with **Marks**, numbered crosses cut in each overlap on both tiles to lay one over
+  the other, or with **Tabs**, where a shape across a seam is cut cleanly along the
+  middle of the overlap on the later tile and keeps the rest as a glue tab on the
+  earlier one.
 
 Designs save as `.mcdesign` files, with undo, tabs and crash recovery like any
 project.
@@ -713,6 +721,11 @@ never comes loose before its holes are cut, and the nearest cut is always next.
 Choose **Cut the design** and load the mat when asked. The blade settings are the
 same ones the cards use (under Blade); vinyl usually wants less force and one pass.
 A shape off the mat is caught before anything is sent.
+
+A design cut in tiles is cut a tile at a time: the Cut step shows the tile to cut
+next, outlined, with what it cuts, and arrows to choose another. Put that tile's
+material in the mat's corner and choose **Cut tile 1**; when it's done, unload, load
+the material for the next tile and cut that. Tiles with nothing on them are left out.
 
 ## Command line
 
@@ -784,8 +797,10 @@ magiccraft cut PROJECT --sheet N [--dry-run] [--pause] [--svg OUT.svg]
                                     Cut one printed sheet (sheets count from
                                     1). --pause waits after the marks are read,
                                     to peel off a sticky note
-magiccraft cut DESIGN.mcdesign [--dry-run] [--svg OUT.svg]
-                                    Cut a design, from the mat's top-left corner
+magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
+                                    Cut a design, from the mat's top-left corner;
+                                    one cut in tiles a tile at a time (the first
+                                    with something on it, unless --tile says)
 magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
                                     Cut a drawing's outlines: an SVG where its
                                     page puts them, a DXF in the middle of the mat

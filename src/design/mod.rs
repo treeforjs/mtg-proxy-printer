@@ -8,6 +8,7 @@ pub mod import;
 pub mod nest;
 pub mod render;
 pub mod text;
+pub mod tile;
 
 use serde::{Deserialize, Serialize};
 
@@ -462,6 +463,9 @@ pub struct Design {
     /// How shapes are nested to save material.
     #[serde(skip_serializing_if = "nest::Settings::is_default")]
     pub nest: nest::Settings,
+    /// Cutting the design in tiles, when it's bigger than the material.
+    #[serde(skip_serializing_if = "tile::Tiling::is_default")]
+    pub tiling: tile::Tiling,
 }
 
 impl Default for Design {
@@ -474,6 +478,7 @@ impl Default for Design {
             snap: true,
             next_id: 1,
             nest: nest::Settings::default(),
+            tiling: tile::Tiling::default(),
         }
     }
 }

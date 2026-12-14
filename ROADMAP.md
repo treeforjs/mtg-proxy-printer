@@ -53,7 +53,7 @@ Ticked off as each one is done:
 - [ ] A mat preview, with designs split across mats by colour and pieces moved between
       mats
 - [x] Nesting
-- [ ] Tiling designs bigger than the mat
+- [x] Tiling designs bigger than the mat
 - [ ] Cutting from the roll, without a mat
 - [ ] Weeding lines and boxes
 

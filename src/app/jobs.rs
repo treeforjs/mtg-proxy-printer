@@ -187,6 +187,11 @@ pub enum Msg {
         after: Box<crate::design::Design>,
         report: crate::design::nest::Report,
     },
+    /// One tile of a design cut, by number.
+    TileCut {
+        doc: u64,
+        tile: usize,
+    },
 }
 
 #[derive(Clone, Debug)]

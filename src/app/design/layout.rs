@@ -1,19 +1,272 @@
-//! Laying a design out on the material: nesting shapes close together to save it.
+//! Laying a design out on the material: nesting shapes close together to save it, and
+//! cutting a design bigger than the material in tiles.
 
-use egui::Ui;
+use std::sync::Arc;
 
-use craft_ui::tokens::space;
-use craft_ui::{Toast, Tokens, Variant};
+use egui::{Color32, CornerRadius, Painter, Rect, RichText, Stroke, StrokeKind, Ui, vec2};
+
+use craft_ui::tokens::{space, type_size};
+use craft_ui::{Tip, Toast, Tokens, Variant};
 
 use super::super::App;
 use super::super::doc::Doc;
 use super::super::jobs::Msg;
+use super::Mapping;
 use super::panel::{length, note, row};
+use crate::cutter::CutJob;
+use crate::cutter::gpgl::CutSettings;
+use crate::design::cut::{self, Piece};
+use crate::design::geom::Point;
 use crate::design::nest::{self, Report, Turns};
-use crate::design::{Design, MM_PER_INCH};
+use crate::design::tile::{self, Join, Layout};
+use crate::design::{Design, MM_PER_INCH, distance_text};
 
 /// The background job that nests a design.
 pub const NEST_JOB: &str = "Nesting";
+/// The tile grid is content, drawn the same in every appearance.
+const TILE_EDGE: Color32 = Color32::from_rgb(0x5C, 0x6B, 0x73);
+const OVERLAP: Color32 = Color32::from_rgba_premultiplied(0x0E, 0x11, 0x12, 0x1C);
+
+/// How far the view reaches: the mat, and every tile when the design is cut in tiles.
+pub(super) fn extent(design: &Design) -> (f64, f64) {
+    let (w, h) = design.mat_size();
+    tile::tiles(design).iter().fold((w, h), |(w, h), t| (w.max(t.rect.x1), h.max(t.rect.y1)))
+}
+
+fn screen(m: Mapping, r: &crate::design::geom::Bounds) -> Rect {
+    Rect::from_min_max(m.pos((r.x0, r.y0)), m.pos((r.x1, r.y1)))
+}
+
+/// Each tile as material, past the mat where the design reaches.
+pub(super) fn tile_material(painter: &Painter, design: &Design, m: Mapping) {
+    for t in tile::tiles(design) {
+        painter.rect_filled(screen(m, &t.rect), 0.0, super::MATERIAL);
+    }
+}
+
+/// The tiles and what each cuts, worked out again only when the design changes.
+fn cached(ui: &Ui, doc: &Doc, design: &Design) -> Arc<Layout> {
+    let id = egui::Id::new(("design_tiles", doc.id));
+    if let Some((revision, l)) = ui.data(|d| d.get_temp::<(u64, Arc<Layout>)>(id))
+        && revision == doc.revision
+    {
+        return l;
+    }
+    let l = Arc::new(tile::layout(design));
+    ui.data_mut(|d| d.insert_temp(id, (doc.revision, l.clone())));
+    l
+}
+
+/// The tile to cut next: the one chosen, or else the first with something to cut.
+pub(super) fn current_tile(layout: &Layout, chosen: usize) -> Option<usize> {
+    let filled = layout.filled();
+    if filled.contains(&chosen) { Some(chosen) } else { filled.first().copied() }
+}
+
+/// The tile grid: each tile's edge dashed and numbered, the overlaps shaded. In the Cut step
+/// the tile to cut next stands out.
+pub(super) fn tile_grid(ui: &Ui, painter: &Painter, doc: &Doc, design: &Design, m: Mapping, cut_step: bool, t: &Tokens) {
+    let tiles = tile::tiles(design);
+    if tiles.len() < 2 {
+        return;
+    }
+    let current = if cut_step { current_tile(&cached(ui, doc, design), doc.view.tile) } else { None };
+    for (i, a) in tiles.iter().enumerate() {
+        for b in tiles.iter().skip(i + 1) {
+            let (x0, y0, x1, y1) = (a.rect.x0.max(b.rect.x0), a.rect.y0.max(b.rect.y0), a.rect.x1.min(b.rect.x1), a.rect.y1.min(b.rect.y1));
+            if x1 > x0 && y1 > y0 && (a.col == b.col || a.row == b.row) {
+                painter.rect_filled(screen(m, &crate::design::geom::Bounds::new(x0, y0, x1, y1)), 0.0, OVERLAP);
+            }
+        }
+    }
+    for tile in &tiles {
+        let r = screen(m, &tile.rect);
+        let now = current == Some(tile.number);
+        if now {
+            painter.rect_stroke(r, 0.0, Stroke::new(2.0, t.accent), StrokeKind::Inside);
+        } else {
+            let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+            painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0, TILE_EDGE), 6.0, 4.0));
+        }
+        let galley = painter.layout_no_wrap(format!("Tile {}", tile.number), craft_ui::fonts::regular(type_size::CAPTION), Color32::WHITE);
+        let badge = Rect::from_min_size(r.left_top() + vec2(6.0, 6.0), galley.size() + vec2(10.0, 4.0));
+        painter.rect_filled(badge, CornerRadius::same(7), if now { t.accent } else { TILE_EDGE });
+        painter.galley(badge.center() - galley.size() / 2.0, galley, Color32::WHITE);
+    }
+}
+
+/// What the Cut step shows being cut, and where the blade starts: the tile to cut next, when
+/// the design is cut in tiles.
+pub(super) fn cut_preview(ui: &Ui, doc: &Doc, design: &Design) -> (Vec<Piece>, Point) {
+    if !design.tiling.on {
+        return (cut::plan(design), (0.0, 0.0));
+    }
+    tile_preview(&cached(ui, doc, design), doc.view.tile)
+}
+
+/// What the tile to cut next cuts, and its corner, where the blade starts.
+fn tile_preview(l: &Layout, chosen: usize) -> (Vec<Piece>, Point) {
+    match current_tile(l, chosen).and_then(|n| l.tile(n).map(|t| (n, t.rect))) {
+        Some((n, r)) => (l.cuts(n).to_vec(), (r.x0, r.y0)),
+        None => (Vec::new(), (0.0, 0.0)),
+    }
+}
+
+/// Cutting in tiles, under Mat: on or off, the overlap and how the tiles join.
+pub(super) fn tiling_rows(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens) {
+    let tiling = design.tiling;
+    let mut on = tiling.on;
+    let tip = "For a design bigger than the material: cut it a tile the size of the material at a time, to join afterwards.";
+    if ui.checkbox(&mut on, "Cut in tiles").on_hover_text(tip).changed() {
+        doc.edit_design("", now, |d| d.tiling.on = on);
+        doc.view.fit_next = true;
+    }
+    if !on {
+        return;
+    }
+    if let Some(v) = row(ui, "Overlap", t, |ui| length(ui, tiling.overlap, design.inches, 0.0)) {
+        doc.edit_design("design.tile_overlap", now, |d| d.tiling.overlap = v.min(100.0));
+    }
+    row(ui, "Join", t, |ui| {
+        let mut i = Join::ALL.iter().position(|j| *j == tiling.join).unwrap_or(0);
+        let labels: Vec<&str> = Join::ALL.iter().map(|j| j.label()).collect();
+        if craft_ui::segmented(ui, &mut i, &labels).on_hover_text("How the tiles' pieces are lined up and joined").changed() {
+            let join = Join::ALL.get(i).copied().unwrap_or_default();
+            doc.edit_design("", now, |d| d.tiling.join = join);
+        }
+    });
+    let tiles = tile::tiles(design);
+    let (cols, rows) = tiles.last().map_or((1, 1), |t| (t.col + 1, t.row + 1));
+    let count = match tiles.len() {
+        0 | 1 => "The design fits on one tile, the size of the material.".to_owned(),
+        n => format!("{n} tiles, {cols} across and {rows} down, each the size of the material, cut one at a time in the Cut step."),
+    };
+    note(ui, &count, t);
+    note(
+        ui,
+        match tiling.join {
+            Join::Marks => "Numbered crosses are cut in each overlap, on both tiles: lay one tile over the other so the crosses meet.",
+            Join::Tabs => {
+                "A piece cut across a seam is cut cleanly along the middle of the overlap on the later tile, and keeps the rest as a glue tab on the earlier one."
+            }
+        },
+        t,
+    );
+}
+
+/// The tile being cut and how many tiles there are, when a design is cut in tiles.
+type TileOf = Option<(usize, usize)>;
+
+/// The cut job for the design: the tile to cut next when it's cut in tiles, with that tile's
+/// number and how many tiles there are.
+fn design_job(doc: &Doc, settings: &CutSettings) -> Result<(CutJob, TileOf), String> {
+    let design = doc.design().ok_or_else(|| "There's no design open.".to_owned())?;
+    if !design.tiling.on {
+        return cut::job(design, settings).map(|j| (j, None));
+    }
+    tile::check(design)?;
+    let l = tile::layout(design);
+    let n = current_tile(&l, doc.view.tile).ok_or_else(|| "There's nothing to cut on any tile.".to_owned())?;
+    Ok((tile::job(design, settings, n)?, Some((n, l.tiles.len()))))
+}
+
+impl App {
+    /// The active design's cut job, with the tile's number and the count of tiles when it's
+    /// cut in tiles.
+    pub(in crate::app) fn design_job(&self) -> Option<Result<(u64, CutJob, TileOf), String>> {
+        let d = self.doc().filter(|d| d.design().is_some())?;
+        Some(design_job(d, &self.settings.cut).map(|(j, tile)| (d.id, j, tile)))
+    }
+
+    /// The Cut step's main button: the tile to cut next, when the design is cut in tiles.
+    pub(in crate::app) fn design_cut_label(&self, ui: &Ui) -> String {
+        let Some((d, design)) = self.doc().and_then(|d| Some((d, d.design()?))) else { return "Cut the design".into() };
+        if !design.tiling.on {
+            return "Cut the design".into();
+        }
+        current_tile(&cached(ui, d, design), d.view.tile).map_or_else(|| "Cut the design".into(), |n| format!("Cut tile {n}"))
+    }
+
+    /// The Cut step's summary of a design cut in tiles: which tile is next, and its button.
+    pub(in crate::app) fn tiled_cut_section(&mut self, ui: &mut Ui, t: &Tokens) {
+        let Some(d) = self.doc() else { return };
+        let Some(design) = d.design().cloned() else { return };
+        let l = cached(ui, d, &design);
+        let chosen = d.view.tile;
+        let passes = self.settings.cut.passes.max(1);
+        let cutting = self.cutting();
+        let (mut choose, mut cut_now) = (None, false);
+        craft_ui::section(ui, "design_cut", "The design", true, |ui| {
+            if let Err(e) = tile::check(&design) {
+                return super::super::inspector::warning(ui, &e, t);
+            }
+            let filled = l.filled();
+            let Some(current) = current_tile(&l, chosen) else { return };
+            let at = filled.iter().position(|n| *n == current).unwrap_or(0);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(at > 0, |ui| {
+                    if craft_ui::icon_button(ui, "chevron-left", &Tip::new("The tile before"), false).clicked() {
+                        choose = at.checked_sub(1).and_then(|i| filled.get(i)).copied();
+                    }
+                });
+                ui.label(RichText::new(format!("Tile {current} of {}", l.tiles.len())).strong());
+                ui.add_enabled_ui(at + 1 < filled.len(), |ui| {
+                    if craft_ui::icon_button(ui, "chevron-right", &Tip::new("The tile after"), false).clicked() {
+                        choose = filled.get(at + 1).copied();
+                    }
+                });
+            });
+            let pieces = l.cuts(current);
+            let length: f64 = pieces.iter().map(|p| p.poly.length()).sum();
+            let cuts = if pieces.len() == 1 { "1 cut".to_owned() } else { format!("{} cuts", pieces.len()) };
+            let times = if passes == 1 { String::new() } else { format!(", each {passes} times") };
+            note(ui, &format!("{cuts}{times}, {} in all.", distance_text(length * f64::from(passes), design.inches)), t);
+            let empty = l.tiles.len() - filled.len();
+            let skipped = match empty {
+                0 => String::new(),
+                1 => " One tile has nothing on it, so it's left out.".to_owned(),
+                n => format!(" {n} tiles have nothing on them, so they're left out."),
+            };
+            note(ui, &format!("Put the material for tile {current} in the mat's top-left corner, where the tile's own corner goes.{skipped}"), t);
+            if design.tiling.join == Join::Marks && l.marks.is_empty() && !l.seams.is_empty() {
+                super::super::inspector::warning(
+                    ui,
+                    "The overlap is too narrow for marks, or the design fills it: line the tiles up by the shapes instead.",
+                    t,
+                );
+            }
+            ui.add_space(space::XS);
+            ui.add_enabled_ui(!cutting, |ui| {
+                if craft_ui::button_with_icon(ui, Some("scissors"), &format!("Cut tile {current}"), Variant::Primary).clicked() {
+                    cut_now = true;
+                }
+            });
+        });
+        if let (Some(n), Some(d)) = (choose, self.doc_mut()) {
+            d.view.tile = n;
+        }
+        if cut_now {
+            self.pending.push("cut.design".into());
+        }
+    }
+
+    /// A tile was cut: the next is ready, and the toast says what to load.
+    pub(in crate::app) fn tile_cut(&mut self, doc: u64, tile: usize) {
+        let Some(d) = self.doc_by_id(doc) else { return };
+        let Some(design) = d.design() else { return };
+        let l = tile::layout(design);
+        let total = l.tiles.len();
+        let next = l.filled().into_iter().find(|n| *n > tile);
+        if let Some(n) = next {
+            d.view.tile = n;
+        }
+        self.toasts.push(match next {
+            Some(n) => Toast::success(format!("Tile {tile} of {total} cut. Unload the mat, then load the material for tile {n}."))
+                .with_action(format!("Cut tile {n}"), "cut.design"),
+            None => Toast::success(format!("Tile {tile} of {total} cut. That's every tile: join them where they overlap.")),
+        });
+    }
+}
 
 /// "210 mm × 180 mm from the corner, 41% of the material": how much of it the shapes take.
 pub fn material_text(design: &Design, used: (f64, f64)) -> String {
@@ -197,5 +450,66 @@ mod tests {
         let mut e = d.clone();
         e.add(Shape::new(Kind::Rect { w: 10.0, h: 10.0, corner: 0.0 }, (10.0, 10.0)));
         assert_eq!(nest::used(&e), Some((15.0, 15.0)));
+    }
+
+    /// A design bigger than its material is cut a tile at a time, each its own job, the next
+    /// tile chosen as each is done; the grid draws in every appearance and step.
+    #[test]
+    fn a_design_in_tiles_cuts_a_tile_at_a_time() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        let mut time = 0.0;
+        run(&ctx, &mut app, &mut time, &["design.add_square", "design.add_square", "design.add_circle"]);
+        let ids: Vec<u64> = design(&app).shapes.iter().map(|s| s.id).collect();
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| {
+                d.material = Material { w: 100.0, h: 80.0 };
+                d.tiling.on = true;
+                for (id, at) in ids.iter().zip([(30.0, 30.0), (330.0, 110.0), (95.0, 30.0)]) {
+                    let s = d.get_mut(*id).unwrap();
+                    (s.x, s.y) = at;
+                }
+            });
+            d.view.selection.clear();
+        }
+        // An empty tile in the middle of the grid is left out.
+        let layout = tile::layout(design(&app));
+        let filled = layout.filled();
+        assert!(filled.len() >= 3 && filled.len() < layout.tiles.len(), "{filled:?} of {}", layout.tiles.len());
+        // The view reaches past the mat to the far tiles.
+        assert_eq!(extent(design(&app)), (370.0, design(&app).mat_size().1));
+        for appearance in [craft_ui::Appearance::Light, craft_ui::Appearance::Dark, craft_ui::Appearance::HighContrast] {
+            app.settings.theme.appearance = appearance;
+            run(&ctx, &mut app, &mut time, &["mode.cards", "view.fit", "mode.cut", "view.fit"]);
+        }
+        let total = layout.tiles.len();
+        for (i, n) in filled.iter().enumerate() {
+            let (pieces, start) = tile_preview(&layout, app.doc().unwrap().view.tile);
+            assert_eq!(pieces, layout.cuts(*n));
+            assert_eq!(start, layout.tile(*n).map(|t| (t.rect.x0, t.rect.y0)).unwrap());
+            run(&ctx, &mut app, &mut time, &["cut.design"]);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while app.cutting() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                frame(&ctx, &mut app, &mut time);
+            }
+            let last = app.toasts.items().last().map(|t| t.message.clone()).unwrap_or_default();
+            match filled.get(i + 1) {
+                Some(next) => {
+                    assert_eq!(last, format!("Tile {n} of {total} cut. Unload the mat, then load the material for tile {next}."));
+                    assert_eq!(app.doc().unwrap().view.tile, *next);
+                }
+                None => assert_eq!(last, format!("Tile {n} of {total} cut. That's every tile: join them where they overlap.")),
+            }
+        }
+        assert!(!app.toasts.items().iter().any(|t| t.message.starts_with("Design cut.")));
+        // A shape left of the first tile can't be cut.
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| d.get_mut(ids[0]).unwrap().x = 0.0);
+        }
+        run(&ctx, &mut app, &mut time, &["cut.design"]);
+        assert!(!app.cutting());
+        assert!(app.toasts.items().iter().any(|t| t.message.contains("left of the first tile")));
     }
 }

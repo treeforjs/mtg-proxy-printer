@@ -39,6 +39,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   pieces keep the spacing you choose from each other and from the edges of the
   material. They may be turned in quarter or eighth turns, or not at all. Afterwards
   it says how much of the material the design takes.
+- **Cut in tiles**, for a design bigger than the material: it's cut a tile the size
+  of the material at a time, one job after another, loading the material for each.
+  The tiles overlap by as much as you set, and show on the mat numbered. Shapes across
+  a tile's edge are cut exactly at it. Tiles join by numbered crosses cut in the
+  overlaps, or by glue tabs: a clean cut along the middle of the overlap on one tile
+  and a tab on the other. On the command line: `cut DESIGN.mcdesign --tile N`.
 
 ### Cards
 

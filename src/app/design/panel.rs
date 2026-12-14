@@ -220,6 +220,9 @@ impl App {
 
     /// What cutting the design will do, at the top of the Cut panel.
     pub(in crate::app) fn design_cut_section(&mut self, ui: &mut Ui, t: &Tokens) {
+        if self.doc().and_then(Doc::design).is_some_and(|d| d.tiling.on) {
+            return self.tiled_cut_section(ui, t);
+        }
         let Some(design) = self.doc().and_then(Doc::design).cloned() else { return };
         let passes = self.settings.cut.passes.max(1);
         let cutting = self.cutting();
@@ -738,6 +741,7 @@ fn mat_section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens
             }
         });
         note(ui, "Put the material in the mat's top-left corner, where the cutter starts.", t);
+        super::layout::tiling_rows(ui, doc, design, now, t);
         row(ui, "Units", t, |ui| {
             let mut i = usize::from(design.inches);
             if craft_ui::segmented(ui, &mut i, &["mm", "in"]).changed() {

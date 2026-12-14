@@ -1582,6 +1582,8 @@ impl App {
         fn ready(job: CutJob) -> Build {
             Box::new(move || Ok(job))
         }
+        // The tile being cut, and how many there are, when a design is cut in tiles.
+        let mut tile = None;
         let (doc, sheet, job): (u64, Option<usize>, Build) = match kind {
             CutKind::Calibration | CutKind::Test => {
                 let l = match self.calibration_layout() {
@@ -1605,13 +1607,6 @@ impl App {
                     Err(e) => return self.toasts.push(Toast::error(e.to_string())),
                 }
             }
-            CutKind::Design => {
-                let Some((d, design)) = self.doc().and_then(|d| Some((d, d.design()?))) else { return };
-                match crate::design::cut::job(design, &self.settings.cut) {
-                    Ok(j) => (d.id, None, ready(j)),
-                    Err(e) => return self.toasts.push(Toast::error(e)),
-                }
-            }
             CutKind::Texture => {
                 let Some(d) = self.doc() else { return };
                 let (project, sheet, cut, stylus) = (d.project.clone(), d.sheet, self.settings.cut.clone(), self.settings.stylus.clone());
@@ -1624,13 +1619,21 @@ impl App {
                     Err(e) => return self.toasts.push(Toast::error(e)),
                 }
             }
+            CutKind::Design => match self.design_job() {
+                Some(Ok((d, j, t))) => {
+                    tile = t;
+                    (d, None, ready(j))
+                }
+                Some(Err(e)) => return self.toasts.push(Toast::error(e)),
+                None => return,
+            },
         };
         // Foil card stock for stickers has no marks: pressed and cut from the mat's corner.
         let foil = self.doc().and_then(|d| d.project.texture.as_ref()).map(|t| t.foil).unwrap_or_default();
         let dry = self.dry_run;
         let what = match (kind, sheet) {
             (CutKind::Test, _) => "the test card".to_owned(),
-            (CutKind::Design, _) => "the design".to_owned(),
+            (CutKind::Design, _) => tile.map_or_else(|| "the design".to_owned(), |(n, total)| format!("tile {n} of {total}")),
             (CutKind::Reference, _) => "the reference card".to_owned(),
             (CutKind::Texture, Some(s)) => format!("the texture into sheet {}", s + 1),
             (CutKind::FoilCards, Some(s)) => format!("sheet {}'s foil cards", s + 1),
@@ -1687,7 +1690,6 @@ impl App {
             result.map_err(|e| e.to_string())?;
             r.send(match kind {
                 CutKind::Test => Msg::TestCut,
-                CutKind::Design => Msg::Saved { message: "Design cut. Unload the mat and peel the pieces off.".into() },
                 CutKind::Texture if foil == crate::texture::Foil::Sticker => {
                     Msg::Saved { message: "Texture pressed. Leave the mat where it is and cut the foil cards.".into() }
                 }
@@ -1696,6 +1698,10 @@ impl App {
                 },
                 CutKind::FoilCards => Msg::Saved {
                     message: "Foil cards cut. Print the sheet on clear sticker paper, cut it, and stick each card on its foil card.".into(),
+                },
+                CutKind::Design => match tile {
+                    Some((tile, _)) => Msg::TileCut { doc, tile },
+                    None => Msg::Saved { message: "Design cut. Unload the mat and peel the pieces off.".into() },
                 },
                 CutKind::Reference => {
                     Msg::Saved { message: "Reference card cut out. Lay it on the scanner glass with your real cards, a little apart.".into() }
@@ -1841,6 +1847,7 @@ impl App {
                     });
                 }
                 Msg::Nested { doc, before, after, report } => self.nested(doc, *before, *after, &report),
+                Msg::TileCut { doc, tile } => self.tile_cut(doc, tile),
                 Msg::CutterConnected(info) => self.cutter_info = Some(info),
                 Msg::LoadMedia(text) => self.toasts.push(Toast::info(text)),
                 Msg::MarksFound => {
@@ -2149,7 +2156,7 @@ impl App {
                     if craft_ui::button_with_icon(ui, Some("x"), "Stop cutting", Variant::Secondary).clicked() {
                         self.pending.push("cut.stop".into());
                     }
-                } else if craft_ui::button_with_icon(ui, Some("scissors"), "Cut the design", Variant::Primary).clicked() {
+                } else if craft_ui::button_with_icon(ui, Some("scissors"), &self.design_cut_label(ui), Variant::Primary).clicked() {
                     self.pending.push("cut.design".into());
                 }
             }

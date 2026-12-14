@@ -53,6 +53,8 @@ pub struct View {
     origin: Pos2,
     /// Put the cursor in the selected text's box, with its words selected, on the next frame.
     pub edit_text: bool,
+    /// The tile to cut next, by number; 0 for the first with something to cut.
+    pub tile: usize,
 }
 
 impl View {
@@ -241,7 +243,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     doc.view.selection.retain(|id| design.get(*id).is_some_and(|s| !s.hidden));
     let (mat_w, mat_h) = design.mat_size();
     if doc.view.zoom <= 0.0 || doc.view.fit_next {
-        fit(&mut doc.view, draw, mat_w, mat_h);
+        let (fit_w, fit_h) = layout::extent(&design);
+        fit(&mut doc.view, draw, fit_w, fit_h);
         doc.view.fit_next = false;
     }
 
@@ -267,6 +270,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     painter.rect(mat.expand(border), CornerRadius::same(6), MAT, Stroke::new(1.0, MAT_EDGE), StrokeKind::Inside);
     let material = Rect::from_min_max(m.pos((0.0, 0.0)), m.pos((design.material.w.min(mat_w), design.material.h.min(mat_h))));
     painter.rect_filled(material, 0.0, MATERIAL);
+    layout::tile_material(&painter, &design, m);
     grid(&painter, &design, m, mat);
 
     // The shapes, drawn as pixels: as the drag would leave them while one is under way.
@@ -276,8 +280,10 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         let tint = if cut_step { Color32::from_white_alpha(70) } else { Color32::WHITE };
         painter.image(tex.id(), draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
     }
+    layout::tile_grid(ui, &painter, doc, &design, m, cut_step, t);
     if cut_step {
-        cut_order(&painter, &design, m, t);
+        let (pieces, start) = layout::cut_preview(ui, doc, &design);
+        cut_order(&painter, &pieces, start, m, t);
         rulers(ui, area, draw, m, &design, t);
         return commands;
     }
@@ -754,9 +760,8 @@ fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, resp: &
 
 /// What the blade will do: each cut in the accent colour with its number in the order, and
 /// the moves between them dashed.
-fn cut_order(painter: &egui::Painter, design: &Design, m: Mapping, t: &Tokens) {
-    let pieces = crate::design::cut::order(crate::design::cut::pieces(design));
-    let mut at = m.pos((0.0, 0.0));
+fn cut_order(painter: &egui::Painter, pieces: &[crate::design::cut::Piece], start: Point, m: Mapping, t: &Tokens) {
+    let mut at = m.pos(start);
     let travel = Stroke::new(1.0, t.text_muted.gamma_multiply(0.6));
     let numbered = pieces.len() <= 99;
     for (i, piece) in pieces.iter().enumerate() {
