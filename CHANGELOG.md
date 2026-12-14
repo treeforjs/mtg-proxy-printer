@@ -79,6 +79,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - **Flatten** shapes into one printed piece: they print as they are, and only the
   outline round them all is cut, holes right through included. **Unflatten** puts
   them back as they were, wherever the piece has been moved or turned to.
+- **Pattern fills** for printed shapes: stripes, dots, checks, plaid, zigzags or
+  glitter over the shape's colour, or a picture of your own repeated. Set the
+  pattern's colour, how often it repeats and its angle; the canvas shows it as it
+  prints.
 
 ### Cards
 

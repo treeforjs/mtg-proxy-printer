@@ -13,6 +13,7 @@ use super::super::doc::Doc;
 use super::super::jobs::{DialogPurpose, Msg};
 use super::{MAT, MAT_BORDER_MM, MAT_EDGE, MATERIAL, Mapping, RULER};
 use crate::design::flatten;
+use crate::design::pattern::{self, Pattern, SIZES, Style};
 use crate::design::print::{self, Page};
 use crate::design::render::Placement;
 use crate::design::{Design, Shape};
@@ -66,6 +67,9 @@ pub(super) fn print_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64]
             });
         }
     });
+    if on {
+        pattern_rows(ui, doc, design, &closed, now, t, pending);
+    }
     let flattened: usize = sel.iter().filter_map(|i| design.get(*i)).map(|s| s.parts.len()).sum();
     if flattened > 0 {
         let shapes = if flattened == 1 { "1 shape".to_owned() } else { format!("{flattened} shapes") };
@@ -81,6 +85,88 @@ pub(super) fn print_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64]
         }
         if flattened > 0 && craft_ui::button_with_icon(ui, Some("ungroup"), "Unflatten", Variant::Secondary).clicked() {
             pending.push("design.unflatten".into());
+        }
+    });
+}
+
+/// The pattern over the printed shapes' colour: none, one drawn in code, or a picture;
+/// with its colour, size and angle.
+fn pattern_rows(ui: &mut Ui, doc: &mut Doc, design: &Design, ids: &[u64], now: f64, t: &Tokens, pending: &mut Vec<String>) {
+    let Some(first) = ids.first().and_then(|i| design.get(*i)) else { return };
+    let current = first.pattern.clone();
+    let set = |doc: &mut Doc, key: &'static str, f: &dyn Fn(&mut Option<Pattern>, [u8; 3])| {
+        doc.edit_design(key, now, |d| {
+            for s in d.shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
+                f(&mut s.pattern, s.colour);
+            }
+        });
+    };
+    row(ui, "Fill", t, |ui| {
+        let label = current.as_ref().map_or("Its colour", |p| p.style.label());
+        egui::ComboBox::from_id_salt("design_pattern").selected_text(label).width(140.0).show_ui(ui, |ui| {
+            if ui.selectable_label(current.is_none(), "Its colour").clicked() {
+                set(doc, "", &|p, _| *p = None);
+            }
+            for style in Style::ALL {
+                let chosen = current.as_ref().is_some_and(|p| p.style == style);
+                if ui.selectable_label(chosen, style.label()).clicked() && !chosen {
+                    if style == Style::Picture {
+                        pending.push("design.pattern_picture".into());
+                    } else {
+                        set(doc, "", &|p, under| {
+                            // A new style keeps the colour, size and angle already chosen.
+                            let mut new = Pattern::new(style, under);
+                            if let Some(old) = p.as_ref().filter(|o| o.style != Style::Picture) {
+                                (new.colour, new.size, new.angle) = (old.colour, old.size, old.angle);
+                            }
+                            *p = Some(new);
+                        });
+                    }
+                }
+            }
+        });
+    });
+    let Some(p) = current else { return };
+    if p.style == Style::Picture {
+        let name = p.picture.as_deref().and_then(|f| f.file_name()).map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+        row(ui, "Picture", t, |ui| {
+            ui.add(egui::Label::new(RichText::new(name).size(type_size::SMALL)).truncate());
+            if craft_ui::button(ui, "Choose…", Variant::Secondary).clicked() {
+                pending.push("design.pattern_picture".into());
+            }
+        });
+        if pattern::picture_missing(&p) {
+            let file = p.picture.as_deref().map_or_else(String::new, |f| f.display().to_string());
+            super::super::inspector::warning(
+                ui,
+                &format!("The picture can't be read from {file}, so the shape prints in its colour. Choose it again."),
+                t,
+            );
+        }
+    } else {
+        let mut c = p.colour;
+        row(ui, "Pattern", t, |ui| {
+            if egui::color_picker::color_edit_button_srgb(ui, &mut c).changed() {
+                set(doc, "design.pattern_colour", &|p, _| {
+                    if let Some(p) = p {
+                        p.colour = c;
+                    }
+                });
+            }
+            ui.label(RichText::new("over its colour").size(type_size::SMALL).color(t.text_muted));
+        });
+    }
+    let (mut size, mut angle) = (p.size, p.angle);
+    row(ui, "Repeat", t, |ui| {
+        let a = ui.add(mm(&mut size, SIZES, 0.2)).on_hover_text("How far the pattern goes before it repeats").changed();
+        let b =
+            ui.add(egui::DragValue::new(&mut angle).range(-360.0..=360.0).speed(0.5).max_decimals(1).suffix("°")).on_hover_text("Turned").changed();
+        if a || b {
+            set(doc, "design.pattern_repeat", &|p, _| {
+                if let Some(p) = p {
+                    (p.size, p.angle) = (size, angle.rem_euclid(360.0));
+                }
+            });
         }
     });
 }
@@ -209,6 +295,7 @@ impl App {
             "design.print" | "design.save_pdf" => design.is_some_and(print::prints) && !self.jobs.is_running("Printing"),
             "design.toggle_print" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(Shape::is_closed))),
             "design.flatten" => design.is_some_and(|d| flatten::can_flatten(d, sel)),
+            "design.pattern_picture" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(Shape::is_closed))),
             "design.unflatten" => design.is_some_and(|d| flatten::can_unflatten(d, sel)),
             _ => return None,
         })
@@ -253,6 +340,18 @@ impl App {
                     Err(e) => self.toasts.push(Toast::error(e)),
                 }
             }
+            "design.pattern_picture" => {
+                let Some(d) = self.doc().filter(|d| d.project.is_design()) else { return true };
+                let doc = d.id;
+                self.jobs.dialog(ctx, DialogPurpose::PatternPicture { doc }, move || {
+                    rfd::FileDialog::new()
+                        .set_title("Choose a picture to repeat")
+                        .add_filter("Pictures", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"])
+                        .pick_file()
+                        .into_iter()
+                        .collect()
+                });
+            }
             "design.unflatten" => {
                 let Some(d) = self.doc_mut() else { return true };
                 let sel = d.view.selection.clone();
@@ -264,6 +363,23 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    /// Fill the selected shapes with a picture, repeated, and print them.
+    pub(in crate::app) fn set_pattern_picture(&mut self, doc: u64, file: std::path::PathBuf, now: f64) {
+        if pattern::picture(&file).is_none() {
+            return self.toasts.push(Toast::error(format!("Couldn't read {} as a picture.", super::super::file_name(&file))));
+        }
+        let Some(d) = self.doc_by_id(doc).filter(|d| d.project.is_design()) else { return };
+        let sel = d.view.selection.clone();
+        d.edit_design("", now, |design| {
+            for s in design.shapes.iter_mut().filter(|s| sel.contains(&s.id) && s.is_closed()) {
+                let mut p = s.pattern.clone().filter(|p| p.style == Style::Picture).unwrap_or_else(|| Pattern::new(Style::Picture, s.colour));
+                p.picture = Some(file.clone());
+                s.pattern = Some(p);
+                s.print = true;
+            }
+        });
     }
 
     /// Send the design's page to the printer.
@@ -552,6 +668,31 @@ mod tests {
         assert!(design.shapes.iter().all(|s| s.parts.is_empty() && !s.print));
         run(&ctx, &mut app, size, &mut time, &["edit.undo"]);
         assert_eq!(app.doc().and_then(Doc::design).unwrap().shapes.len(), 1, "undone, it's flattened again");
+    }
+
+    #[test]
+    fn a_picture_chosen_fills_the_selection_and_prints_it() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["design.add_line", "design.add_heart", "edit.select_all"]);
+        assert!(app.command_enabled("design.pattern_picture"));
+        let dir = std::env::temp_dir().join(format!("design-pattern-app-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tile.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 200, 0, 255])).save(&file).unwrap();
+        let doc = app.doc().unwrap().id;
+        app.set_pattern_picture(doc, dir.join("nothing.png"), time);
+        assert!(toasts(&app).iter().any(|m| m.contains("nothing.png")), "{:?}", toasts(&app));
+        app.set_pattern_picture(doc, file.clone(), time);
+        let design = app.doc().and_then(Doc::design).unwrap().clone();
+        assert!(design.shapes[0].pattern.is_none(), "a line has no inside to fill");
+        let heart = &design.shapes[1];
+        assert!(heart.print, "a pattern is for printing");
+        assert_eq!(heart.pattern.as_ref().and_then(|p| p.picture.clone()), Some(file));
+        // The inspector shows its rows, in every step.
+        run(&ctx, &mut app, size, &mut time, &["mode.print", "mode.cut", "mode.cards"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

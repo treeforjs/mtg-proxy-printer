@@ -10,6 +10,7 @@ pub mod geom;
 pub mod import;
 pub mod nest;
 pub mod offset;
+pub mod pattern;
 pub mod print;
 pub mod render;
 pub mod text;
@@ -269,6 +270,9 @@ pub struct Shape {
     /// and its outline, round them all, is all that cuts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<Shape>,
+    /// Printed with a pattern over its colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<pattern::Pattern>,
 }
 
 fn one() -> f64 {
@@ -300,6 +304,7 @@ impl Shape {
             warp: None,
             print: false,
             parts: Vec::new(),
+            pattern: None,
         }
     }
 

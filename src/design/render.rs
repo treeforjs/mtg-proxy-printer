@@ -79,6 +79,7 @@ fn draw_through(pixmap: &mut Pixmap, shape: &Shape, m: &Affine, line_px: f32) {
         // Fonts mark their holes by the way round they go, so letters fill by winding.
         let rule = if matches!(shape.kind, Kind::Text(_)) { FillRule::Winding } else { FillRule::EvenOdd };
         pixmap.fill_path(&path, &paint, rule, Transform::identity(), None);
+        super::pattern::paint(pixmap, &path, rule, shape, m);
     } else {
         let stroke = Stroke { width: line_px, ..Stroke::default() };
         pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);

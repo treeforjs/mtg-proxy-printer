@@ -29,7 +29,7 @@ Ticked off as each one is done:
 - [ ] Attach: keep shapes where they are on the mat
 - [x] Flatten: print a shape's fill and cut only its outline
 - [x] Warp
-- [ ] Pattern fills for printed designs
+- [x] Pattern fills for printed designs
 - [ ] Templates: boxes, envelopes, gift tags, folded cards and cake toppers
 
 ### Tools and line types

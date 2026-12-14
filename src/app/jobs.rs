@@ -29,6 +29,7 @@ pub enum DialogPurpose {
     SaveChartPdf,
     OpenScan(super::measure::ScanOf),
     ImportOutlines { doc: u64 },
+    PatternPicture { doc: u64 },
 }
 
 #[derive(Debug)]

@@ -791,6 +791,13 @@ they print as they are, and the cutter cuts only the outline round them all (and
 hole right through), not each shape's own. The piece moves, sizes and turns as one.
 **Unflatten** takes it apart into the shapes it was made of, where the piece now is.
 
+**Pattern fills.** A printed shape can print with a pattern over its colour: choose
+stripes, dots, checks, plaid, zigzags or glitter under **Fill** in the inspector, then
+the pattern's colour, how far it goes before it repeats, and its angle. **Picture**
+repeats a picture of your own (PNG, JPEG, WebP and the like) instead, at the size
+you set; the design keeps where the picture is, so leave it there. The canvas shows
+the pattern as it will print, and it turns with the shape.
+
 ## Command line
 
 The app's jobs can also run from a terminal. They share the app's blade, printer and
