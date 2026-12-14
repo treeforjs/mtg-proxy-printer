@@ -110,11 +110,11 @@ mod tests {
         let mut d = letter();
         wedge(&mut d, (40.0, 60.0), false);
         let settings = CutSettings { passes: 1, overcut_mm: 0.0, ..CutSettings::default() };
-        let plain = print::job(&d, &LayoutSettings::default(), &settings).unwrap();
+        let plain = print::job(&d, &LayoutSettings::default(), &settings).unwrap().remove(0).job;
         assert!(!cut_mirrored(&d));
         d.mirror_cut = true;
         assert!(cut_mirrored(&d) && !print_mirrored(&d), "nothing prints, so only the cut");
-        let flipped = print::job(&d, &LayoutSettings::default(), &settings).unwrap();
+        let flipped = print::job(&d, &LayoutSettings::default(), &settings).unwrap().remove(0).job;
         assert!(flipped.marks.is_none());
         let b = |paths: &[Vec<Point>]| Bounds::of_points(paths.iter().flatten()).unwrap();
         let (pb, fb) = (b(&plain.paths), b(&flipped.paths));
@@ -148,7 +148,7 @@ mod tests {
         assert!(geom::inside(&inside, c) == (wedge_at(c.0, c.1) > 128));
         // The registration marks don't move: the cutter looks for them where they always are.
         assert_eq!(print::page(&d, &layout).unwrap().marks, page.marks);
-        let job = print::job(&d, &layout, &CutSettings { passes: 1, overcut_mm: 0.0, ..CutSettings::default() }).unwrap();
+        let job = print::job(&d, &layout, &CutSettings { passes: 1, overcut_mm: 0.0, ..CutSettings::default() }).unwrap().remove(0).job;
         assert_eq!(job.marks, Some(page.marks));
         let jb = Bounds::of_points(job.paths.iter().flatten()).unwrap();
         assert!((jb.x0 - Bounds::of_polys(&inside).unwrap().x0).abs() < 1e-9, "cut where it printed, mirrored");

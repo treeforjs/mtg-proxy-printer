@@ -1149,6 +1149,7 @@ impl App {
             });
         });
         let bleed = self.doc().map(|d| d.project.layout.bleed_mm).unwrap_or_else(|| LayoutSettings::default().bleed_mm);
+        let design = self.doc().and_then(|d| d.project.design.clone());
         let s = &mut self.settings.cut;
         craft_ui::section(ui, "blade", "Blade", true, |ui| {
             row(ui, "Blade", t, |ui| {
@@ -1184,6 +1185,9 @@ impl App {
             }
             note(ui, "Test on a spare sheet first. Card stock usually needs more force and two passes.", t);
         });
+        if let Some(design) = &design {
+            changed |= super::design::tools_section(ui, design, s, t);
+        }
         // A design that doesn't print is cut from the mat's corner, with no marks to line up with.
         if marks {
             craft_ui::section(ui, "calibration", "Calibration", true, |ui| {

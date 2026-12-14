@@ -6,10 +6,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Design;
 use super::cut::{self, Piece};
 use super::geom::{Bounds, Point, Poly};
 use super::tile;
+use super::{Design, Op};
 
 pub const DEFAULT_MARGIN_MM: f64 = 5.0;
 pub const DEFAULT_SPACING_MM: f64 = 40.0;
@@ -81,7 +81,7 @@ pub fn cuts(design: &Design, pieces: &[Piece]) -> Vec<Piece> {
     let Some(r) = region(design, pieces) else { return Vec::new() };
     let mut out = if design.weeding.lines { cut::order(lines(design, pieces, &r)) } else { Vec::new() };
     if design.weeding.boxed {
-        out.push(Piece { poly: Poly::closed(vec![(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)]), shape: 0 });
+        out.push(Piece { poly: Poly::closed(vec![(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)]), shape: 0, op: Op::Cut });
     }
     out
 }
@@ -185,7 +185,7 @@ fn lines(design: &Design, pieces: &[Piece], r: &Bounds) -> Vec<Piece> {
             stretches.push((free_from, to));
             for (a, b) in stretches.into_iter().filter(|(a, b)| b - a >= SHORTEST_MM) {
                 let pts = if across { vec![(a, at), (b, at)] } else { vec![(at, a), (at, b)] };
-                out.push(Piece { poly: Poly::open(pts), shape: 0 });
+                out.push(Piece { poly: Poly::open(pts), shape: 0, op: Op::Cut });
             }
         }
     }
@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(first, cut::pieces(&d).len());
         assert!(plan.last().unwrap().poly.closed, "the box last");
         let settings = crate::cutter::gpgl::CutSettings { passes: 1, ..Default::default() };
-        assert_eq!(cut::job(&d, &settings).unwrap().paths.len(), plan.len());
+        assert_eq!(cut::job(&d, &settings).unwrap()[0].job.paths.len(), plan.len());
         // Cut in tiles, every tile's weeding stays clear of its marks.
         let mut t = d.clone();
         t.material = Material { w: 120.0, h: 120.0 };

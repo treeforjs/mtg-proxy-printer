@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use super::cut::{self, Piece};
 use super::geom::{self, Bounds, Point, Poly};
-use super::{Design, Kind, Shape};
-use crate::cutter::CutJob;
+use super::{Design, Kind, Op, Shape};
 use crate::cutter::gpgl::CutSettings;
+use crate::cutter::{CutJob, Stage};
 
 /// How far tiles reach over each other when nothing else is chosen, in millimetres.
 pub const DEFAULT_OVERLAP_MM: f64 = 10.0;
@@ -318,7 +318,7 @@ pub fn spans(polys: &[Poly], winding: bool, across: bool, at: f64) -> Vec<(f64, 
 /// The shapes being cut, each as its loops and how they fill: what seams cut through.
 fn solids(design: &Design, plan: &[Piece]) -> Vec<(u64, Vec<Poly>, bool)> {
     let mut out: Vec<(u64, Vec<Poly>, bool)> = Vec::new();
-    for p in plan.iter().filter(|p| p.shape != 0) {
+    for p in plan.iter().filter(|p| p.shape != 0 && p.op.cuts()) {
         match out.iter_mut().find(|(id, _, _)| *id == p.shape) {
             Some((_, polys, _)) => polys.push(p.poly.clone()),
             None => {
@@ -336,7 +336,7 @@ fn solids(design: &Design, plan: &[Piece]) -> Vec<(u64, Vec<Poly>, bool)> {
 fn tile_cuts(design: &Design, plan: &[Piece], solids: &[(u64, Vec<Poly>, bool)], tile: &Tile, last: (usize, usize)) -> Vec<Piece> {
     let r = tile.rect;
     if design.tiling.join == Join::Marks {
-        return plan.iter().flat_map(|p| clip(&p.poly, &r).into_iter().map(|poly| Piece { poly, shape: p.shape })).collect();
+        return plan.iter().flat_map(|p| clip(&p.poly, &r).into_iter().map(|poly| Piece { poly, shape: p.shape, op: p.op })).collect();
     }
     let half = overlap(design) / 2.0;
     let own = Bounds::new(
@@ -361,13 +361,13 @@ fn tile_cuts(design: &Design, plan: &[Piece], solids: &[(u64, Vec<Poly>, bool)],
                 let (a, b) = (a.max(from), b.min(to));
                 if b - a > 1e-6 {
                     let pts = if across { vec![(a, at), (b, at)] } else { vec![(at, a), (at, b)] };
-                    out.push(Piece { poly: Poly::open(pts), shape: *shape });
+                    out.push(Piece { poly: Poly::open(pts), shape: *shape, op: Op::Cut });
                 }
             }
         }
     }
     for p in plan.iter().filter(|p| mine(p.shape, &p.poly)) {
-        out.extend(clip(&p.poly, &reach).into_iter().map(|poly| Piece { poly, shape: p.shape }));
+        out.extend(clip(&p.poly, &reach).into_iter().map(|poly| Piece { poly, shape: p.shape, op: p.op }));
     }
     out
 }
@@ -492,7 +492,7 @@ pub fn layout(design: &Design) -> Layout {
                         return vec![p];
                     }
                     let left = boxes.iter().fold(vec![p.poly], |polys, b| polys.iter().flat_map(|q| outside(q, b)).collect());
-                    left.into_iter().map(|poly| Piece { poly, shape: 0 }).collect()
+                    left.into_iter().map(|poly| Piece { poly, shape: 0, op: Op::Cut }).collect()
                 })
                 .collect();
         }
@@ -501,7 +501,7 @@ pub fn layout(design: &Design) -> Layout {
         let Some(s) = seams.iter().find(|s| s.number == m.seam) else { continue };
         for n in [s.tiles.0, s.tiles.1] {
             if let Some(c) = n.checked_sub(1).and_then(|i| cuts.get_mut(i)) {
-                c.extend(m.polys.iter().map(|poly| Piece { poly: poly.clone(), shape: 0 }));
+                c.extend(m.polys.iter().map(|poly| Piece { poly: poly.clone(), shape: 0, op: Op::Cut }));
             }
         }
     }
@@ -527,9 +527,9 @@ pub fn check(design: &Design) -> Result<(), String> {
     Ok(())
 }
 
-/// The cut job for tile `number`: its cuts moved so the tile's corner is at the mat's corner,
-/// where its material goes.
-pub fn job(design: &Design, settings: &CutSettings, number: usize) -> Result<CutJob, String> {
+/// The job for tile `number`, a stage for each step: its cuts moved so the tile's corner is at
+/// the mat's corner, where its material goes.
+pub fn job(design: &Design, settings: &CutSettings, number: usize) -> Result<Vec<Stage>, String> {
     check(design)?;
     let layout = layout(design);
     let tile = layout.tile(number).ok_or_else(|| format!("There's no tile {number}."))?;
@@ -537,19 +537,31 @@ pub fn job(design: &Design, settings: &CutSettings, number: usize) -> Result<Cut
     let pieces: Vec<Piece> = layout
         .cuts(number)
         .iter()
-        .map(|p| Piece { poly: Poly { pts: p.poly.pts.iter().map(|&(x, y)| (x - dx, y - dy)).collect(), closed: p.poly.closed }, shape: p.shape })
+        .map(|p| Piece {
+            poly: Poly { pts: p.poly.pts.iter().map(|&(x, y)| (x - dx, y - dy)).collect(), closed: p.poly.closed },
+            shape: p.shape,
+            op: p.op,
+        })
         .collect();
     if pieces.is_empty() {
         return Err(format!("Tile {number} has nothing to cut."));
     }
-    let mut settings = settings.clone();
-    settings.mat = design.mat;
-    Ok(CutJob { paths: cut::paths_of(pieces, settings.overcut_mm, settings.passes), marks: None, settings })
+    let mut blade = settings.clone();
+    blade.mat = design.mat;
+    Ok(cut::Step::ALL
+        .into_iter()
+        .filter_map(|step| {
+            let mine: Vec<Piece> = pieces.iter().filter(|p| cut::Step::of(p.op) == Some(step)).cloned().collect();
+            let settings = step.settings(&blade);
+            let paths = cut::paths(&mine, settings.overcut_mm, settings.passes);
+            (!mine.is_empty()).then(|| Stage { job: CutJob { paths, marks: None, settings }, doing: step.doing().to_owned() })
+        })
+        .collect())
 }
 
 /// The job for the command line's `cut`: tile `asked`, or else the first with something to
 /// cut, and what to tell the user about it.
-pub fn cli_job(design: &Design, settings: &CutSettings, asked: Option<usize>) -> Result<(CutJob, String), String> {
+pub fn cli_job(design: &Design, settings: &CutSettings, asked: Option<usize>) -> Result<(Vec<Stage>, String), String> {
     check(design)?;
     let layout = layout(design);
     let filled = layout.filled();
@@ -695,8 +707,9 @@ mod tests {
         assert_eq!(l.tiles.len(), 4);
         assert_eq!(l.filled(), vec![1, 2, 4]);
         let settings = CutSettings { passes: 1, overcut_mm: 0.0, ..CutSettings::default() };
-        let job = job(&d, &settings, 4).unwrap();
-        let b = Bounds::of_points(job.paths.iter().flatten()).unwrap();
+        let stages = job(&d, &settings, 4).unwrap();
+        let [stage] = stages.as_slice() else { panic!("one stage: {stages:?}") };
+        let b = Bounds::of_points(stage.job.paths.iter().flatten()).unwrap();
         // Tile 4 starts at 270: the square's at 75–85 on it.
         assert!((b.x0 - 75.0).abs() < 1e-6 && (b.x1 - 85.0).abs() < 1e-6, "{b:?}");
         assert!(super::job(&d, &settings, 3).unwrap_err().contains("nothing to cut"));

@@ -244,12 +244,19 @@ impl App {
             match crate::design::print::check_cut(&design, &layout) {
                 Err(e) => super::super::inspector::warning(ui, &e, t),
                 Ok(()) => {
-                    let pieces = crate::design::cut::plan(&crate::design::sticker::as_cut(&design, &layout));
-                    let polys: Vec<_> = pieces.iter().map(|p| p.poly.clone()).collect();
-                    let length: f64 = polys.iter().map(crate::design::geom::Poly::length).sum();
-                    let cuts = if pieces.len() == 1 { "1 cut".to_owned() } else { format!("{} cuts", pieces.len()) };
-                    let times = if passes == 1 { String::new() } else { format!(", each {passes} times") };
-                    note(ui, &format!("{cuts}{times}, {} in all.", crate::design::distance_text(length * f64::from(passes), design.inches)), t);
+                    let shown = crate::design::sticker::as_cut(&design, &layout);
+                    let steps = crate::design::cut::steps(&shown);
+                    let cuts = steps.iter().any(|(s, _)| *s == crate::design::cut::Step::Cut);
+                    let length: f64 = steps
+                        .iter()
+                        .map(|(step, pieces)| {
+                            let times = if *step == crate::design::cut::Step::Cut { f64::from(passes) } else { 1.0 };
+                            pieces.iter().map(|p| p.poly.length()).sum::<f64>() * times
+                        })
+                        .sum();
+                    let times = if passes == 1 || !cuts { String::new() } else { format!(", each {passes} times") };
+                    let what = crate::design::cut::describe(&shown);
+                    note(ui, &format!("{what}{times}, {} in all.", crate::design::distance_text(length, design.inches)), t);
                     let (w, h) = design.mat_size();
                     let mat = format!("{} × {}", crate::design::length_text(w, design.inches), crate::design::length_text(h, design.inches));
                     let place = if printed {
@@ -394,6 +401,7 @@ fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
                 _ => kind_settings(ui, doc, s, inches, now, t),
             }
         }
+        super::ops::op_row(ui, doc, design, sel, now, t);
         // Colour: of every selected shape at once.
         let colour = single.as_ref().or_else(|| sel.first().and_then(|i| design.get(*i))).map_or([0; 3], |s| s.colour);
         let mut c = colour;

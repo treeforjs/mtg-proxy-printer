@@ -35,7 +35,7 @@ Ticked off as each one is done:
 ### Tools and line types
 
 - [ ] Draw with pens, with single-line fonts
-- [ ] Score fold lines
+- [x] Score fold lines
 - [ ] Perforated and dashed cuts
 - [ ] Both tool holders in one job, in the right order
 - [ ] The Kraft and rotary blades, the punch tool (rhinestone templates) and the Heat Pen

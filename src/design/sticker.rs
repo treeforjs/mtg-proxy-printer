@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::geom::{self, Bounds, Point, Poly};
 use super::{Design, Shape, cut, mirror, print, trace};
 use crate::cutpaths;
-use crate::cutter::CutJob;
+use crate::cutter::Stage;
 use crate::cutter::gpgl::CutSettings;
 use crate::layout::LayoutSettings;
 
@@ -167,17 +167,17 @@ pub fn kiss_settings(st: &Stickers, full: &CutSettings) -> CutSettings {
     CutSettings { force: st.kiss.force, speed: st.kiss.speed, depth: st.kiss.depth, passes: st.kiss.passes, ..full.clone() }
 }
 
-/// The cut jobs for a design, in order. A sticker sheet's stickers are kiss-cut with the
-/// kiss settings, then the sheet is cut out round them with the Cut step's (a second job:
-/// the cutter finds the marks again); or each is cut right out. Anything else is one job.
-pub fn jobs(design: &Design, layout: &LayoutSettings, full: &CutSettings) -> Result<Vec<CutJob>, String> {
-    let Some(st) = active(design) else { return Ok(vec![print::job(design, layout, full)?]) };
+/// The job for a design, in stages. A sticker sheet's stickers are kiss-cut with the kiss
+/// settings, then the sheet is cut out round them with the Cut step's (stages of their own:
+/// the cutter finds the marks again); or each is cut right out.
+pub fn jobs(design: &Design, layout: &LayoutSettings, full: &CutSettings) -> Result<Vec<Stage>, String> {
+    let Some(st) = active(design) else { return print::job(design, layout, full) };
     let cut = cut_design(design);
     match st.sheet {
-        Sheet::Through => Ok(vec![print::job(&cut, layout, full)?]),
-        Sheet::Kiss => Ok(vec![print::job(&cut, layout, &kiss_settings(st, full))?]),
+        Sheet::Through => print::job(&cut, layout, full),
+        Sheet::Kiss => Ok(kissing(print::job(&cut, layout, &kiss_settings(st, full))?)),
         Sheet::Around => {
-            let kiss = print::job(&cut, layout, &kiss_settings(st, full))?;
+            let mut stages = kissing(print::job(&cut, layout, &kiss_settings(st, full))?);
             let page = print::page(design, layout)?;
             let outline = sheet_outline(&mirror::as_cut(&cut), &page, st.margin).ok_or("There's no sticker to cut the sheet out round.")?;
             let mut sheet = Design {
@@ -190,12 +190,25 @@ pub fn jobs(design: &Design, layout: &LayoutSettings, full: &CutSettings) -> Res
                 ..design.clone()
             };
             sheet.add(Shape::from_path(&geom::from_polys(&[outline]), "Sheet"));
-            let mut job = cut::job(&sheet, full)?;
-            cutpaths::to_cutter_coords(&job.paths, &page.marks, &full.correction()).map_err(|e| e.to_string())?;
-            job.marks = Some(page.marks);
-            Ok(vec![kiss, job])
+            for mut stage in cut::job(&sheet, full)? {
+                cutpaths::to_cutter_coords(&stage.job.paths, &page.marks, &full.correction()).map_err(|e| e.to_string())?;
+                stage.job.marks = Some(page.marks);
+                stage.doing = "Cutting the sheet out".to_owned();
+                stages.push(stage);
+            }
+            Ok(stages)
         }
     }
+}
+
+/// The kiss cut's stages, told apart from cutting right through.
+fn kissing(mut stages: Vec<Stage>) -> Vec<Stage> {
+    for stage in &mut stages {
+        if stage.doing == cut::Step::Cut.doing() {
+            stage.doing = "Kiss-cutting the stickers".to_owned();
+        }
+    }
+    stages
 }
 
 /// Fill the page with copies of the shapes (and those grouped with them), in rows, `gap`
@@ -241,7 +254,7 @@ pub fn fill(design: &mut Design, layout: &LayoutSettings, ids: &[u64], gap: f64)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cutter::{self, DryRunTransport};
+    use crate::cutter::{self, CutJob, DryRunTransport};
     use crate::design::render::Placement;
     use crate::design::{Kind, Material};
 
@@ -260,7 +273,7 @@ mod tests {
     fn each_sticker_is_kiss_cut_round_its_border_with_the_kiss_settings() {
         let (d, _) = sheet();
         let layout = LayoutSettings::default();
-        let jobs = jobs(&d, &layout, &settings()).unwrap();
+        let jobs: Vec<CutJob> = jobs(&d, &layout, &settings()).unwrap().into_iter().map(|s| s.job).collect();
         assert_eq!(jobs.len(), 1);
         let job = &jobs[0];
         assert_eq!((job.settings.force, job.settings.speed, job.settings.depth, job.settings.passes), (10, 5, 2, 1));
@@ -287,7 +300,7 @@ mod tests {
             st.sheet = Sheet::Around;
         }
         let layout = LayoutSettings::default();
-        let jobs = jobs(&d, &layout, &settings()).unwrap();
+        let jobs: Vec<CutJob> = jobs(&d, &layout, &settings()).unwrap().into_iter().map(|s| s.job).collect();
         assert_eq!(jobs.len(), 2);
         assert_eq!(jobs[0].settings.force, 10);
         assert_eq!(jobs[0].paths.len(), 2, "two stickers, once round each");
@@ -309,7 +322,7 @@ mod tests {
         if let Some(st) = &mut d.stickers {
             st.sheet = Sheet::Through;
         }
-        let through = super::jobs(&d, &layout, &settings()).unwrap();
+        let through: Vec<CutJob> = super::jobs(&d, &layout, &settings()).unwrap().into_iter().map(|s| s.job).collect();
         assert_eq!(through.len(), 1);
         assert_eq!((through[0].settings.force, through[0].paths.len()), (30, 4));
     }

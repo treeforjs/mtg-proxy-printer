@@ -13,7 +13,7 @@ use super::super::doc::Doc;
 use super::super::jobs::Msg;
 use super::Mapping;
 use super::panel::{length, note, row};
-use crate::cutter::CutJob;
+use crate::cutter::Stage;
 use crate::cutter::gpgl::CutSettings;
 use crate::design::cut::{self, Piece};
 use crate::design::geom::Point;
@@ -160,11 +160,11 @@ pub(super) fn tiling_rows(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64,
 type TileOf = Option<(usize, usize)>;
 
 /// A design's cut jobs, with the document's id and the tile being cut.
-type DesignJobs = (u64, Vec<CutJob>, TileOf);
+type DesignJobs = (u64, Vec<Stage>, TileOf);
 
-/// The design's cut jobs, in order: one, or a sticker sheet's kiss cut and then its cut right
-/// through. Found by the marks when some of it printed.
-fn design_jobs(doc: &Doc, settings: &CutSettings) -> Result<(Vec<CutJob>, TileOf), String> {
+/// The design's job, in stages: its folds scored, then its cuts, or a sticker sheet's kiss cut
+/// and then its cut right through. Found by the marks when some of it printed.
+fn design_jobs(doc: &Doc, settings: &CutSettings) -> Result<(Vec<Stage>, TileOf), String> {
     let design = doc.design().ok_or_else(|| "There's no design open.".to_owned())?;
     if !design.tiling.on {
         return crate::design::sticker::jobs(design, &doc.project.layout, settings).map(|j| (j, None));
@@ -172,7 +172,7 @@ fn design_jobs(doc: &Doc, settings: &CutSettings) -> Result<(Vec<CutJob>, TileOf
     tile::check(design)?;
     let l = tile::layout(design);
     let n = current_tile(&l, doc.view.tile).ok_or_else(|| "There's nothing to cut on any tile.".to_owned())?;
-    Ok((vec![tile::job(design, settings, n)?], Some((n, l.tiles.len()))))
+    Ok((tile::job(design, settings, n)?, Some((n, l.tiles.len()))))
 }
 
 impl App {
@@ -584,8 +584,8 @@ mod tests {
         assert!(plan.len() > plain + 2, "{} cuts, {plain} without weeding", plan.len());
         assert!(plan.last().is_some_and(|p| p.shape == 0 && p.poly.closed), "the box last");
         let Some(Ok((_, jobs, None))) = app.design_jobs() else { panic!("no job") };
-        let job = &jobs[0];
-        assert_eq!(job.paths.len(), plan.len());
+        let [stage] = jobs.as_slice() else { panic!("one stage") };
+        assert_eq!(stage.job.paths.len(), plan.len());
         run(&ctx, &mut app, &mut time, &["cut.design"]);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while app.cutting() && std::time::Instant::now() < deadline {

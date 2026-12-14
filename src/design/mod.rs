@@ -11,6 +11,7 @@ pub mod import;
 pub mod mirror;
 pub mod nest;
 pub mod offset;
+pub mod ops;
 pub mod pattern;
 pub mod print;
 pub mod render;
@@ -46,12 +47,18 @@ pub const COLOURS: [[u8; 3]; 8] = [
 ];
 
 /// What the cutter does with a shape.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Op {
     /// Cut along the outline.
     #[default]
     Cut,
+    /// Press a fold line along the outline, without cutting through.
+    Score,
+    /// Draw the outline with a pen.
+    Draw,
+    /// Cut along the outline in dashes `cut` mm long, leaving `gap` mm uncut between them.
+    Perforate { cut: f64, gap: f64 },
 }
 
 /// The outline a shape has before it's moved, turned or stretched.
@@ -400,7 +407,8 @@ impl Shape {
             return false;
         }
         let polys = self.polys();
-        geom::inside(&polys, p) || geom::distance_to(&polys, p) <= slop
+        // Only what's cut out is shown filled; a fold or a pen line is only its line.
+        (self.op.fills() && geom::inside(&polys, p)) || geom::distance_to(&polys, p) <= slop
     }
 
     /// Whether the outline has an inside to fill: not a line, nor an outline (such as one

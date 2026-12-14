@@ -1578,17 +1578,18 @@ impl App {
             return;
         }
         // The texture's grooves take a moment to work out from the art: on the worker.
-        type Build = Box<dyn FnOnce() -> Result<CutJob, String> + Send>;
+        type Build = Box<dyn FnOnce() -> Result<Vec<cutter::Stage>, String> + Send>;
+        fn one(job: CutJob) -> Vec<cutter::Stage> {
+            vec![cutter::Stage { job, doing: String::new() }]
+        }
         fn ready(job: CutJob) -> Build {
-            Box::new(move || Ok(job))
+            Box::new(move || Ok(one(job)))
         }
         // The tile being cut, and how many there are, when a design is cut in tiles.
         let mut tile = None;
         // A design that printed is cut like a sheet: found by its marks.
         let mut printed = false;
-        // A sticker sheet's cut right through, after its kiss cut.
-        let mut more: Vec<CutJob> = Vec::new();
-        let (doc, sheet, job): (u64, Option<usize>, Build) = match kind {
+        let (doc, sheet, stages): (u64, Option<usize>, Build) = match kind {
             CutKind::Calibration | CutKind::Test => {
                 let l = match self.calibration_layout() {
                     Ok(l) => l,
@@ -1614,7 +1615,7 @@ impl App {
             CutKind::Texture => {
                 let Some(d) = self.doc() else { return };
                 let (project, sheet, cut, stylus) = (d.project.clone(), d.sheet, self.settings.cut.clone(), self.settings.stylus.clone());
-                (d.id, Some(sheet), Box::new(move || crate::texture::sheet_job(&project, sheet, &cut, &stylus)))
+                (d.id, Some(sheet), Box::new(move || crate::texture::sheet_job(&project, sheet, &cut, &stylus).map(one)))
             }
             CutKind::FoilCards => {
                 let Some(d) = self.doc() else { return };
@@ -1624,13 +1625,10 @@ impl App {
                 }
             }
             CutKind::Design => match self.design_jobs() {
-                Some(Ok((d, jobs, t))) => {
+                Some(Ok((d, stages, t))) => {
                     tile = t;
-                    let mut jobs = jobs.into_iter();
-                    let Some(first) = jobs.next() else { return };
-                    printed = first.marks.is_some();
-                    more = jobs.collect();
-                    (d, None, ready(first))
+                    printed = stages.first().is_some_and(|s| s.job.marks.is_some());
+                    (d, None, Box::new(move || Ok(stages)))
                 }
                 Some(Err(e)) => return self.toasts.push(Toast::error(e)),
                 None => return,
@@ -1654,7 +1652,9 @@ impl App {
         self.marks_found = false;
         let go_on = (self.settings.pause_after_marks && matches!(kind, CutKind::Sheet | CutKind::Texture)).then(|| self.go_on.clone());
         self.jobs.spawn(ctx, "Cutting", true, move |r| {
-            let job = job()?;
+            let stages = stages()?;
+            // What the stage under way does, when a job has more than one.
+            let mut under_way = None;
             let report = |p: Progress| match p {
                 Progress::Connected(info) => r.send(Msg::CutterConnected(info)),
                 Progress::LoadMedia => {
@@ -1679,25 +1679,31 @@ impl App {
                     r.progress(status, None);
                     r.send(Msg::LoadMedia(toast));
                 }
+                Progress::Stage { step, steps, doing: d } => {
+                    let text = format!("{d} ({step} of {steps})");
+                    r.progress(text.clone(), None);
+                    under_way = Some(text);
+                }
                 Progress::Registering => r.progress("Reading the registration marks", None),
                 Progress::MarksFound => {
                     r.progress("Marks found. Peel off the sticky note, then continue", None);
                     r.send(Msg::MarksFound);
                 }
-                Progress::Cutting(done, total) => r.progress(format!("{doing} {what}"), Some(done as f32 / total.max(1) as f32)),
+                Progress::Cutting(done, total) => {
+                    let text = under_way.clone().unwrap_or_else(|| format!("{doing} {what}"));
+                    r.progress(text, Some(done as f32 / total.max(1) as f32));
+                }
                 Progress::Finished => {}
             };
             let cancel = r.cancel.clone();
             let go_on = go_on.as_deref();
-            for job in std::iter::once(&job).chain(&more) {
-                let result = if dry {
-                    cutter::run_job_pausing(DryRunTransport::new(), job, &cancel, go_on, &report)
-                } else {
-                    let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
-                    cutter::run_job_pausing(t, job, &cancel, go_on, &report)
-                };
-                result.map_err(|e| e.to_string())?;
-            }
+            let result = if dry {
+                cutter::run_stages_pausing(DryRunTransport::new(), &stages, &cancel, go_on, report)
+            } else {
+                let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
+                cutter::run_stages_pausing(t, &stages, &cancel, go_on, report)
+            };
+            result.map_err(|e| e.to_string())?;
             r.send(match kind {
                 CutKind::Test => Msg::TestCut,
                 CutKind::Texture if foil == crate::texture::Foil::Sticker => {

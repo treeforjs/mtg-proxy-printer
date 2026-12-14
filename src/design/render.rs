@@ -1,9 +1,9 @@
 //! Drawing a design as pixels: filled shapes in their colours, for the canvas and for print.
 
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
+use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, StrokeDash, Transform};
 
 use super::geom::{Affine, El};
-use super::{Design, Kind, Shape};
+use super::{Design, Kind, Op, Shape};
 
 /// From millimetres on the mat to pixels: `scale` pixels per millimetre, the mat's corner at
 /// `origin`.
@@ -57,7 +57,8 @@ fn paint(colour: [u8; 3]) -> Paint<'static> {
     paint
 }
 
-/// Draw one shape: filled when it has an inside, as a line of `line_px` when it hasn't.
+/// Draw one shape: filled when it's cut out and has an inside, as a line of `line_px` when
+/// it hasn't. A fold to score is dashed, a pen line thin, and a perforation dotted.
 pub fn draw_shape(pixmap: &mut Pixmap, shape: &Shape, at: &Placement, line_px: f32) {
     draw_through(pixmap, shape, &at.matrix(), line_px);
 }
@@ -75,15 +76,21 @@ pub fn draw_through(pixmap: &mut Pixmap, shape: &Shape, m: &Affine, line_px: f32
     }
     let Some(path) = skia_path(&shape.world(), m) else { return };
     let paint = paint(shape.colour);
-    if shape.is_closed() {
+    if shape.op.fills() && shape.is_closed() {
         // Fonts mark their holes by the way round they go, so letters fill by winding.
         let rule = if matches!(shape.kind, Kind::Text(_)) { FillRule::Winding } else { FillRule::EvenOdd };
         pixmap.fill_path(&path, &paint, rule, Transform::identity(), None);
         super::pattern::paint(pixmap, &path, rule, shape, m);
-    } else {
-        let stroke = Stroke { width: line_px, ..Stroke::default() };
-        pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+        return;
     }
+    let (width, dash) = match shape.op {
+        Op::Cut => (line_px, None),
+        Op::Score => (line_px, StrokeDash::new(vec![line_px * 4.0, line_px * 2.5], 0.0)),
+        Op::Draw => ((line_px * 0.6).max(1.0), None),
+        Op::Perforate { .. } => (line_px, StrokeDash::new(vec![line_px, line_px * 1.5], 0.0)),
+    };
+    let stroke = Stroke { width, dash, ..Stroke::default() };
+    pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
 }
 
 /// The shapes shown, `width` × `height` pixels, on a clear background.
@@ -116,5 +123,24 @@ mod tests {
         d.get_mut(id).unwrap().hidden = true;
         let px = render(&d, 100, 100, &at, 2.0).unwrap();
         assert_eq!(px.pixel(50, 35).map_or(0, |p| p.alpha()), 0, "hidden shapes aren't drawn");
+    }
+
+    #[test]
+    fn folds_are_dashed_and_only_cut_shapes_are_filled() {
+        let mut d = Design::default();
+        let square = d.add(Shape::new(Kind::Rect { w: 40.0, h: 40.0, corner: 0.0 }, (50.0, 50.0)));
+        let fold = d.add(Shape { op: Op::Score, ..Shape::new(Kind::Line { length: 80.0 }, (50.0, 90.0)) });
+        let at = Placement { scale: 1.0, origin: (0.0, 0.0) };
+        let px = render(&d, 100, 100, &at, 2.0).unwrap();
+        let alpha = |px: &Pixmap, x: u32, y: u32| px.pixel(x, y).map_or(0, |p| p.alpha());
+        assert_eq!(alpha(&px, 50, 50), 255, "cut out, so filled");
+        // Along the fold, some of the line is drawn and some left out.
+        let along: Vec<u8> = (12..88).map(|x| alpha(&px, x, 90)).collect();
+        assert!(along.contains(&255) && along.contains(&0), "{along:?}");
+        d.get_mut(square).unwrap().op = Op::Score;
+        d.get_mut(fold).unwrap().op = Op::Draw;
+        let px = render(&d, 100, 100, &at, 2.0).unwrap();
+        assert_eq!(alpha(&px, 50, 50), 0, "a fold round a square leaves it empty");
+        assert!((12..88).all(|x| alpha(&px, x, 90) > 0), "a pen line is whole");
     }
 }

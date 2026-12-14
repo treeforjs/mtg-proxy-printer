@@ -92,6 +92,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   out round them all with the Cut step's settings, or each sticker cut right out
   instead. **Fill the page** lays copies of a sticker out in rows, clear of the
   registration marks.
+- **Score fold lines**: set a shape's **Action** in the inspector to **Score a
+  fold**, and it's creased along its line instead of cut, shown dashed on the mat.
+  Folds are scored first, with one light pass of the blade (its force and depth are
+  under Folds in the Cut step), then the shapes are cut, each step set up on its own
+  without unloading the mat.
 
 ### Cards
 

@@ -3,8 +3,11 @@
 
 mod geometry;
 mod layout;
+mod ops;
 mod panel;
 pub(super) mod print;
+
+pub(in crate::app) use ops::tools_section;
 
 use egui::{Align2, Color32, CornerRadius, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -761,17 +764,23 @@ fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, resp: &
     }
 }
 
-/// What the blade will do: each cut in the accent colour with its number in the order, and
-/// the moves between them dashed.
+/// What the cutter will do: each cut in the accent colour with its number in the order, and
+/// the moves between them dashed. Each step starts from `start`, where the tool goes home
+/// after the step before.
 fn cut_order(painter: &egui::Painter, pieces: &[crate::design::cut::Piece], start: Point, m: Mapping, t: &Tokens) {
-    let mut at = m.pos(start);
     let travel = Stroke::new(1.0, t.text_muted.gamma_multiply(0.6));
     let numbered = pieces.len() <= 99;
+    let mut at = m.pos(start);
+    let mut step = None;
     for (i, piece) in pieces.iter().enumerate() {
+        let this = crate::design::cut::Step::of(piece.op);
+        if step != this {
+            (at, step) = (m.pos(start), this);
+        }
         let pts: Vec<Pos2> = piece.poly.cut_points().iter().map(|&q| m.pos(q)).collect();
         let Some(&start) = pts.first() else { continue };
         painter.extend(egui::Shape::dashed_line(&[at, start], travel, 4.0, 4.0));
-        painter.add(egui::Shape::line(pts.clone(), Stroke::new(1.5, t.accent)));
+        ops::draw_piece(painter, piece, pts.clone(), t);
         painter.circle_filled(start, 3.0, t.accent);
         if numbered {
             let label = format!("{}", i + 1);

@@ -733,6 +733,9 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   be turned: not at all, in quarter turns or in eighth turns. Nesting shows how much
   of the material the design takes from its corner, and one undo puts everything
   back.
+- **Action**, in the inspector, is what the cutter does with the selected shapes:
+  **Cut** them out, or **Score a fold** along them to fold the card neatly. A fold
+  shows dashed on the mat.
 - **Mat**: 12 × 12 or 12 × 24 in, the size of the material on it (Letter, A4,
   12 × 12 in and others, or your own), and millimetres or inches.
 - **Cut in tiles**, under Mat, for a design bigger than the material: it's cut a
@@ -769,6 +772,7 @@ A design cut in tiles is cut a tile at a time: the Cut step shows the tile to cu
 next, outlined, with what it cuts, and arrows to choose another. Put that tile's
 material in the mat's corner and choose **Cut tile 1**; when it's done, unload, load
 the material for the next tile and cut that. Tiles with nothing on them are left out.
+
 **Print, then cut.** Select a shape and turn on **Print, then cut out** in the
 inspector: it prints in its colour, and the cutter cuts round it where it printed,
 for stickers, labels and printed card stock. The material has to be a sheet the
@@ -820,6 +824,12 @@ each sticker right out instead. To make many of one sticker, select it and choos
 the marks and clear of them. The Cut step's mat shows every cut in order, the sheet
 last. Overlapping stickers each get their own border; flatten them first to make
 one sticker of them.
+
+**Folds** are scored before anything is cut, because pieces cut free can shift on
+the mat: one light pass of the blade, enough to crease card without cutting it. Its
+force and AutoBlade depth are under **Folds** in the Cut step; try a fold on a spare
+piece first. Each step is set up and sent on its own, one after the other, without
+unloading the mat.
 
 ## Command line
 

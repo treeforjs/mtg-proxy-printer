@@ -1,6 +1,7 @@
 //! Driving the cutter: transports (USB or a dry run), and the print-and-cut job.
 
 pub mod gpgl;
+pub mod tools;
 pub mod usb;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -297,10 +298,26 @@ pub struct CutJob {
     pub settings: CutSettings,
 }
 
+/// A part of a job done with a tool and settings of its own: scoring the folds, say, before
+/// cutting the shapes out.
+#[derive(Clone, Debug)]
+pub struct Stage {
+    pub job: CutJob,
+    /// What it does, as the progress tells it: "Scoring the folds".
+    pub doing: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Progress {
     Connected(CutterInfo),
     LoadMedia,
+    /// The next stage of a job in more than one: its number from 1, how many there are, and
+    /// what it does.
+    Stage {
+        step: usize,
+        steps: usize,
+        doing: String,
+    },
     Registering,
     /// The marks are found, and the job waits to be told to go on.
     MarksFound,
@@ -322,58 +339,96 @@ pub fn run_job_pausing<T: Transport>(
     job: &CutJob,
     cancel: &AtomicBool,
     go_on: Option<&AtomicBool>,
+    progress: impl FnMut(Progress),
+) -> Result<(), CutterError> {
+    run_stages_pausing(transport, &[Stage { job: job.clone(), doing: String::new() }], cancel, go_on, progress)
+}
+
+/// Run the stages one after another without unloading the mat, each as a job of its own: set
+/// up the mat and the tool, read the marks if there are any, go along the paths, go home.
+/// Jobs back to back like this are how inkscape-silhouette's Multiple Actions
+/// (silhouette_multi.py) cuts each colour with its own settings: a whole job for each.
+pub fn run_stages<T: Transport>(transport: T, stages: &[Stage], cancel: &AtomicBool, progress: impl FnMut(Progress)) -> Result<(), CutterError> {
+    run_stages_pausing(transport, stages, cancel, None, progress)
+}
+
+/// [`run_stages`], stopping the first time the marks are found until `go_on` is set, as
+/// [`run_job_pausing`] does.
+pub fn run_stages_pausing<T: Transport>(
+    transport: T,
+    stages: &[Stage],
+    cancel: &AtomicBool,
+    go_on: Option<&AtomicBool>,
     mut progress: impl FnMut(Progress),
 ) -> Result<(), CutterError> {
-    let s = &job.settings;
-    let paths = match &job.marks {
-        Some(marks) => crate::cutpaths::to_cutter_coords(&job.paths, marks, &s.correction()).map_err(|e| CutterError::Io(e.to_string()))?,
-        None => job.paths.clone(),
-    };
-    let stream = gpgl::encode(&gpgl::path_commands(&paths));
+    // Every stage's paths first, so one that can't be cut stops the job before anything moves.
+    let mut streams = Vec::with_capacity(stages.len());
+    for stage in stages {
+        let job = &stage.job;
+        let paths = match &job.marks {
+            Some(marks) => {
+                crate::cutpaths::to_cutter_coords(&job.paths, marks, &job.settings.correction()).map_err(|e| CutterError::Io(e.to_string()))?
+            }
+            None => job.paths.clone(),
+        };
+        streams.push(gpgl::encode(&gpgl::path_commands(&paths)));
+    }
+    let total: usize = streams.iter().map(Vec::len).sum();
 
     let mut c = Cameo::new(transport);
     let info = c.connect()?;
     progress(Progress::Connected(info));
     let result = (|| {
-        c.wait_ready(MEDIA_TIMEOUT, cancel, || progress(Progress::LoadMedia))?;
-        let model = c.model();
-        c.send(&gpgl::mat_commands(s.mat, &model))?;
-        c.send(&gpgl::tool_commands(&model, s))?;
-
-        if let Some(marks) = &job.marks {
-            progress(Progress::Registering);
-            c.buf.clear();
-            c.send(&gpgl::registration_commands(marks))?;
-            let reply = c.response(REGISTRATION_TIMEOUT, "looking for the registration marks").map_err(|e| match e {
-                CutterError::Timeout(_) => CutterError::MarksNotFound(String::new()),
-                e => e,
-            })?;
-            if reply != gpgl::REG_FOUND {
-                return Err(CutterError::MarksNotFound(format!("{:?}", String::from_utf8_lossy(&reply))));
+        let mut sent = 0;
+        // Only the first time the marks are read: the sticky note is off after that.
+        let mut go_on = go_on;
+        for (i, (stage, stream)) in stages.iter().zip(&streams).enumerate() {
+            let (job, s) = (&stage.job, &stage.job.settings);
+            c.wait_ready(MEDIA_TIMEOUT, cancel, || progress(Progress::LoadMedia))?;
+            if stages.len() > 1 {
+                progress(Progress::Stage { step: i + 1, steps: stages.len(), doing: stage.doing.clone() });
             }
-            if let Some(go_on) = go_on {
-                c.send(&["M0,0".to_owned()])?;
-                progress(Progress::MarksFound);
-                while !go_on.load(Ordering::Relaxed) {
-                    if cancel.load(Ordering::Relaxed) {
-                        return Err(CutterError::Cancelled);
+            let model = c.model();
+            c.send(&gpgl::mat_commands(s.mat, &model))?;
+            c.send(&gpgl::tool_commands(&model, s))?;
+
+            if let Some(marks) = &job.marks {
+                progress(Progress::Registering);
+                c.buf.clear();
+                c.send(&gpgl::registration_commands(marks))?;
+                let reply = c.response(REGISTRATION_TIMEOUT, "looking for the registration marks").map_err(|e| match e {
+                    CutterError::Timeout(_) => CutterError::MarksNotFound(String::new()),
+                    e => e,
+                })?;
+                if reply != gpgl::REG_FOUND {
+                    return Err(CutterError::MarksNotFound(format!("{:?}", String::from_utf8_lossy(&reply))));
+                }
+                if let Some(go_on) = go_on.take() {
+                    c.send(&["M0,0".to_owned()])?;
+                    progress(Progress::MarksFound);
+                    while !go_on.load(Ordering::Relaxed) {
+                        if cancel.load(Ordering::Relaxed) {
+                            return Err(CutterError::Cancelled);
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
                     }
-                    std::thread::sleep(Duration::from_millis(50));
                 }
             }
-        }
 
-        let total = stream.len();
-        let mut sent = 0;
-        progress(Progress::Cutting(0, total));
-        for piece in gpgl::chunk(&stream, CHUNK_BYTES) {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(CutterError::Cancelled);
-            }
-            c.t.write(piece)?;
-            sent += piece.len();
-            c.wait_ready(Duration::from_secs(120), cancel, || {})?;
             progress(Progress::Cutting(sent, total));
+            for piece in gpgl::chunk(stream, CHUNK_BYTES) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(CutterError::Cancelled);
+                }
+                c.t.write(piece)?;
+                sent += piece.len();
+                c.wait_ready(Duration::from_secs(120), cancel, || {})?;
+                progress(Progress::Cutting(sent, total));
+            }
+            // Each stage ends at home like a job of its own, tool lifted, before the next.
+            if i + 1 < stages.len() {
+                c.home()?;
+            }
         }
         Ok(())
     })();
@@ -496,6 +551,15 @@ mod tests {
         assert!(matches!(worker.join().unwrap(), Err(CutterError::Cancelled)));
         let sent = String::from_utf8_lossy(&shared.lock().unwrap().sent).into_owned();
         assert!(!sent.contains("\x03D") && sent.ends_with("TB50,0\x03"));
+
+        // A job in stages, each finding the marks: it waits the first time only.
+        let stages = [Stage { job: job(), doing: "Kiss-cutting".into() }, Stage { job: job(), doing: "Cutting the sheet out".into() }];
+        let go_on = AtomicBool::new(true);
+        let mut t = DryRunTransport::new();
+        let mut events = Vec::new();
+        run_stages_pausing(&mut t, &stages, &AtomicBool::new(false), Some(&go_on), |p| events.push(p)).unwrap();
+        assert_eq!(events.iter().filter(|p| **p == Progress::MarksFound).count(), 1, "{events:?}");
+        assert_eq!(String::from_utf8_lossy(&t.sent).matches("TB123,").count(), 2, "the marks are read for each");
     }
 
     #[test]

@@ -11,7 +11,7 @@ use super::geom::{self, Bounds, Point, Poly};
 use super::render::{self, Placement};
 use super::{Design, MM_PER_INCH, Shape, cut, mirror, sticker};
 use crate::cutpaths;
-use crate::cutter::CutJob;
+use crate::cutter::Stage;
 use crate::cutter::gpgl::CutSettings;
 use crate::layout::{CUTTER_MAX_WIDTH_MM, LayoutSettings, PAPER_SIZES, PaperSize, REG_LENGTH_MAX_MM, REG_SQUARE_MM, Rect, RegMarks};
 use crate::pdf;
@@ -246,19 +246,21 @@ pub fn pdf(design: &Design, layout: &LayoutSettings, title: &str) -> Result<Vec<
     Ok(pdf::design_pdf(title, (page.width, page.height), &page.marks, picture.as_ref().map(|(i, r)| (i, *r)), &footer, page.printer_margin))
 }
 
-/// The cut job for a design. One that prints is cut where it printed: the cutter finds the
-/// marks first, and the calibration is applied, as for card sheets. One that doesn't is cut
-/// from the mat's corner.
-pub fn job(design: &Design, layout: &LayoutSettings, settings: &CutSettings) -> Result<CutJob, String> {
+/// The job for a design, a stage for each step. One that prints is cut where it printed: the
+/// cutter finds the marks first, and the calibration is applied, as for card sheets. One that
+/// doesn't is cut from the mat's corner.
+pub fn job(design: &Design, layout: &LayoutSettings, settings: &CutSettings) -> Result<Vec<Stage>, String> {
     let cut_as = mirror::as_cut(design);
     if !prints(design) {
         return cut::job(&cut_as, settings);
     }
     let page = check(design, layout)?;
-    let mut job = cut::job(&cut_as, settings)?;
-    cutpaths::to_cutter_coords(&job.paths, &page.marks, &settings.correction()).map_err(|e| e.to_string())?;
-    job.marks = Some(page.marks);
-    Ok(job)
+    let mut stages = cut::job(&cut_as, settings)?;
+    for stage in &mut stages {
+        cutpaths::to_cutter_coords(&stage.job.paths, &page.marks, &settings.correction()).map_err(|e| e.to_string())?;
+        stage.job.marks = Some(page.marks);
+    }
+    Ok(stages)
 }
 
 #[cfg(test)]
@@ -402,7 +404,9 @@ mod tests {
         let mut d = letter();
         add(&mut d, square(20.0), (60.0, 70.0), true);
         let settings = CutSettings { passes: 1, overcut_mm: 0.0, offset_x_mm: 0.5, offset_y_mm: -0.25, ..CutSettings::default() };
-        let job = job(&d, &layout, &settings).unwrap();
+        let stages = job(&d, &layout, &settings).unwrap();
+        let [stage] = stages.as_slice() else { panic!("one stage: {stages:?}") };
+        let job = &stage.job;
         let marks = job.marks.unwrap();
         assert_eq!((marks.x, marks.y), (8.0, 8.0));
         // On the page, the outline starts at the middle of the square's top edge.
@@ -411,7 +415,7 @@ mod tests {
         let c = cutpaths::to_cutter_coords(&job.paths, &marks, &settings.correction()).unwrap();
         assert_eq!(c[0][0], (60.0 - 8.0 + 0.5, 60.0 - 8.0 - 0.25));
         let mut t = DryRunTransport::new();
-        cutter::run_job(&mut t, &job, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap();
+        cutter::run_job(&mut t, job, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap();
         let sent = String::from_utf8_lossy(&t.sent).into_owned();
         assert!(sent.contains("TB123,") && sent.contains("TB52,2"), "the marks are read");
         let start = format!("\x03M{},{}\x03", crate::cutter::gpgl::units(51.75), crate::cutter::gpgl::units(52.5));
@@ -419,7 +423,7 @@ mod tests {
         // A design that doesn't print is cut from the mat's corner, as before.
         let mut plain = d.clone();
         plain.shapes[0].print = false;
-        assert!(super::job(&plain, &layout, &settings).unwrap().marks.is_none());
+        assert!(super::job(&plain, &layout, &settings).unwrap().iter().all(|s| s.job.marks.is_none()));
     }
 
     #[test]

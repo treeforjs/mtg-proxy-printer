@@ -1,27 +1,108 @@
-//! What a design cuts: each shape's outline as points, cuts inside a shape before the
-//! shape itself (so a piece is never cut free before its holes are), then the nearest next,
-//! with a little overcut to close every loop.
+//! What a design's job does: each shape's outline as points, folds scored before anything is
+//! cut, cuts inside a shape before the shape itself (so a piece is never cut free before its
+//! holes are), then the nearest next, with a little overcut to close every loop.
 
 use super::geom::{self, Bounds, Point, Poly};
 use super::{Design, Op};
 use crate::cutpaths::{self, Path};
-use crate::cutter::CutJob;
 use crate::cutter::gpgl::CutSettings;
+use crate::cutter::{CutJob, Stage};
 
-/// One outline to cut, and the shape it belongs to.
+/// One outline to go along, the shape it belongs to, and what's done along it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece {
     pub poly: Poly,
     pub shape: u64,
+    pub op: Op,
+}
+
+/// The steps of a design's job, in the order they're done: folds are scored before anything
+/// is cut, because pieces cut free can shift on the mat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Score,
+    Cut,
+}
+
+impl Step {
+    pub const ALL: [Step; 2] = [Step::Score, Step::Cut];
+
+    /// The step a shape's outline is done in, if any.
+    pub fn of(op: Op) -> Option<Step> {
+        match op {
+            Op::Score => Some(Step::Score),
+            Op::Cut | Op::Perforate { .. } => Some(Step::Cut),
+            Op::Draw => None,
+        }
+    }
+
+    pub fn doing(self) -> &'static str {
+        match self {
+            Step::Score => "Scoring the folds",
+            Step::Cut => "Cutting",
+        }
+    }
+
+    /// The settings the step is done with: the blade's own to cut; to score, one light pass of
+    /// the blade, not deep enough to cut through.
+    pub fn settings(self, blade: &CutSettings) -> CutSettings {
+        match self {
+            Step::Cut => blade.clone(),
+            Step::Score => {
+                CutSettings { force: blade.tools.score_force, depth: blade.tools.score_depth, passes: 1, overcut_mm: 0.0, ..blade.clone() }
+            }
+        }
+    }
+}
+
+fn pieces_where(design: &Design, keep: impl Fn(Op) -> bool) -> Vec<Piece> {
+    design
+        .shapes
+        .iter()
+        .filter(|s| !s.hidden && keep(s.op))
+        .flat_map(|s| s.polys().into_iter().filter(|p| p.pts.len() >= 2).map(move |poly| Piece { poly, shape: s.id, op: s.op }))
+        .collect()
 }
 
 /// The outlines of the shapes shown that are cut, in drawing order.
 pub fn pieces(design: &Design) -> Vec<Piece> {
-    design
-        .shapes
+    pieces_where(design, Op::cuts)
+}
+
+/// The outlines of the shapes shown that the job goes along, whatever it does there.
+pub fn all_pieces(design: &Design) -> Vec<Piece> {
+    pieces_where(design, |op| Step::of(op).is_some())
+}
+
+/// What the job does, step by step: "Scores 1 fold, then cuts 3 outlines".
+pub fn describe(design: &Design) -> String {
+    let count = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+    let parts: Vec<String> = steps(design)
         .iter()
-        .filter(|s| !s.hidden && s.op == Op::Cut)
-        .flat_map(|s| s.polys().into_iter().filter(|p| p.pts.len() >= 2).map(move |poly| Piece { poly, shape: s.id }))
+        .map(|(step, pieces)| match step {
+            Step::Score => format!("scores {}", count(pieces.len(), "fold", "folds")),
+            Step::Cut => format!("cuts {}", count(pieces.len(), "outline", "outlines")),
+        })
+        .collect();
+    let text = parts.join(", then ");
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// Each step with something to do, in the order they're done, with its pieces in order: the
+/// cuts, then the weeding.
+pub fn steps(design: &Design) -> Vec<(Step, Vec<Piece>)> {
+    let all = all_pieces(design);
+    Step::ALL
+        .into_iter()
+        .filter_map(|step| {
+            let mut pieces = order(all.iter().filter(|p| Step::of(p.op) == Some(step)).cloned().collect());
+            if step == Step::Cut {
+                let weeding = super::weed::cuts(design, &pieces);
+                pieces.extend(weeding);
+            }
+            (!pieces.is_empty()).then_some((step, pieces))
+        })
         .collect()
 }
 
@@ -79,21 +160,20 @@ fn start_distance(p: &Poly, at: Point) -> f64 {
     if p.closed { first } else { first.min(p.pts.last().map_or(f64::INFINITY, |&q| geom::dist(q, at))) }
 }
 
-/// Everything the blade cuts, in the order it's cut: the design, then its weeding.
+/// Everything the job goes along, in the order it's done: folds scored, then the design cut,
+/// then its weeding.
 pub fn plan(design: &Design) -> Vec<Piece> {
-    let mut plan = order(pieces(design));
-    plan.extend(super::weed::cuts(design, &plan));
-    plan
+    steps(design).into_iter().flat_map(|(_, pieces)| pieces).collect()
 }
 
-/// The paths to send, in order: each loop closed and carried `overcut` mm past its start,
-/// each piece `passes` times over.
+/// The paths to send to cut the design and its weeding, in order: each loop closed and carried
+/// `overcut` mm past its start, each piece `passes` times over.
 pub fn cut_paths(design: &Design, overcut: f64, passes: u32) -> Vec<Path> {
-    paths_of(plan(design), overcut, passes)
+    steps(design).into_iter().filter(|(step, _)| *step == Step::Cut).flat_map(|(_, pieces)| paths(&pieces, overcut, passes)).collect()
 }
 
-/// Pieces already in order, as the paths to send.
-pub fn paths_of(pieces: Vec<Piece>, overcut: f64, passes: u32) -> Vec<Path> {
+/// The paths to send for pieces already in order.
+pub fn paths(pieces: &[Piece], overcut: f64, passes: u32) -> Vec<Path> {
     let mut out = Vec::new();
     for piece in pieces {
         let mut pts = piece.poly.cut_points();
@@ -111,7 +191,7 @@ pub fn paths_of(pieces: Vec<Piece>, overcut: f64, passes: u32) -> Vec<Path> {
 /// What stands in the way of cutting the design, if anything: nothing to cut, or a shape
 /// off the mat where the blade can't reach.
 pub fn check(design: &Design) -> Result<(), String> {
-    let pieces = pieces(design);
+    let pieces = all_pieces(design);
     if pieces.is_empty() {
         return Err("There's nothing to cut: add a shape, or show the hidden ones.".into());
     }
@@ -132,7 +212,7 @@ pub fn check(design: &Design) -> Result<(), String> {
 pub fn off_material(design: &Design) -> Vec<u64> {
     let m = Bounds::new(0.0, 0.0, design.material.w, design.material.h).expand(1e-6);
     let mut out: Vec<u64> = Vec::new();
-    for p in pieces(design) {
+    for p in all_pieces(design) {
         if !out.contains(&p.shape) && p.poly.pts.iter().any(|&q| !m.contains(q)) {
             out.push(p.shape);
         }
@@ -140,13 +220,20 @@ pub fn off_material(design: &Design) -> Vec<u64> {
     out
 }
 
-/// The cut job for a design: on the design's own mat, measured from the mat's corner, with
-/// no registration marks to read.
-pub fn job(design: &Design, settings: &CutSettings) -> Result<CutJob, String> {
+/// The job for a design, a stage for each step: on the design's own mat, measured from the
+/// mat's corner, with no registration marks to read.
+pub fn job(design: &Design, settings: &CutSettings) -> Result<Vec<Stage>, String> {
     check(design)?;
-    let mut settings = settings.clone();
-    settings.mat = design.mat;
-    Ok(CutJob { paths: cut_paths(design, settings.overcut_mm, settings.passes), marks: None, settings })
+    let mut blade = settings.clone();
+    blade.mat = design.mat;
+    Ok(steps(design)
+        .into_iter()
+        .map(|(step, pieces)| {
+            let settings = step.settings(&blade);
+            let paths = paths(&pieces, settings.overcut_mm, settings.passes);
+            Stage { job: CutJob { paths, marks: None, settings }, doing: step.doing().to_owned() }
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -220,9 +307,60 @@ mod tests {
     fn the_job_cuts_on_the_designs_mat_without_marks() {
         let mut d = Design { mat: crate::cutter::gpgl::Mat::Mat12x24, ..Design::default() };
         shape(&mut d, Kind::Rect { w: 20.0, h: 10.0, corner: 0.0 }, (50.0, 400.0));
-        let job = job(&d, &CutSettings { passes: 1, ..CutSettings::default() }).unwrap();
-        assert!(job.marks.is_none());
-        assert_eq!(job.settings.mat, crate::cutter::gpgl::Mat::Mat12x24);
-        assert_eq!(job.paths.len(), 1);
+        let stages = job(&d, &CutSettings { passes: 1, ..CutSettings::default() }).unwrap();
+        let [stage] = stages.as_slice() else { panic!("one stage: {stages:?}") };
+        assert!(stage.job.marks.is_none());
+        assert_eq!(stage.job.settings.mat, crate::cutter::gpgl::Mat::Mat12x24);
+        assert_eq!(stage.job.paths.len(), 1);
+    }
+
+    #[test]
+    fn folds_are_scored_lightly_before_anything_is_cut() {
+        let mut d = Design::default();
+        let card = shape(&mut d, Kind::Rect { w: 100.0, h: 60.0, corner: 0.0 }, (60.0, 40.0));
+        let fold = d.add(Shape { op: Op::Score, ..Shape::new(Kind::Line { length: 60.0 }, (60.0, 40.0)) });
+        d.get_mut(fold).unwrap().rotation = 90.0;
+        let order: Vec<(Step, Vec<u64>)> = steps(&d).into_iter().map(|(s, p)| (s, p.iter().map(|p| p.shape).collect())).collect();
+        assert_eq!(order, [(Step::Score, vec![fold]), (Step::Cut, vec![card])]);
+        let settings = CutSettings { force: 30, depth: 7, passes: 2, ..CutSettings::default() };
+        let stages = job(&d, &settings).unwrap();
+        assert_eq!(stages.iter().map(|s| s.doing.as_str()).collect::<Vec<_>>(), ["Scoring the folds", "Cutting"]);
+        let (score, cut) = (&stages[0].job, &stages[1].job);
+        assert_eq!((score.settings.force, score.settings.depth, score.settings.passes), (10, 1, 1));
+        let fold_path = &score.paths[0];
+        assert_eq!(score.paths.len(), 1, "once along the fold");
+        assert!(geom::dist(fold_path[0], (60.0, 10.0)) < 1e-9 && geom::dist(fold_path[1], (60.0, 70.0)) < 1e-9, "{fold_path:?}");
+        assert_eq!(fold_path.len(), 2, "no overcut");
+        assert_eq!((cut.settings.force, cut.settings.depth, cut.paths.len()), (30, 7, 2));
+        // A fold alone is something to do; a hidden one isn't.
+        d.delete(&[card]);
+        assert!(check(&d).is_ok());
+        d.get_mut(fold).unwrap().hidden = true;
+        assert!(check(&d).is_err());
+    }
+
+    #[test]
+    fn a_dry_run_scores_then_cuts_each_with_its_own_setup() {
+        use crate::cutter::{DryRunTransport, Progress, run_stages};
+        let mut d = Design::default();
+        shape(&mut d, Kind::Rect { w: 100.0, h: 60.0, corner: 0.0 }, (60.0, 40.0));
+        d.add(Shape { op: Op::Score, ..Shape::new(Kind::Line { length: 100.0 }, (60.0, 40.0)) });
+        let stages = job(&d, &CutSettings { force: 30, depth: 7, ..CutSettings::default() }).unwrap();
+        let mut t = DryRunTransport::new();
+        let mut events = Vec::new();
+        run_stages(&mut t, &stages, &std::sync::atomic::AtomicBool::new(false), |p| events.push(p)).unwrap();
+        let sent = String::from_utf8_lossy(&t.sent).into_owned();
+        let pos = |needle: &str| sent.find(needle).unwrap_or_else(|| panic!("{needle} not sent: {sent}"));
+        // The light pass's own force and depth, then the fold (from 10 mm across to 110 mm,
+        // 40 mm down), then home; then the blade's force and depth for the cut.
+        let fold = "\u{3}M800,200\u{3}D800,2200\u{3}";
+        assert!(pos("FX10,1") < pos("TF1,1") && pos("TF1,1") < pos(fold), "{sent}");
+        assert!(pos(fold) < pos("FX30,1") && pos("FX30,1") < pos("TF7,1"));
+        assert_eq!(sent.matches("TG1").count(), 2, "the mat set up for each");
+        assert_eq!(sent.matches("L0\u{3}\\0,0\u{3}M0,0\u{3}J0").count(), 2, "home after each");
+        let doing: Vec<&str> =
+            events.iter().filter_map(|e| if let Progress::Stage { doing, .. } = e { Some(doing.as_str()) } else { None }).collect();
+        assert_eq!(doing, ["Scoring the folds", "Cutting"]);
+        assert_eq!(events.last(), Some(&Progress::Finished));
     }
 }

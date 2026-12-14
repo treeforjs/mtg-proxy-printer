@@ -411,28 +411,28 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             if let Some(design) = &p.design {
                 if design.tiling.on {
                     let tile = a.value("--tile").map(|v| v.parse().map_err(|_| format!("{v} isn't a tile number."))).transpose()?;
-                    let (job, said) = crate::design::tile::cli_job(design, &settings.cut, tile)?;
+                    let (stages, said) = crate::design::tile::cli_job(design, &settings.cut, tile)?;
                     if let Some(svg) = a.value("--svg") {
-                        std::fs::write(svg, cutpaths::paths_to_svg(&job.paths, design.material.w, design.material.h, None))
-                            .map_err(|e| e.to_string())?;
+                        let paths: Vec<cutpaths::Path> = stages.iter().flat_map(|s| s.job.paths.iter().cloned()).collect();
+                        std::fs::write(svg, cutpaths::paths_to_svg(&paths, design.material.w, design.material.h, None)).map_err(|e| e.to_string())?;
                         println!("Wrote {svg}");
                     }
                     eprintln!("{said}");
-                    return cut(&job, a.flag("--dry-run"));
+                    return run_on_cutter(&stages, a.flag("--dry-run"), None, false);
                 }
                 if a.value("--tile").is_some() {
                     return Err("This design isn't cut in tiles. Turn on Cut in tiles under Mat first.".into());
                 }
-                let jobs = crate::design::sticker::jobs(design, &p.layout, &settings.cut)?;
-                let marks = jobs.first().and_then(|j| j.marks);
+                let stages = crate::design::sticker::jobs(design, &p.layout, &settings.cut)?;
+                let marks = stages.first().and_then(|s| s.job.marks);
                 if let Some(svg) = a.value("--svg") {
                     // A printed design's cuts are drawn over its page, with the marks.
                     let (w, h) = if marks.is_some() { (design.material.w, design.material.h) } else { design.mat_size() };
-                    let paths: Vec<cutpaths::Path> = jobs.iter().flat_map(|j| j.paths.iter().cloned()).collect();
+                    let paths: Vec<cutpaths::Path> = stages.iter().flat_map(|s| s.job.paths.iter().cloned()).collect();
                     std::fs::write(svg, cutpaths::paths_to_svg(&paths, w, h, marks.as_ref())).map_err(|e| e.to_string())?;
                     println!("Wrote {svg}");
                 }
-                let n = plural(crate::design::cut::pieces(design).len(), "outline");
+                let what = crate::design::cut::describe(design);
                 if let Some(st) = crate::design::sticker::active(design) {
                     let n = plural(crate::design::print::printed(design).count(), "sticker");
                     eprintln!(
@@ -448,18 +448,14 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                         }
                     );
                 } else if marks.is_some() {
-                    eprintln!("Cutting {n} where they printed, once the cutter has found the registration marks.");
+                    eprintln!("{what} where they printed, once the cutter has found the registration marks.");
                 } else {
-                    eprintln!("Cutting {n} on the {}, from its top-left corner.", design.mat.label());
+                    eprintln!("{what} on the {}, from its top-left corner.", design.mat.label());
                 }
                 if crate::design::mirror::cut_mirrored(design) {
                     eprintln!("Mirrored across the material, as the design is set to be.");
                 }
-                let count = jobs.len();
-                for (i, job) in jobs.iter().enumerate() {
-                    run_on_cutter(job, a.flag("--dry-run"), None, a.flag("--pause"), i + 1 == count)?;
-                }
-                return Ok(());
+                return run_on_cutter(&stages, a.flag("--dry-run"), None, a.flag("--pause"));
             }
             let sheet = sheet_number(a.value("--sheet").unwrap_or("1"))?;
             let job = p.cut_job(sheet, &settings.cut).map_err(|e| e.to_string())?;
@@ -468,7 +464,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 std::fs::write(svg, cutpaths::paths_to_svg(&job.paths, l.width, l.height, Some(&l.marks))).map_err(|e| e.to_string())?;
                 println!("Wrote {svg}");
             }
-            run_on_cutter(&job, a.flag("--dry-run"), None, a.flag("--pause"), true)
+            run_on_cutter(&one(&job), a.flag("--dry-run"), None, a.flag("--pause"))
         }
         "texture" => {
             let a = Args::parse(&rest, &["--sheet", "--svg", "--look", "--foil"]);
@@ -512,7 +508,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                     println!("Wrote {svg}");
                 }
                 eprintln!("Cutting sheet {}'s foil cards from the mat's top-left corner.", sheet + 1);
-                return run_on_cutter(&job, a.flag("--dry-run"), Some(Pressing::FoilCards), false, true);
+                return run_on_cutter(&one(&job), a.flag("--dry-run"), Some(Pressing::FoilCards), false);
             }
             let job = texture::sheet_job(&p, sheet, &settings.cut, &settings.stylus)?;
             if let Some(svg) = a.value("--svg") {
@@ -529,7 +525,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 s.force,
                 texture::minutes(length, grooves, s.speed, 1).ceil()
             );
-            run_on_cutter(&job, a.flag("--dry-run"), Some(Pressing::Texture(sheet, foil)), a.flag("--pause"), true)
+            run_on_cutter(&one(&job), a.flag("--dry-run"), Some(Pressing::Texture(sheet, foil)), a.flag("--pause"))
         }
         "test-cut" => {
             let a = Args::parse(&rest, &["--card"]);
@@ -1121,7 +1117,12 @@ fn print_design(p: &Project, title: &str) -> Result<(), String> {
 }
 
 fn cut(job: &CutJob, dry_run: bool) -> Result<(), String> {
-    run_on_cutter(job, dry_run, None, false, true)
+    run_on_cutter(&one(job), dry_run, None, false)
+}
+
+/// A job of one stage.
+fn one(job: &CutJob) -> [cutter::Stage; 1] {
+    [cutter::Stage { job: job.clone(), doing: String::new() }]
 }
 
 /// A textured foil job, which says other things than a cut.
@@ -1133,13 +1134,13 @@ enum Pressing {
     FoilCards,
 }
 
-/// Run one job on the cutter. `pressing`: the textured foil job this is, when it is one.
-/// `pause`: wait for Enter after the marks are read. `last`: no job follows (a sticker
-/// sheet's cut right through follows its kiss cut, with the mat left in).
-fn run_on_cutter(job: &CutJob, dry_run: bool, pressing: Option<Pressing>, pause: bool, last: bool) -> Result<(), String> {
+/// Run a job's stages one after another on the cutter, telling the terminal how it goes.
+/// `pressing`: the textured foil job this is, when it is one. `pause`: wait for Enter after
+/// the marks are read.
+fn run_on_cutter(stages: &[cutter::Stage], dry_run: bool, pressing: Option<Pressing>, pause: bool) -> Result<(), String> {
     let cancel = AtomicBool::new(false);
     let go_on = AtomicBool::new(false);
-    let blank = job.marks.is_none();
+    let blank = stages.iter().all(|s| s.job.marks.is_none());
     let report = |p: Progress| match (p, pressing) {
         (Progress::MarksFound, _) => {
             eprintln!("Marks found. Peel off the sticky note, then press Enter to go on.");
@@ -1165,24 +1166,23 @@ fn run_on_cutter(job: &CutJob, dry_run: bool, pressing: Option<Pressing>, pause:
         (Progress::Finished, Some(Pressing::FoilCards)) => {
             eprintln!("Done. Print the sheet on clear sticker paper, cut it, and stick each card on its foil card.")
         }
-        (p, _) => report_cut(p, blank, last),
+        (p, _) => report_cut(p, blank),
     };
     let result = if dry_run {
         let mut t = DryRunTransport::new();
         // Run against a recorder so we can say how much would be sent.
-        let r = cutter::run_job_pausing(&mut t, job, &cancel, pause.then_some(&go_on), report);
+        let r = cutter::run_stages_pausing(&mut t, stages, &cancel, pause.then_some(&go_on), report);
         eprintln!("Dry run: {} bytes of commands would be sent.", t.sent.len());
         r
     } else {
         let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
-        cutter::run_job_pausing(t, job, &cancel, pause.then_some(&go_on), report)
+        cutter::run_stages_pausing(t, stages, &cancel, pause.then_some(&go_on), report)
     };
     result.map_err(|e| e.to_string())
 }
 
 /// A cut's progress, on the terminal. `blank`: cut from the corner of blank material.
-/// `last`: no cut follows with the mat left in.
-fn report_cut(p: Progress, blank: bool, last: bool) {
+fn report_cut(p: Progress, blank: bool) {
     match p {
         Progress::Connected(i) => {
             eprintln!("Connected to {} ({}), firmware {}. {}", i.model, i.connection, i.firmware, i.tools);
@@ -1191,11 +1191,11 @@ fn report_cut(p: Progress, blank: bool, last: bool) {
             eprintln!("Load the mat with the material in the top-left corner: blank paper, card stock or vinyl (nothing needs to be printed).")
         }
         Progress::LoadMedia => eprintln!("Load the mat with the printed sheet (top-left corner first)."),
+        Progress::Stage { step, steps, doing } => eprintln!("{doing} ({step} of {steps})"),
         Progress::Registering => eprintln!("Reading the registration marks..."),
         Progress::MarksFound => {}
         Progress::Cutting(done, total) => eprintln!("Cutting {}%", (done * 100).checked_div(total).unwrap_or(100)),
-        Progress::Finished if last => eprintln!("Done. Unload the mat."),
-        Progress::Finished => eprintln!("Done. Leave the mat in for the next cut."),
+        Progress::Finished => eprintln!("Done. Unload the mat."),
     }
 }
 

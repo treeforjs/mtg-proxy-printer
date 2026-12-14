@@ -129,6 +129,8 @@ pub struct CutSettings {
     pub offset_y_mm: f64,
     /// Calibration: stretch and skew, as in `cutpaths::Correction`.
     pub stretch: [f64; 4],
+    /// What the other tools do, and scoring.
+    pub tools: super::tools::Tools,
 }
 
 impl Default for CutSettings {
@@ -147,6 +149,7 @@ impl Default for CutSettings {
             offset_x_mm: 0.0,
             offset_y_mm: 0.0,
             stretch: [0.0; 4],
+            tools: super::tools::Tools::default(),
         }
     }
 }
