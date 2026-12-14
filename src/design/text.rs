@@ -104,20 +104,34 @@ impl Text {
 
     /// The text laid out, from the cache when it's been laid out before.
     pub fn laid(&self) -> Arc<Laid> {
-        static CACHE: OnceLock<Mutex<HashMap<Key, Arc<Laid>>>> = OnceLock::new();
+        /// The layouts in use lately, and the ones before them: a full cache starts a new
+        /// generation, so what was just laid out is never the thing forgotten.
+        #[derive(Default)]
+        struct Cache {
+            now: HashMap<Key, Arc<Laid>>,
+            before: HashMap<Key, Arc<Laid>>,
+        }
+        static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
         let key = Key::of(self);
         let cache = CACHE.get_or_init(Mutex::default);
-        if let Some(l) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        let found = cache.lock().ok().and_then(|mut c| {
+            let l = c.now.get(&key).or_else(|| c.before.get(&key)).cloned()?;
+            c.now.insert(key.clone(), l.clone());
+            Some(l)
+        });
+        if let Some(l) = found {
             return l;
         }
         let laid = Arc::new(lay(self));
-        if let Ok(mut c) = cache.lock() {
-            if c.len() > 512 {
-                c.clear();
-            }
-            c.insert(key, laid.clone());
+        let Ok(mut c) = cache.lock() else { return laid };
+        if c.now.len() >= 512 {
+            c.before = std::mem::take(&mut c.now);
         }
-        laid
+        // Laid out at the same moment on another thread: keep the one already there.
+        if let Some(l) = c.before.get(&key).cloned() {
+            c.now.insert(key.clone(), l);
+        }
+        c.now.entry(key).or_insert(laid).clone()
     }
 }
 
