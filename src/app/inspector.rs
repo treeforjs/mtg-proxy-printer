@@ -314,6 +314,12 @@ impl App {
             {
                 self.pending.push("cards.make_card".into());
             }
+            if craft_ui::button_with_icon(ui, Some("layers"), "Low-ink copy", Variant::Ghost)
+                .on_hover_text("A copy of the project with each card as its text, black on white, to playtest for a fraction of the ink")
+                .clicked()
+            {
+                self.pending.push("cards.low_ink_copy".into());
+            }
             if craft_ui::button_with_icon(ui, Some("file-output"), "Export list", Variant::Ghost)
                 .on_hover_text("The cards as a list for Moxfield, Archidekt, MTGGoldfish, Cube Cobra and other sites")
                 .clicked()
@@ -448,6 +454,8 @@ impl App {
                 Some(dpi) => format!("{detail}  \u{b7}  {dpi:.0} dpi"),
                 None => detail,
             };
+            let detail =
+                if behind.is_none() && card.playtest.as_ref().is_some_and(|p| p.low_ink) { format!("Low ink  \u{b7}  {detail}") } else { detail };
             let y = rect.center().y - 9.0;
             ui.painter().with_clip_rect(text_rect).galley(pos2(text_left, y - name.size().y / 2.0 + 2.0), name, t.text);
             ui.painter().with_clip_rect(text_rect).text(

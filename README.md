@@ -32,6 +32,8 @@ out with rounded corners. No Silhouette Studio, no Windows.
   back to a deck site.
 - **Make playtest cards**: a name, mana cost, type and rules text, and your own art
   if you like, drawn in a plain frame, for spoilers and custom cube cards.
+- **Low-ink copies** of a deck: each card as its text, black on white, from Scryfall,
+  for about a twentieth of the ink, to playtest a deck before printing it in colour.
 - **Lay out sheets** on Letter, A4 or Legal paper, portrait or landscape, with
   standard (63 × 88 mm), poker or Japanese small cards. The app adds bleed, mirrors
   the card edges into it and fills transparent corners so cuts never show white.
@@ -361,6 +363,18 @@ fit and *Playtest card* along the bottom. The pencil on its row changes it later
 
 ![Making a playtest card](docs/images/playtest-light.jpg)
 
+**Low-ink copies.** To try a deck out before printing it in full colour, choose
+**Low-ink copy** above the card list. It opens a copy of the project, not yet saved,
+with each card drawn as its text from Scryfall: name, mana cost, type line, rules
+text and power/toughness (or loyalty), black on white with thin outlines and no art,
+and the rules text as large as fits. A sheet of them takes about a twentieth of the
+ink of the same sheet in colour. Both faces of a two-sided card are drawn and still
+print back to back; split and adventure cards show every half. Your own images,
+which Scryfall doesn't know, keep their pictures. Each card has the pencil to change
+its text, like a playtest card.
+
+![A sheet of low-ink cards](docs/images/low-ink.jpg)
+
 **Several projects in one run.** With more than one project open, *Combine open
 projects into a new one* in the command palette puts the cards of the ones you tick
 into a new project, so a few decks share sheets instead of each leaving its last one
@@ -616,6 +630,9 @@ magiccraft make-card PROJECT --name NAME [--cost COST] [--type TYPE]
                                     Draw a playtest card and add it to the project
                                     (made if it doesn't exist); \n in TEXT starts a
                                     new paragraph
+magiccraft low-ink PROJECT OUT.mtgproxy
+                                    Save a copy with each card as its text, black
+                                    on white, to playtest for a fraction of the ink
 magiccraft collection [FILE] [--forget]
                                     Import your collection (a CSV export or a
                                     card list), show it, or forget it

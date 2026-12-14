@@ -692,6 +692,19 @@ impl<H: Http> Client<H> {
         Ok(out)
     }
 
+    /// The card objects of these printings (set, collector number), each asked for once. Ones
+    /// Scryfall doesn't know are left out.
+    pub fn cards_at(&mut self, printings: &[(String, String)]) -> Result<Vec<Value>, ScryfallError> {
+        let mut ids: Vec<Value> = Vec::new();
+        for (set, number) in printings {
+            let id = json!({ "set": set.to_lowercase(), "collector_number": number });
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        self.collection(&ids)
+    }
+
     /// The tokens, emblems and the like that these printings (set, collector number) make: one
     /// of each, front first, in the order the cards name them.
     pub fn tokens_for(&mut self, printings: &[(String, String)]) -> Result<Vec<Vec<Face>>, ScryfallError> {

@@ -13,6 +13,7 @@ use super::dialogs::{modal_frame, title};
 use super::jobs::DialogPurpose;
 use super::{App, IMAGE_EXTENSIONS};
 use crate::playtest::{self, PlaytestCard};
+use crate::project::CardEntry;
 
 /// The preview's resolution: enough to read on screen, quick to draw as you type.
 const PREVIEW_DPI: f64 = 110.0;
@@ -194,7 +195,8 @@ impl App {
                 let Some(d) = self.doc_by_id(dlg.doc) else { return };
                 d.edit(|p| {
                     if let Some(c) = p.cards.get_mut(i) {
-                        *c = entry;
+                        // A low-ink copy's card keeps its printing, which pairs a card's faces.
+                        *c = CardEntry { set: c.set.take(), number: c.number.take(), token: c.token, ..entry };
                     }
                 });
                 self.toasts.push(Toast::undo(format!("Changed {name}")));

@@ -1,5 +1,7 @@
 //! Playtest cards: a name, mana cost, type line and rules text in a plain frame, drawn as a card
-//! image, for spoilers, custom cube cards and cards you're still designing.
+//! image, for spoilers, custom cube cards and cards you're still designing. Low-ink cards are
+//! the same text in black on white, with no frame or art box: real cards from Scryfall's text
+//! (see [`PlaytestCard::from_scryfall`]), to playtest a deck for a fraction of the ink.
 
 use std::path::{Path, PathBuf};
 
@@ -33,6 +35,9 @@ pub struct PlaytestCard {
     /// A picture for the art box.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub art: Option<PathBuf>,
+    /// Drawn in black on white, with no frame or art box, to save ink.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub low_ink: bool,
 }
 
 /// The symbols of a mana cost or of a symbol in rules text: "{2}{U}{U}" and "2UU" are both 2,
@@ -109,6 +114,9 @@ fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 const WHITE: [u8; 3] = [255, 255, 255];
 const INK: [u8; 3] = [24, 22, 20];
 const BORDER: [u8; 3] = [21, 21, 21];
+/// A low-ink card's outlines and rules, and its small print.
+const RULE: [u8; 3] = [168, 168, 168];
+const SMALL_PRINT: [u8; 3] = [120, 120, 120];
 
 impl PlaytestCard {
     /// The card's colours, from its mana cost, in WUBRG order.
@@ -133,11 +141,17 @@ impl PlaytestCard {
         let px = |mm: f64| (mm / 25.4 * dpi).round().max(1.0) as u32;
         let (w, h) = (px(size.0), px(size.1));
         // Laid out on a 63 × 88 mm card and stretched to the size asked for.
+        let background = if self.low_ink { WHITE } else { BORDER };
         let mut c = Canvas {
-            img: RgbaImage::from_pixel(w, h, Rgba([BORDER[0], BORDER[1], BORDER[2], 255])),
+            img: RgbaImage::from_pixel(w, h, Rgba([background[0], background[1], background[2], 255])),
             sx: f64::from(w) / 63.0,
             sy: f64::from(h) / 88.0,
+            low_ink: self.low_ink,
         };
+        if self.low_ink {
+            self.draw_low_ink(&mut c, &fonts);
+            return Ok(c.img);
+        }
         let frame = frame_color(&self.colors());
         let bar = mix(frame, WHITE, 0.8);
         let edge = mix(frame, INK, 0.55);
@@ -175,7 +189,7 @@ impl PlaytestCard {
         let pt = self.pt.trim();
         let text_area = text_box.shrink(1.5, 1.3);
         let text_area = if pt.is_empty() { text_area } else { Mm { y1: text_area.y1 - 0.9, ..text_area } };
-        c.rules(&fonts, text_area, &self.text, &self.flavor);
+        c.rules(&fonts, text_area, &self.text, &self.flavor, 2.9, true);
         if !pt.is_empty() {
             let em = 3.3;
             let tw = c.text_width_mm(&fonts.semibold, em, pt);
@@ -187,6 +201,97 @@ impl PlaytestCard {
         // Said on every card, so none passes for a real one.
         c.text(&fonts.regular, 1.75, 4.4, 83.9, "Playtest card", mix(frame, INK, 0.6), 0.0);
         Ok(c.img)
+    }
+
+    /// The low-ink card: hairlines and text on white, the rules text with all the room the art
+    /// box would take.
+    fn draw_low_ink(&self, c: &mut Canvas, fonts: &Fonts) {
+        let line = 0.2;
+        c.boxed(Mm::new(2.4, 2.4, 60.6, 85.6), 1.8, WHITE, RULE, line);
+        // Name and mana cost.
+        let name_bar = Mm::new(4.2, 3.6, 58.8, 10.2);
+        let cost = symbols(&self.cost);
+        let (d, gap) = (3.4, 0.35);
+        let cost_w = cost.len() as f64 * (d + gap);
+        let mut x = name_bar.x1 - cost_w + gap;
+        for s in &cost {
+            c.symbol(fonts, x + d / 2.0, name_bar.mid_y(), d, s);
+            x += d + gap;
+        }
+        c.text_fitted(&fonts.semibold, &self.display_name(), name_bar.x0, name_bar, name_bar.width() - cost_w - 1.0, 3.4, INK);
+        c.fill(Mm::new(4.2, 10.4, 58.8, 10.4 + line), 0.0, RULE);
+        // Type line.
+        let type_bar = Mm::new(4.2, 10.8, 58.8, 16.0);
+        c.text_fitted(&fonts.medium, self.type_line.trim(), type_bar.x0, type_bar, type_bar.width(), 2.8, INK);
+        c.fill(Mm::new(4.2, 16.2, 58.8, 16.2 + line), 0.0, RULE);
+        // Rules text, from the top, and power and toughness in the corner below it.
+        let pt = self.pt.trim();
+        let text_area = Mm::new(4.6, 17.6, 58.4, if pt.is_empty() { 82.0 } else { 77.6 });
+        c.rules(fonts, text_area, &self.text, &self.flavor, 3.5, false);
+        if !pt.is_empty() {
+            let em = 3.3;
+            let tw = c.text_width_mm(&fonts.semibold, em, pt);
+            let bw = (tw + 3.2).max(10.0);
+            let pt_box = Mm::new(58.8 - bw, 78.4, 58.8, 83.4);
+            c.boxed(pt_box, 0.9, WHITE, RULE, line);
+            c.text(&fonts.semibold, em, pt_box.mid_x() - tw / 2.0, pt_box.baseline(em), pt, INK, 0.0);
+        }
+        c.text(&fonts.regular, 1.75, 4.4, 83.6, "Playtest card", SMALL_PRINT, 0.0);
+    }
+
+    /// A low-ink card from a Scryfall card object: the face called `name` of a card printed on
+    /// both sides, or every half of a split, adventure or flip card. Flavour text is left out.
+    pub fn from_scryfall(card: &serde_json::Value, name: &str) -> PlaytestCard {
+        use serde_json::Value;
+        let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        let pt = |v: &Value| {
+            let (p, t) = (s(v, "power"), s(v, "toughness"));
+            if !p.is_empty() || !t.is_empty() {
+                format!("{p}/{t}")
+            } else if !s(v, "loyalty").is_empty() {
+                s(v, "loyalty")
+            } else {
+                s(v, "defense")
+            }
+        };
+        let one = |v: &Value| PlaytestCard {
+            name: s(v, "name"),
+            cost: s(v, "mana_cost"),
+            type_line: s(v, "type_line"),
+            text: s(v, "oracle_text"),
+            pt: pt(v),
+            low_ink: true,
+            ..PlaytestCard::default()
+        };
+        let faces = card.get("card_faces").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let Some(first) = faces.first().filter(|_| faces.len() > 1) else { return one(card) };
+        // Printed on both sides: the side this entry is.
+        if card.get("image_uris").is_none() {
+            let key = crate::scryfall::name_key(name);
+            let face = faces.iter().find(|f| crate::scryfall::name_key(&s(f, "name")) == key).unwrap_or(first);
+            return one(face);
+        }
+        // Halves on one side: the first on top, unless they're equals (a split card), then each
+        // half's name, cost and type before its text.
+        let split = matches!(s(card, "layout").as_str(), "split" | "aftermath");
+        let mut out = PlaytestCard { name: s(card, "name"), ..one(first) };
+        let mut text: Vec<String> = Vec::new();
+        let head = |f: &Value| {
+            [s(f, "name"), s(f, "mana_cost"), s(f, "type_line")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" \u{b7} ")
+        };
+        if split {
+            out.cost = String::new();
+            out.type_line = s(card, "type_line");
+            out.pt = String::new();
+        }
+        for (i, f) in faces.iter().enumerate() {
+            if split || i > 0 {
+                text.push(head(f));
+            }
+            text.push(s(f, "oracle_text"));
+        }
+        out.text = text.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+        out
     }
 
     /// Draw the card `size` mm at [`DPI`] and save it in `dir`, named after what it says, so a
@@ -318,6 +423,8 @@ struct Canvas {
     /// Pixels per millimetre across and down.
     sx: f64,
     sy: f64,
+    /// Symbols lighter and without their shadow, to save ink.
+    low_ink: bool,
 }
 
 impl Canvas {
@@ -372,9 +479,14 @@ impl Canvas {
     /// A mana or other symbol `d` mm across, centred on (`cx`, `cy`) mm.
     fn symbol(&mut self, fonts: &Fonts, cx: f64, cy: f64, d: f64, symbol: &str) {
         let colors = symbol_colors(symbol);
-        let left = mana_color(colors.first().copied());
-        let right = mana_color(colors.get(1).or(colors.first()).copied());
-        self.circle(cx + d * 0.04, cy + d * 0.07, d, [40, 38, 36], [40, 38, 36]);
+        let mut left = mana_color(colors.first().copied());
+        let mut right = mana_color(colors.get(1).or(colors.first()).copied());
+        if self.low_ink {
+            (left, right) = (mix(left, WHITE, 0.35), mix(right, WHITE, 0.35));
+            self.circle(cx, cy, d + 0.3, RULE, RULE);
+        } else {
+            self.circle(cx + d * 0.04, cy + d * 0.07, d, [40, 38, 36], [40, 38, 36]);
+        }
         self.circle(cx, cy, d, left, right);
         let label = symbol_label(symbol);
         if label.is_empty() {
@@ -462,9 +574,9 @@ impl Canvas {
         }
     }
 
-    /// The rules text, then the flavour text leaning in grey, as large as fits in `r` mm, centred
-    /// up and down.
-    fn rules(&mut self, fonts: &Fonts, r: Mm, text: &str, flavor: &str) {
+    /// The rules text, then the flavour text leaning in grey, as large as fits in `r` mm up to
+    /// `em` mm, centred up and down or from the top.
+    fn rules(&mut self, fonts: &Fonts, r: Mm, text: &str, flavor: &str, em: f64, centred: bool) {
         let paragraphs = |s: &str, flavor: bool| -> Vec<(Vec<Vec<Piece>>, bool)> {
             s.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| (l.split_whitespace().map(pieces).collect(), flavor)).collect()
         };
@@ -474,7 +586,7 @@ impl Canvas {
         if paras.is_empty() {
             return;
         }
-        let mut em = 2.9;
+        let mut em = em;
         let (lines, height) = loop {
             let (lines, height) = self.wrap(fonts, &paras, first_flavor, r.width(), em);
             if height <= r.height() || em <= 1.6 {
@@ -482,7 +594,7 @@ impl Canvas {
             }
             em -= 0.05;
         };
-        let mut y = r.y0 + (r.height() - height).max(0.0) / 2.0;
+        let mut y = if centred { r.y0 + (r.height() - height).max(0.0) / 2.0 } else { r.y0 };
         let line_h = em * 1.22;
         for line in lines {
             y += line.gap_before;
@@ -587,6 +699,7 @@ mod tests {
             flavor: "The forest remembers.".into(),
             pt: "1/2".into(),
             art: None,
+            low_ink: false,
         };
         let img = card.render((63.0, 88.0), DPI, None).unwrap();
         assert_eq!(img.dimensions(), (744, 1039));
@@ -609,10 +722,64 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Scryfall's text: every half of a split or adventure card, a planeswalker's loyalty.
+    #[test]
+    fn real_cards_read_from_scryfall() {
+        use serde_json::json;
+        let bolt = json!({ "name": "Lightning Bolt", "mana_cost": "{R}", "type_line": "Instant",
+                           "oracle_text": "Lightning Bolt deals 3 damage to any target.", "flavor_text": "Not drawn." });
+        let card = PlaytestCard::from_scryfall(&bolt, "Lightning Bolt");
+        assert_eq!((card.cost.as_str(), card.type_line.as_str(), card.flavor.as_str(), card.low_ink), ("{R}", "Instant", "", true));
+        let jace = json!({ "name": "Jace Beleren", "mana_cost": "{1}{U}{U}", "type_line": "Legendary Planeswalker \u{2014} Jace",
+                           "oracle_text": "+2: Each player draws a card.", "loyalty": "3" });
+        assert_eq!(PlaytestCard::from_scryfall(&jace, "Jace Beleren").pt, "3");
+        let fire_ice = json!({ "name": "Fire // Ice", "layout": "split", "mana_cost": "{1}{R} // {1}{U}", "type_line": "Instant // Instant",
+            "image_uris": { "png": "x" },
+            "card_faces": [
+                { "name": "Fire", "mana_cost": "{1}{R}", "type_line": "Instant", "oracle_text": "Fire deals 2 damage divided as you choose." },
+                { "name": "Ice", "mana_cost": "{1}{U}", "type_line": "Instant", "oracle_text": "Tap target permanent.\nDraw a card." }
+            ] });
+        let card = PlaytestCard::from_scryfall(&fire_ice, "Fire // Ice");
+        assert_eq!((card.name.as_str(), card.cost.as_str(), card.type_line.as_str()), ("Fire // Ice", "", "Instant // Instant"));
+        assert_eq!(
+            card.text,
+            "Fire \u{b7} {1}{R} \u{b7} Instant\nFire deals 2 damage divided as you choose.\nIce \u{b7} {1}{U} \u{b7} Instant\nTap target permanent.\nDraw a card."
+        );
+        let giant = json!({ "name": "Bonecrusher Giant // Stomp", "layout": "adventure", "image_uris": { "png": "x" },
+            "card_faces": [
+                { "name": "Bonecrusher Giant", "mana_cost": "{2}{R}", "type_line": "Creature \u{2014} Giant", "oracle_text": "Whenever this creature becomes the target of a spell, it deals 2 damage to that spell's controller.", "power": "4", "toughness": "3" },
+                { "name": "Stomp", "mana_cost": "{1}{R}", "type_line": "Instant \u{2014} Adventure", "oracle_text": "Stomp deals 2 damage to any target." }
+            ] });
+        let card = PlaytestCard::from_scryfall(&giant, "Bonecrusher Giant // Stomp");
+        assert_eq!((card.name.as_str(), card.cost.as_str(), card.pt.as_str()), ("Bonecrusher Giant // Stomp", "{2}{R}", "4/3"));
+        assert!(card.text.ends_with("Stomp \u{b7} {1}{R} \u{b7} Instant \u{2014} Adventure\nStomp deals 2 damage to any target."));
+    }
+
+    /// A low-ink card is mostly white, and takes a small part of the ink of a framed one.
+    #[test]
+    fn a_low_ink_card_takes_little_ink() {
+        let card = PlaytestCard {
+            name: "Thragtusk".into(),
+            cost: "{4}{G}".into(),
+            type_line: "Creature \u{2014} Beast".into(),
+            text: "When this creature enters, you gain 5 life.\nWhen this creature leaves the battlefield, create a 3/3 green Beast creature token."
+                .into(),
+            pt: "5/3".into(),
+            ..PlaytestCard::default()
+        };
+        let ink = |img: &RgbaImage| img.pixels().map(|p| crate::images::pixel_ink(p.0[0], p.0[1], p.0[2])).sum::<f64>() / img.pixels().len() as f64;
+        let framed = card.render((63.0, 88.0), 100.0, None).unwrap();
+        let low = PlaytestCard { low_ink: true, ..card }.render((63.0, 88.0), 100.0, None).unwrap();
+        assert_eq!(low.dimensions(), framed.dimensions());
+        assert_eq!(low.get_pixel(2, 2).0[..3], WHITE);
+        let (framed, low) = (ink(&framed), ink(&low));
+        assert!(low < 0.06 && low < framed / 8.0, "low ink {low:.3}, framed {framed:.3}");
+    }
+
     #[test]
     fn long_rules_text_shrinks_to_fit() {
         let fonts = Fonts::load().unwrap();
-        let c = Canvas { img: RgbaImage::new(1, 1), sx: 300.0 / 25.4, sy: 300.0 / 25.4 };
+        let c = Canvas { img: RgbaImage::new(1, 1), sx: 300.0 / 25.4, sy: 300.0 / 25.4, low_ink: false };
         let long = "Flying, vigilance. Whenever this creature attacks, draw a card, then discard a card. ".repeat(6);
         let paras = vec![(long.split_whitespace().map(pieces).collect::<Vec<_>>(), false)];
         let (_, big) = c.wrap(&fonts, &paras, 1, 51.4, 3.1);

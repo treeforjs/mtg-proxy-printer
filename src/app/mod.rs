@@ -41,6 +41,8 @@ use thumbs::Thumbs;
 
 pub const APP_NAME: &str = "MagicCraft";
 const APP_ID: &str = "magiccraft";
+/// The job that makes a low-ink copy, as the status bar names it.
+const LOW_INK_JOB: &str = "Making a low-ink copy";
 /// Stands for the standard card back before it's downloaded.
 const STANDARD_BACK: &str = "<standard card back>";
 const TOP_BAR_H: f32 = 48.0;
@@ -587,6 +589,7 @@ impl App {
                     "cut.test" | "cut.calibration_cut" => !self.cutting(),
                     "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
                     "cards.make_card" => has_doc,
+                    "cards.low_ink_copy" => has_cards && !self.jobs.is_running(LOW_INK_JOB),
                     "cards.edit_card" => {
                         self.doc().is_some_and(|d| d.selected.and_then(|i| d.project.cards.get(i)).is_some_and(|c| c.playtest.is_some()))
                     }
@@ -865,6 +868,7 @@ impl App {
             "cards.check_deck" => self.check_deck(ctx),
             "app.check_updates" => self.check_for_updates(ctx),
             "cards.make_card" => self.open_make_card(false),
+            "cards.low_ink_copy" => self.low_ink_copy(ctx),
             "cards.edit_card" => self.open_make_card(true),
             "cards.fill_tokens" => self.add_tokens(ctx, true),
             "cards.fill_reprints" => self.fill_from_reprints(now),
@@ -1333,6 +1337,38 @@ impl App {
         });
     }
 
+    /// Make a low-ink copy of the open project, as a new project.
+    fn low_ink_copy(&mut self, ctx: &egui::Context) {
+        if self.jobs.is_running(LOW_INK_JOB) {
+            return;
+        }
+        let Some(d) = self.doc().filter(|d| !d.project.cards.is_empty()) else { return };
+        let (title, project) = (d.title(), d.project.clone());
+        self.jobs.spawn(ctx, LOW_INK_JOB, true, move |r| {
+            let dir = crate::playtest::dir().ok_or("There\u{2019}s no folder to keep the cards in.")?;
+            let copy = crate::lowink::copy(&project, &mut scryfall::Client::new(), &dir, &mut |line, f| r.progress(line, f), &|| r.cancelled())?;
+            r.send(Msg::LowInkCopy { title, copy });
+            Ok(())
+        });
+    }
+
+    /// Open a low-ink copy as a new project, not yet saved.
+    fn low_ink_made(&mut self, title: String, copy: crate::lowink::LowInk) {
+        let id = self.new_doc_id();
+        let mut doc = Doc::new(id, copy.project, None);
+        doc.name = Some(format!("{title} (low ink)"));
+        doc.dirty = true;
+        self.add_doc(doc);
+        self.mode = Mode::Cards;
+        let mut text = format!("Made a low-ink copy of {title}: {} as text.", plural(copy.drawn, "card"));
+        match copy.kept.as_slice() {
+            [] => {}
+            [one] => text.push_str(&format!(" {one} isn\u{2019}t on Scryfall, so it keeps its picture.")),
+            more => text.push_str(&format!(" {} aren\u{2019}t on Scryfall, so they keep their pictures.", plural(more.len(), "card"))),
+        }
+        self.toasts.push(Toast::success(text));
+    }
+
     /// Print the fronts or the backs of `sheets` (0-based), or of every sheet.
     fn print(&mut self, ctx: &egui::Context, sides: Sides, sheets: Option<Range<usize>>) {
         let Some(d) = self.doc().filter(|d| !d.project.cards.is_empty()) else { return };
@@ -1609,6 +1645,7 @@ impl App {
                 }
                 Msg::LatestRelease(found) => self.latest_release(found, now),
                 Msg::UpdateDone { release, done } => self.update_done(release, done),
+                Msg::LowInkCopy { title, copy } => self.low_ink_made(title, copy),
                 Msg::DeckChanged { doc, changes } => {
                     let title = self.doc_by_id(doc).map(|d| d.title()).unwrap_or_default();
                     if changes.is_empty() {

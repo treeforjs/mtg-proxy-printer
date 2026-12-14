@@ -40,6 +40,10 @@ Usage:
                                       or 2UU, rules text with symbols like {T}, \n
                                       between paragraphs) and add it to the project,
                                       which is made if it doesn't exist
+  magiccraft low-ink PROJECT OUT.mtgproxy
+                                      Save a copy of the project with each card as its
+                                      text, black on white (from Scryfall), to playtest
+                                      for a fraction of the ink
   magiccraft collection [FILE] [--forget]
                                       Import your collection from a collection app's CSV
                                       export or a card list, show it, or forget it
@@ -116,6 +120,7 @@ pub fn is_command(args: &[String]) -> bool {
                 | "add-tokens"
                 | "update"
                 | "make-card"
+                | "low-ink"
                 | "export-list"
                 | "pdf"
                 | "print"
@@ -237,6 +242,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             a.unknown_flags(&["--check", "--yes", "-y"])?;
             upgrade(a.flag("--check"), a.flag("--yes") || a.flag("-y"))
         }
+        "low-ink" => {
+            let a = Args::parse(&rest, &[]);
+            a.unknown_flags(&[])?;
+            low_ink(Path::new(a.arg(0, "the project")?), Path::new(a.arg(1, "where to save the copy")?))
+        }
         "make-card" => {
             let a = Args::parse(&rest, &["--name", "--cost", "--type", "--text", "--flavor", "--pt", "--art", "--copies"]);
             a.unknown_flags(&[])?;
@@ -249,6 +259,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 flavor: text("--flavor"),
                 pt: text("--pt"),
                 art: a.value("--art").map(PathBuf::from),
+                low_ink: false,
             };
             let copies = match a.value("--copies") {
                 Some(n) => n
@@ -627,6 +638,18 @@ fn step_progress() -> impl FnMut(String, Option<f32>) {
             last = line;
         }
     }
+}
+
+fn low_ink(project: &Path, out: &Path) -> Result<(), String> {
+    let p = Project::load(project).map_err(|e| e.to_string())?;
+    let dir = crate::playtest::dir().ok_or("There's no folder to keep the cards in: HOME isn't set.")?;
+    let copy = crate::lowink::copy(&p, &mut scryfall::Client::new(), &dir, &mut step_progress(), &|| false)?;
+    copy.project.save(out).map_err(|e| e.to_string())?;
+    println!("Saved {} with {} cards as text.", out.display(), copy.drawn);
+    if !copy.kept.is_empty() {
+        println!("Not on Scryfall, so kept as they were: {}", copy.kept.join(", "));
+    }
+    Ok(())
 }
 
 /// Look for a new version and, when you say so, get it.

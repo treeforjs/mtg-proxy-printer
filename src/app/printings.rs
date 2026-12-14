@@ -79,8 +79,9 @@ fn same_printing(a: &CardEntry, b: &CardEntry) -> bool {
 }
 
 /// Whether an entry is a card from Scryfall, which has printings to choose from.
+/// A card drawn as text has the same text in every printing, so none to choose.
 pub(crate) fn has_printings(card: &CardEntry) -> bool {
-    card.set.is_some()
+    card.set.is_some() && card.playtest.is_none()
 }
 
 /// The entries to step through: one per card, so a double-faced card's back doesn't come up

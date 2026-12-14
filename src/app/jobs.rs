@@ -83,6 +83,11 @@ pub enum Msg {
     },
     /// The latest release, or why it couldn't be found.
     LatestRelease(Result<crate::updates::Release, String>),
+    /// A project's low-ink copy, to open as a new project.
+    LowInkCopy {
+        title: String,
+        copy: crate::lowink::LowInk,
+    },
     /// What getting a new version came to.
     UpdateDone {
         release: crate::updates::Release,

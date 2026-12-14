@@ -20,6 +20,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - **Make a card** draws a playtest card: name, mana cost, type, rules and flavor
   text, power/toughness and your own art in a plain frame, with a preview as you
   type. The pencil on its row changes it. On the command line: `make-card`.
+- **Low-ink copy** makes a copy of a project with each card drawn as its text from
+  Scryfall, black on white with no art, for about a twentieth of the ink: to
+  playtest a deck before printing it in colour. Two-sided cards keep both faces,
+  back to back, and split and adventure cards show every half. On the command line:
+  `low-ink`.
 - A project made from a deck link or a list file remembers it, and **Check for
   changes** in the Cards panel lists the cards added to the deck and cut from it
   since. Print just the new cards, as a project of their own, and bring the project

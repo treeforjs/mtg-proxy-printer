@@ -67,6 +67,7 @@ pub const COMMANDS: &[Command] = &[
     cmd("app.home", "Home", "View", Some("house")),
     kw(cmd("cards.import_collection", "Import your collection", "Cards", Some("folder-open")), "own owned have manabox moxfield deckbox csv skip"),
     kw(cmd("cards.forget_collection", "Forget your collection", "Cards", Some("x")), "own owned have"),
+    kw(cmd("cards.low_ink_copy", "Make a low-ink copy", "Cards", Some("file-plus")), "text proxies playtest save ink cheap black white draft plain"),
     kw(cmd("file.combine", "Combine open projects into a new one", "File", Some("layers")), "merge join run together several"),
     kw(cmd("app.show_setup", "Show the setup checklist", "App", Some("circle-check")), "getting started first steps calibrate"),
     kw(cmd("app.hide_setup", "Hide the setup checklist", "App", Some("x")), "getting started first steps"),
