@@ -45,6 +45,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   a tile's edge are cut exactly at it. Tiles join by numbered crosses cut in the
   overlaps, or by glue tabs: a clean cut along the middle of the overlap on one tile
   and a tab on the other. On the command line: `cut DESIGN.mcdesign --tile N`.
+- **Weeding** for vinyl, under Weeding in the Cut step: a box round the design, a
+  margin out, and lines through the waste from the box to the design and between its
+  pieces, no further apart than you set. The lines stop just short of every outline,
+  so they never cut into the design. They're cut after the design, and the mat shows
+  them with it before anything is cut.
 
 ### Cards
 

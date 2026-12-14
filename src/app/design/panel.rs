@@ -230,7 +230,7 @@ impl App {
             match crate::design::cut::check(&design) {
                 Err(e) => super::super::inspector::warning(ui, &e, t),
                 Ok(()) => {
-                    let pieces = crate::design::cut::pieces(&design);
+                    let pieces = crate::design::cut::plan(&design);
                     let polys: Vec<_> = pieces.iter().map(|p| p.poly.clone()).collect();
                     let length: f64 = polys.iter().map(crate::design::geom::Poly::length).sum();
                     let cuts = if pieces.len() == 1 { "1 cut".to_owned() } else { format!("{} cuts", pieces.len()) };

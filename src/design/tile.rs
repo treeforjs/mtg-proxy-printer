@@ -131,9 +131,10 @@ fn overlap(design: &Design) -> f64 {
     design.tiling.overlap.clamp(0.0, most)
 }
 
-/// The box round everything shown.
+/// The box round everything shown, and the weeding round it.
 fn extent(design: &Design) -> Option<Bounds> {
-    geom::union_all(design.shapes.iter().filter(|s| !s.hidden).filter_map(Shape::bounds))
+    let shapes = geom::union_all(design.shapes.iter().filter(|s| !s.hidden).filter_map(Shape::bounds));
+    geom::union_all(shapes.into_iter().chain(super::weed::area(design)))
 }
 
 /// The tiles covering everything shown, from the mat's corner. None when tiling is off.
@@ -230,6 +231,54 @@ pub fn clip(poly: &Poly, r: &Bounds) -> Vec<Poly> {
     }
     // A loop that starts inside: its last part carries straight on into its first.
     if poly.closed && starts_at_start && ends_at_end && runs.len() > 1 {
+        let first = runs.remove(0);
+        if let Some(last) = runs.last_mut() {
+            last.extend(first.into_iter().skip(1));
+        }
+    }
+    runs.into_iter().map(Poly::open).filter(|p| p.pts.len() >= 2 && p.length() > 1e-6).collect()
+}
+
+/// The parts of a line or loop outside `r`: what's left of it with the box cut out.
+fn outside(poly: &Poly, r: &Bounds) -> Vec<Poly> {
+    let pts = poly.cut_points();
+    let hit = |a: Point, b: Point| clip_segment(a, b, r).filter(|(t0, t1)| t1 - t0 > 1e-12);
+    if !pts.windows(2).any(|w| if let [a, b] = w { hit(*a, *b).is_some() } else { false }) {
+        return vec![poly.clone()];
+    }
+    let mut runs: Vec<Vec<Point>> = Vec::new();
+    let mut current: Vec<Point> = Vec::new();
+    for w in pts.windows(2) {
+        let [a, b] = w else { continue };
+        match hit(*a, *b) {
+            None => {
+                if current.is_empty() {
+                    current.push(*a);
+                }
+                current.push(*b);
+            }
+            Some((t0, t1)) => {
+                if t0 > 1e-12 {
+                    if current.is_empty() {
+                        current.push(*a);
+                    }
+                    current.push(lerp(*a, *b, t0));
+                }
+                if !current.is_empty() {
+                    runs.push(std::mem::take(&mut current));
+                }
+                if t1 < 1.0 - 1e-12 {
+                    current = vec![lerp(*a, *b, t1), *b];
+                }
+            }
+        }
+    }
+    if !current.is_empty() {
+        runs.push(current);
+    }
+    // A loop that starts outside: its last part carries straight on into its first.
+    let wraps = runs.first().and_then(|r| r.first()) == pts.first() && runs.last().and_then(|r| r.last()) == pts.last();
+    if poly.closed && wraps && runs.len() > 1 {
         let first = runs.remove(0);
         if let Some(last) = runs.last_mut() {
             last.extend(first.into_iter().skip(1));
@@ -430,7 +479,24 @@ pub fn layout(design: &Design) -> Layout {
     let solids = solids(design, &plan);
     let mut cuts: Vec<Vec<Piece>> = tiles.iter().map(|t| tile_cuts(design, &plan, &solids, t, last)).collect();
     let filled: Vec<usize> = tiles.iter().zip(&cuts).filter(|(_, c)| !c.is_empty()).map(|(t, _)| t.number).collect();
-    let (seams, marks) = seams_and_marks(design, &tiles, &filled, &plan, &solids);
+    // Marks keep clear of the design, and the weeding gives way to them.
+    let shapes: Vec<Piece> = plan.iter().filter(|p| p.shape != 0).cloned().collect();
+    let (seams, marks) = seams_and_marks(design, &tiles, &filled, &shapes, &solids);
+    let boxes: Vec<Bounds> = marks.iter().filter_map(|m| Bounds::of_polys(&m.polys)).map(|b| b.expand(MARK_CLEARANCE_MM)).collect();
+    if !boxes.is_empty() {
+        for c in &mut cuts {
+            *c = std::mem::take(c)
+                .into_iter()
+                .flat_map(|p| {
+                    if p.shape != 0 {
+                        return vec![p];
+                    }
+                    let left = boxes.iter().fold(vec![p.poly], |polys, b| polys.iter().flat_map(|q| outside(q, b)).collect());
+                    left.into_iter().map(|poly| Piece { poly, shape: 0 }).collect()
+                })
+                .collect();
+        }
+    }
     for m in &marks {
         let Some(s) = seams.iter().find(|s| s.number == m.seam) else { continue };
         for n in [s.tiles.0, s.tiles.1] {

@@ -9,6 +9,7 @@ pub mod nest;
 pub mod render;
 pub mod text;
 pub mod tile;
+pub mod weed;
 
 use serde::{Deserialize, Serialize};
 
@@ -466,6 +467,9 @@ pub struct Design {
     /// Cutting the design in tiles, when it's bigger than the material.
     #[serde(skip_serializing_if = "tile::Tiling::is_default")]
     pub tiling: tile::Tiling,
+    /// The weeding box and lines cut round the design.
+    #[serde(skip_serializing_if = "weed::Weeding::is_default")]
+    pub weeding: weed::Weeding,
 }
 
 impl Default for Design {
@@ -479,6 +483,7 @@ impl Default for Design {
             next_id: 1,
             nest: nest::Settings::default(),
             tiling: tile::Tiling::default(),
+            weeding: weed::Weeding::default(),
         }
     }
 }

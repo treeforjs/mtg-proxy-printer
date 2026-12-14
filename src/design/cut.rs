@@ -79,9 +79,11 @@ fn start_distance(p: &Poly, at: Point) -> f64 {
     if p.closed { first } else { first.min(p.pts.last().map_or(f64::INFINITY, |&q| geom::dist(q, at))) }
 }
 
-/// Everything the blade cuts, in the order it's cut.
+/// Everything the blade cuts, in the order it's cut: the design, then its weeding.
 pub fn plan(design: &Design) -> Vec<Piece> {
-    order(pieces(design))
+    let mut plan = order(pieces(design));
+    plan.extend(super::weed::cuts(design, &plan));
+    plan
 }
 
 /// The paths to send, in order: each loop closed and carried `overcut` mm past its start,

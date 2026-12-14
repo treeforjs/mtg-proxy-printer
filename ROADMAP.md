@@ -55,7 +55,7 @@ Ticked off as each one is done:
 - [x] Nesting
 - [x] Tiling designs bigger than the mat
 - [ ] Cutting from the roll, without a mat
-- [ ] Weeding lines and boxes
+- [x] Weeding lines and boxes
 
 ## 0.4.0: publishing
 

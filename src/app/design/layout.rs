@@ -19,6 +19,7 @@ use crate::design::cut::{self, Piece};
 use crate::design::geom::Point;
 use crate::design::nest::{self, Report, Turns};
 use crate::design::tile::{self, Join, Layout};
+use crate::design::weed;
 use crate::design::{Design, MM_PER_INCH, distance_text};
 
 /// The background job that nests a design.
@@ -266,6 +267,43 @@ impl App {
             None => Toast::success(format!("Tile {tile} of {total} cut. That's every tile: join them where they overlap.")),
         });
     }
+
+    /// Weeding, in the Cut step: a box round the design and lines through its waste, cut
+    /// after the design and shown on the mat with it.
+    pub(in crate::app) fn weeding_section(&mut self, ui: &mut Ui, t: &Tokens) {
+        let now = ui.input(|i| i.time);
+        let Some(doc) = self.doc_mut() else { return };
+        let Some(design) = doc.design().cloned() else { return };
+        let w = design.weeding;
+        craft_ui::section(ui, "design_weeding", "Weeding", w.on(), |ui| {
+            note(ui, "For vinyl and the like: cuts in the waste round the design, so it peels off easily.", t);
+            let mut boxed = w.boxed;
+            let tip = "A box round the design, to lift it from the rest of the material";
+            if ui.checkbox(&mut boxed, "Weeding box").on_hover_text(tip).changed() {
+                doc.edit_design("", now, |d| d.weeding.boxed = boxed);
+            }
+            let mut lines = w.lines;
+            let tip = "Lines through the waste, from the box to the design and between its pieces, so it comes off in strips";
+            if ui.checkbox(&mut lines, "Weeding lines").on_hover_text(tip).changed() {
+                doc.edit_design("", now, |d| d.weeding.lines = lines);
+            }
+            if !w.on() {
+                return;
+            }
+            if let Some(v) = row(ui, "Margin", t, |ui| length(ui, w.margin, design.inches, 0.0)) {
+                doc.edit_design("design.weed_margin", now, |d| d.weeding.margin = v.min(100.0));
+            }
+            if w.lines
+                && let Some(v) = row(ui, "Lines apart", t, |ui| length(ui, w.spacing, design.inches, weed::CLOSEST_MM))
+            {
+                doc.edit_design("design.weed_spacing", now, |d| d.weeding.spacing = v.min(1000.0));
+            }
+            let n = weed::cuts(&design, &cut::pieces(&design)).len();
+            let cuts = if n == 1 { "1 weeding cut".to_owned() } else { format!("{n} weeding cuts") };
+            let reach = if w.boxed { "The box is the margin out from the design" } else { "They reach the margin out from the design" };
+            note(ui, &format!("{cuts}, made after the design. {reach}, and lines stop just short of it, so they never cut into it."), t);
+        });
+    }
 }
 
 /// "210 mm × 180 mm from the corner, 41% of the material": how much of it the shapes take.
@@ -511,5 +549,36 @@ mod tests {
         run(&ctx, &mut app, &mut time, &["cut.design"]);
         assert!(!app.cutting());
         assert!(app.toasts.items().iter().any(|t| t.message.contains("left of the first tile")));
+    }
+
+    /// Weeding set in the Cut step is shown there with the design and cut after it.
+    #[test]
+    fn weeding_is_shown_and_cut_with_the_design() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        app.settings.cut.passes = 1;
+        let mut time = 0.0;
+        run(&ctx, &mut app, &mut time, &["design.add_star", "design.add_circle", "mode.cut"]);
+        let plain = cut::plan(design(&app)).len();
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| d.weeding = weed::Weeding { boxed: true, lines: true, ..weed::Weeding::default() });
+        }
+        for appearance in [craft_ui::Appearance::Light, craft_ui::Appearance::Dark, craft_ui::Appearance::HighContrast] {
+            app.settings.theme.appearance = appearance;
+            frame(&ctx, &mut app, &mut time);
+        }
+        let plan = cut::plan(design(&app));
+        assert!(plan.len() > plain + 2, "{} cuts, {plain} without weeding", plan.len());
+        assert!(plan.last().is_some_and(|p| p.shape == 0 && p.poly.closed), "the box last");
+        let Some(Ok((_, job, None))) = app.design_job() else { panic!("no job") };
+        assert_eq!(job.paths.len(), plan.len());
+        run(&ctx, &mut app, &mut time, &["cut.design"]);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.cutting() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            frame(&ctx, &mut app, &mut time);
+        }
+        assert!(app.toasts.items().iter().any(|t| t.message.starts_with("Design cut.")));
     }
 }

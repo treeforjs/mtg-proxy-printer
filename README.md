@@ -722,6 +722,15 @@ Choose **Cut the design** and load the mat when asked. The blade settings are th
 same ones the cards use (under Blade); vinyl usually wants less force and one pass.
 A shape off the mat is caught before anything is sent.
 
+**Weeding**, in the Cut step, is for vinyl and the like. **Weeding box** cuts a box
+round the design, as far out as the margin, to lift it from the rest of the sheet.
+**Weeding lines** cut the waste inside into strips that peel off easily: from the box
+to the design, between its pieces, and across the waste, no further apart than you
+set. They stop just short of every outline, so they never cut into the design, and
+leave the insides of letters and holes alone. Weeding is cut after the design, shown
+on the mat with it, and saved with the design, so `cut` on the command line cuts it
+too.
+
 A design cut in tiles is cut a tile at a time: the Cut step shows the tile to cut
 next, outlined, with what it cuts, and arrows to choose another. Put that tile's
 material in the mat's corner and choose **Cut tile 1**; when it's done, unload, load
