@@ -1,17 +1,31 @@
 //! New outlines from the selection, in the inspector: weld, slice and the other ways of
-//! combining shapes, and the commands behind them.
+//! combining shapes, and offsets; and the commands behind them.
 
-use egui::{RichText, Ui};
+use egui::{RichText, Ui, vec2};
 
 use craft_ui::tokens::type_size;
 use craft_ui::{Tip, Toast, Tokens, Variant};
 
 use super::super::App;
 use super::super::doc::Doc;
-use crate::design::Design;
+use super::panel::row;
 use crate::design::boolean::Combine;
+use crate::design::offset::{Corners, MAX_OFFSET_MM, Offset};
+use crate::design::{Design, MM_PER_INCH};
 
 const SLICE_TIP: &str = "Slice: cut two overlapping shapes into their separate pieces, or a shape in two along a line across it";
+
+/// The commands here, besides Combine's.
+const COMMANDS: [&str; 3] = ["design.slice", "design.uncombine", "design.offset"];
+
+/// Where the offset settings are kept between offsets (and between runs of the app).
+fn offset_id() -> egui::Id {
+    egui::Id::new("design_offset_settings")
+}
+
+fn offset_settings(ctx: &egui::Context) -> Offset {
+    ctx.data_mut(|d| d.get_persisted(offset_id())).unwrap_or_default()
+}
 
 fn note(ui: &mut Ui, text: &str, t: &Tokens) {
     ui.add(egui::Label::new(RichText::new(text).size(type_size::SMALL).color(t.text_muted)).wrap());
@@ -29,7 +43,7 @@ fn combined(design: &Design, sel: &[u64]) -> bool {
 impl App {
     /// Whether one of these commands can run now; None for any other command.
     pub(in crate::app) fn geometry_command_enabled(&self, id: &str) -> Option<bool> {
-        if Combine::from_command(id).is_none() && !matches!(id, "design.slice" | "design.uncombine") {
+        if Combine::from_command(id).is_none() && !COMMANDS.contains(&id) {
             return None;
         }
         let doc = self.doc().filter(|d| d.project.is_design());
@@ -38,6 +52,7 @@ impl App {
         Some(match id {
             "design.slice" => two(design, sel),
             "design.uncombine" => combined(design, sel),
+            "design.offset" => !sel.is_empty(),
             _ => sel.len() >= 2,
         })
     }
@@ -45,19 +60,21 @@ impl App {
     /// Run one of these commands. Returns false for any other command.
     pub(in crate::app) fn run_geometry(&mut self, ctx: &egui::Context, id: &str) -> bool {
         let how = Combine::from_command(id);
-        if how.is_none() && !matches!(id, "design.slice" | "design.uncombine") {
+        if how.is_none() && !COMMANDS.contains(&id) {
             return false;
         }
         let now = ctx.input(|i| i.time);
+        let offset = offset_settings(ctx);
         let outcome = {
             let Some(d) = self.doc_mut() else { return true };
             let sel = d.view.selection.clone();
             let mut outcome = Ok(Vec::new());
             d.edit_design("", now, |design| {
-                outcome = match how {
-                    Some(how) => design.combine(&sel, how).map(|id| vec![id]),
-                    None if id == "design.slice" => design.slice(&sel),
-                    None => Ok(design.uncombine(&sel)),
+                outcome = match (how, id) {
+                    (Some(how), _) => design.combine(&sel, how).map(|id| vec![id]),
+                    (None, "design.slice") => design.slice(&sel),
+                    (None, "design.offset") => design.offset(&sel, &offset),
+                    (None, _) => Ok(design.uncombine(&sel)),
                 };
             });
             if let Ok(ids) = &outcome
@@ -77,6 +94,54 @@ impl App {
 /// The inspector's sections for making new outlines from the selection.
 pub(super) fn sections(ui: &mut Ui, design: &Design, sel: &[u64], t: &Tokens, pending: &mut Vec<String>) {
     combine_section(ui, design, sel, t, pending);
+    offset_section(ui, design, sel, t, pending);
+}
+
+/// A distance in or out, in the design's units; the new distance in millimetres when it's
+/// changed.
+fn distance(ui: &mut Ui, mm: f64, inches: bool) -> Option<f64> {
+    let unit = if inches { MM_PER_INCH } else { 1.0 };
+    let mut v = mm / unit;
+    let drag = egui::DragValue::new(&mut v)
+        .speed(if inches { 0.005 } else { 0.1 })
+        .max_decimals(if inches { 3 } else { 2 })
+        .range(-MAX_OFFSET_MM / unit..=MAX_OFFSET_MM / unit)
+        .suffix(if inches { " in" } else { " mm" });
+    ui.add_sized(vec2(96.0, ui.spacing().interact_size.y), drag)
+        .on_hover_text("How far out the new outline is; less than nothing is inside the shapes")
+        .changed()
+        .then_some(v * unit)
+}
+
+/// A new outline round the selection, or inside it: how far, with what corners, and whether
+/// several shapes get one outline between them.
+fn offset_section(ui: &mut Ui, design: &Design, sel: &[u64], t: &Tokens, pending: &mut Vec<String>) {
+    let mut how = offset_settings(ui.ctx());
+    let before = how;
+    craft_ui::section(ui, "design_offset", "Offset", true, |ui| {
+        if let Some(mm) = row(ui, "Distance", t, |ui| distance(ui, how.distance, design.inches)) {
+            how.distance = mm;
+        }
+        row(ui, "Corners", t, |ui| {
+            let mut i = usize::from(how.corners == Corners::Sharp);
+            if craft_ui::segmented(ui, &mut i, &["Round", "Sharp"]).changed() {
+                how.corners = if i == 1 { Corners::Sharp } else { Corners::Round };
+            }
+        });
+        if sel.len() > 1 {
+            ui.checkbox(&mut how.together, "One outline round them all")
+                .on_hover_text("Where the shapes' outlines meet, join them, rather than giving each shape its own");
+        }
+        if craft_ui::button_with_icon(ui, Some("square-square"), "Add the offset", Variant::Secondary)
+            .on_hover_text("A new shape behind the selection, for a sticker's border or a shadow")
+            .clicked()
+        {
+            pending.push("design.offset".into());
+        }
+    });
+    if how != before {
+        ui.data_mut(|d| d.insert_persisted(offset_id(), how));
+    }
 }
 
 /// Weld, unite, subtract, intersect, exclude and slice the selection, and take apart what
@@ -122,6 +187,7 @@ mod tests {
     use super::super::super::App;
     use super::*;
     use crate::design::Kind;
+    use crate::design::offset::{Corners, Offset};
 
     fn frame_with(ctx: &egui::Context, app: &mut App, size: Vec2, time: &mut f64, events: Vec<egui::Event>) {
         *time += 0.05;
@@ -169,6 +235,35 @@ mod tests {
         assert!(!app.command_enabled("design.slice") && app.command_enabled("design.exclude"));
         run(&ctx, &mut app, size, &mut time, &["design.intersect"]);
         assert_eq!(design(&app).shapes.len(), 1);
+    }
+
+    #[test]
+    fn an_offset_goes_behind_the_selection_with_the_settings_chosen() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["file.new_design"]);
+        assert!(!app.command_enabled("design.offset"), "nothing selected");
+        run(&ctx, &mut app, size, &mut time, &["design.add_square"]);
+        assert!(app.command_enabled("design.offset"));
+        let square = design(&app).shapes[0].clone();
+        ctx.data_mut(|d| d.insert_persisted(offset_id(), Offset { distance: 5.0, corners: Corners::Sharp, together: true }));
+        run(&ctx, &mut app, size, &mut time, &["design.offset"]);
+        let d = design(&app);
+        assert_eq!(d.shapes.len(), 2);
+        assert_eq!(d.shapes[1].id, square.id, "behind the square");
+        let offset = d.shapes[0].clone();
+        assert_eq!(app.doc().unwrap().view.selection, vec![offset.id], "the new outline is selected");
+        let (w, h) = offset.size();
+        assert!((w - 60.0).abs() < 1e-6 && (h - 60.0).abs() < 1e-6, "{w} × {h}");
+        // Shrunk to nothing, it says so.
+        ctx.data_mut(|d| d.insert_persisted(offset_id(), Offset { distance: -40.0, ..Offset::default() }));
+        run(&ctx, &mut app, size, &mut time, &["design.offset"]);
+        assert_eq!(design(&app).shapes.len(), 2);
+        assert!(toasts(&app).iter().any(|m| m.contains("nothing is left")));
+        // The settings are drawn in the inspector, in inches too.
+        run(&ctx, &mut app, size, &mut time, &["edit.select_all", "design.units"]);
+        frame_with(&ctx, &mut app, size, &mut time, Vec::new());
     }
 
     #[test]

@@ -24,7 +24,7 @@ Ticked off as each one is done:
 - [x] SVG and DXF import
 - [ ] Pictures (PNG and JPG), with background removal and image trace
 - [x] Weld, slice, unite, subtract, intersect and exclude
-- [ ] Offset
+- [x] Offset
 - [ ] Contour: leave out parts of a shape's outline
 - [ ] Attach: keep shapes where they are on the mat
 - [ ] Flatten: print a shape's fill and cut only its outline

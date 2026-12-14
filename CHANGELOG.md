@@ -34,6 +34,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   two overlapping shapes into their separate pieces, or a shape in two along a line
   drawn across it. Text works too, letters, holes and all, and each new shape keeps
   the colour that showed there.
+- **Offset**, in the inspector: a new outline a set distance outside the selection,
+  or inside it, with round or sharp corners. Overlapping or grouped shapes get one
+  outline round them all, or one each if you'd rather. It goes behind the selection
+  in a colour of its own: a border for a sticker or a shadow layer for a card.
 - **Cut the design** from its Cut step. The mat shows each cut in the order it's
   made, numbered, with the moves between them dashed. Cuts inside a shape go before
   the shape itself, so a piece never comes loose before its holes are cut; then the

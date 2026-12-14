@@ -700,6 +700,12 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   shapes with each other. Text works too, by its letters' outlines. Each new shape
   takes the colour that showed there, and the place in the layers of the shape it
   came from.
+- **Offset** draws a new outline a set distance outside the selection (or inside
+  it, with a distance below nothing), with round or sharp corners: a border round a
+  sticker, or a shadow layer behind a word. With several shapes selected it makes
+  one outline round them all, joined where they come near each other, or one for
+  each. The offset goes behind the selection in a colour no other shape has, so it
+  stands out. A line gets a band round it, as wide on each side as the distance.
 - **Layers** lists every shape, the topmost first, with groups together. Hide a
   shape to leave it out, or lock it to keep it where it is.
 - **Nesting** fits shapes close together to waste as little material as possible:

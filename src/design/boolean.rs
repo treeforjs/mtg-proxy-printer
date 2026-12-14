@@ -14,7 +14,7 @@ use i_overlay::float::slice::FloatSlice;
 use super::geom::{self, Affine, El, Poly};
 use super::{Design, Kind, Shape};
 
-type Pt = [f64; 2];
+pub(super) type Pt = [f64; 2];
 
 /// Loops that fill by winding: each outer loop goes one way round and each hole the other,
 /// so they fill the same by winding as by counting crossings, and add up by winding.
@@ -39,7 +39,7 @@ fn area2(c: &[Pt]) -> f64 {
 }
 
 /// The loops of every piece, slivers left out.
-fn tidy(pieces: Vec<Vec<Vec<Pt>>>) -> Area {
+pub(super) fn tidy(pieces: Vec<Vec<Vec<Pt>>>) -> Area {
     pieces.into_iter().flatten().filter(|c| c.len() >= 3 && area2(c).abs() / 2.0 >= SLIVER_MM2).collect()
 }
 
@@ -240,6 +240,13 @@ impl Design {
     /// Replace the shapes `gone` with `new`, each put where the shape it's paired with was
     /// in the layers, and named afresh. Returns the new shapes' ids, bottom first.
     fn replace(&mut self, gone: &[u64], new: Vec<(u64, Shape)>) -> Vec<u64> {
+        self.put_by(gone, new, false)
+    }
+
+    /// Put each of `new` just in front of the shape it's paired with (or just behind it),
+    /// take the shapes `gone` away, and name the new ones afresh. Returns the new shapes'
+    /// ids, bottom first.
+    pub(super) fn put_by(&mut self, gone: &[u64], new: Vec<(u64, Shape)>, behind: bool) -> Vec<u64> {
         let mut names = Vec::new();
         let mut shapes = Vec::with_capacity(self.shapes.len() + new.len());
         let mut new: Vec<Option<(u64, Shape)>> = new.into_iter().map(Some).collect();
@@ -251,6 +258,15 @@ impl Design {
         for s in std::mem::take(&mut self.shapes) {
             let here: Vec<Shape> =
                 new.iter_mut().filter(|n| n.as_ref().is_some_and(|(at, _)| *at == s.id)).filter_map(Option::take).map(|(_, n)| n).collect();
+            if behind {
+                for n in here {
+                    put(&mut shapes, n);
+                }
+                if !gone.contains(&s.id) {
+                    shapes.push(s);
+                }
+                continue;
+            }
             if !gone.contains(&s.id) {
                 shapes.push(s);
             }

@@ -7,6 +7,7 @@ pub mod cut;
 pub mod geom;
 pub mod import;
 pub mod nest;
+pub mod offset;
 pub mod render;
 pub mod text;
 pub mod tile;
