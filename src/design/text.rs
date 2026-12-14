@@ -1,5 +1,8 @@
 //! Text in designs: laid out in any installed font, with the font's own kerning and
-//! ligatures, as outlines to cut. Inter comes with the app, so there's always a font.
+//! ligatures, as outlines to cut. Inter comes with the app, so there's always a font, and so
+//! do the Hershey single-line fonts, whose letters are strokes for a pen.
+
+mod hershey;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -187,6 +190,8 @@ pub struct Laid {
     pub size: (f64, f64),
     /// The font asked for isn't installed, so Inter took its place.
     pub missing: bool,
+    /// Laid out in a single-line font: each letter is lines to draw along, not an outline.
+    pub single_line: bool,
 }
 
 impl Laid {
@@ -232,6 +237,7 @@ pub fn families() -> &'static [String] {
     static FAMILIES: OnceLock<Vec<String>> = OnceLock::new();
     FAMILIES.get_or_init(|| {
         let mut out: Vec<String> = db().faces().filter_map(|f| f.families.first().map(|(name, _)| name.clone())).collect();
+        out.extend(hershey::FAMILIES.iter().map(|f| (*f).to_owned()));
         out.sort_by_key(|a| a.to_lowercase());
         out.dedup();
         out
@@ -240,11 +246,17 @@ pub fn families() -> &'static [String] {
 
 /// Whether the family has a bold face, and an italic one.
 pub fn styles(family: &str) -> (bool, bool) {
+    if let Some(s) = hershey::styles(family) {
+        return s;
+    }
     let faces = || db().faces().filter(|f| f.families.iter().any(|(n, _)| n == family));
     (faces().any(|f| f.weight.0 >= 600), faces().any(|f| f.style != fontdb::Style::Normal))
 }
 
 fn lay(t: &Text) -> Laid {
+    if let Some(laid) = hershey::lay(t) {
+        return laid;
+    }
     let db = db();
     let query = |family: &str| {
         db.query(&fontdb::Query {
@@ -308,6 +320,11 @@ fn lay_in(t: &Text, data: &[u8], index: u32) -> Option<Laid> {
         }
         lines.push((letters, width));
     }
+    Some(arrange(t, lines))
+}
+
+/// Line the lines up, each given with its width, then bend them and centre them.
+fn arrange(t: &Text, lines: Vec<(Vec<Letter>, f64)>) -> Laid {
     // Line the lines up with the widest.
     let widest = lines.iter().map(|(_, w)| *w).fold(0.0, f64::max);
     let mut letters = Vec::new();
@@ -329,14 +346,14 @@ fn lay_in(t: &Text, data: &[u8], index: u32) -> Option<Laid> {
     }
     let polys: Vec<_> = letters.iter().flat_map(|l| geom::flatten(&l.outline, geom::TOLERANCE_MM)).collect();
     let Some(b) = Bounds::of_polys(&polys) else {
-        return Some(Laid { letters: Vec::new(), size: (0.0, 0.0), missing: false });
+        return Laid::default();
     };
     let (cx, cy) = b.center();
     let m = geom::Affine::translate(-cx, -cy);
     for l in &mut letters {
         l.outline = geom::transform(&l.outline, &m);
     }
-    Some(Laid { letters, size: (b.w(), b.h()), missing: false })
+    Laid { letters, size: (b.w(), b.h()), ..Laid::default() }
 }
 
 /// Bend the outline around a circle of `radius` (more than nothing arches it up), the middle

@@ -1,5 +1,5 @@
-//! What the cutter does with each shape: cut it out, score a fold along it, or cut it in
-//! dashes; and the dashes themselves.
+//! What the cutter does with each shape: cut it out, score a fold along it, draw it with a
+//! pen, or cut it in dashes; and the dashes themselves.
 
 use super::Op;
 use super::geom::{Point, dist};
@@ -14,7 +14,7 @@ pub const MIN_DASH_MM: f64 = 0.2;
 
 impl Op {
     /// The operations to choose from, in the order the inspector lists them.
-    pub const CHOICES: [Op; 3] = [Op::Cut, Op::Score, PERFORATED];
+    pub const CHOICES: [Op; 4] = [Op::Cut, Op::Score, Op::Draw, PERFORATED];
 
     pub fn label(self) -> &'static str {
         match self {

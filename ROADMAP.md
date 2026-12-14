@@ -34,7 +34,7 @@ Ticked off as each one is done:
 
 ### Tools and line types
 
-- [ ] Draw with pens, with single-line fonts
+- [x] Draw with pens, with single-line fonts
 - [x] Score fold lines
 - [x] Perforated and dashed cuts
 - [ ] Both tool holders in one job, in the right order

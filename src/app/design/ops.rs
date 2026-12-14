@@ -9,7 +9,7 @@ use super::super::doc::Doc;
 use super::Mapping;
 use super::panel::{length, note, row};
 use crate::cutter::gpgl::CutSettings;
-use crate::design::cut::Piece;
+use crate::design::cut::{Piece, Step};
 use crate::design::ops::{DASHED, MIN_DASH_MM, PERFORATED};
 use crate::design::{Design, Op};
 
@@ -67,7 +67,12 @@ pub(super) fn op_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
                 t,
             );
         }
-        Op::Cut | Op::Draw => {}
+        Op::Draw => note(
+            ui,
+            "Drawn with a pen in the other tool holder, before anything is scored or cut. Its force and speed are under Pen in the Cut step.",
+            t,
+        ),
+        Op::Cut => {}
     }
 }
 
@@ -80,10 +85,13 @@ fn set_op(doc: &mut Doc, sel: &[u64], op: Op, now: f64) {
 }
 
 /// One piece of the Cut step's preview, as its operation shows: a cut solid, a fold dashed,
-/// a perforation in the dashes it's cut in.
+/// a perforation in the dashes it's cut in, a pen line thin.
 pub(super) fn draw_piece(painter: &egui::Painter, piece: &Piece, pts: Vec<Pos2>, m: Mapping, t: &Tokens) {
     let stroke = Stroke::new(1.5, t.accent);
     match piece.op {
+        Op::Draw => {
+            painter.add(egui::Shape::line(pts, Stroke::new(1.0, t.accent)));
+        }
         Op::Score => {
             painter.extend(egui::Shape::dashed_line(&pts, stroke, 6.0, 4.0));
         }
@@ -92,19 +100,23 @@ pub(super) fn draw_piece(painter: &egui::Painter, piece: &Piece, pts: Vec<Pos2>,
                 painter.add(egui::Shape::line(dash.iter().map(|&p| m.pos(p)).collect(), stroke));
             }
         }
-        Op::Cut | Op::Draw => {
+        Op::Cut => {
             painter.add(egui::Shape::line(pts, stroke));
         }
     }
 }
 
-/// How folds are scored, in the Cut step of a design that has any. Returns whether a setting
-/// changed.
+/// How pen lines are drawn and folds scored, in the Cut step of a design that has any.
+/// Returns whether a setting changed.
 pub(in crate::app) fn tools_section(ui: &mut Ui, design: &Design, s: &mut CutSettings, t: &Tokens) -> bool {
-    if !design.shapes.iter().any(|sh| !sh.hidden && sh.op == Op::Score) {
-        return false;
-    }
+    let shown: Vec<&crate::design::Shape> = design.shapes.iter().filter(|sh| !sh.hidden).collect();
     let mut changed = false;
+    if shown.iter().any(|sh| sh.op == Op::Draw) {
+        changed |= pen_section(ui, &shown, s, t);
+    }
+    if !shown.iter().any(|sh| sh.op == Op::Score) {
+        return changed;
+    }
     craft_ui::section(ui, "design_folds", "Folds", true, |ui| {
         note(ui, "Folds are scored first, with one light pass of the blade: enough to crease the material, not to cut it.", t);
         changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.score_force).range(1..=33).speed(0.1))).changed();
@@ -112,6 +124,31 @@ pub(in crate::app) fn tools_section(ui: &mut Ui, design: &Design, s: &mut CutSet
             changed |= row(ui, "Depth", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.score_depth).range(0..=10).speed(0.05))).changed();
         }
         note(ui, "Try a fold on a spare piece first: it should bend cleanly along the line without coming apart.", t);
+    });
+    changed
+}
+
+/// The pen's settings, and where it goes.
+fn pen_section(ui: &mut Ui, shown: &[&crate::design::Shape], s: &mut CutSettings, t: &Tokens) -> bool {
+    let mut changed = false;
+    craft_ui::section(ui, "design_pen", "Pen", true, |ui| {
+        let holder = Step::Draw.settings(s).tool_holder;
+        note(ui, &format!("Shapes set to Draw are drawn first, with a pen in tool holder {holder}: the one the blade isn't in."), t);
+        changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.pen_force).range(1..=33).speed(0.1))).changed();
+        changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.pen_speed).range(1..=30).speed(0.1))).changed();
+        let mut colours: Vec<[u8; 3]> = shown.iter().filter(|sh| sh.op == Op::Draw).map(|sh| sh.colour).collect();
+        colours.sort_unstable();
+        colours.dedup();
+        if colours.len() > 1 {
+            note(
+                ui,
+                &format!(
+                    "The drawn shapes are in {} colours, but they're all drawn with the one pen. For a pen of each colour, hide the others and draw a colour at a time.",
+                    colours.len()
+                ),
+                t,
+            );
+        }
     });
     changed
 }
@@ -173,6 +210,28 @@ mod tests {
         // The inspector, the canvas and the Cut step all draw it.
         run(&ctx, &mut app, &mut time, &["view.fit", "mode.cut"]);
         assert_eq!(crate::design::cut::describe(design(&app)), "Scores 1 fold, then cuts 1 outline");
+        run(&ctx, &mut app, &mut time, &["cut.design"]);
+        let toasts = finish_cutting(&ctx, &mut app, &mut time);
+        assert!(toasts.iter().any(|m| m.starts_with("Design cut.")), "{toasts:?}");
+    }
+
+    #[test]
+    fn single_line_text_is_drawn_with_the_pen_before_the_cut() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        let mut time = 0.0;
+        run(&ctx, &mut app, &mut time, &["design.add_square", "design.add_text"]);
+        set_op(&mut app, Op::Draw);
+        if let Some(d) = app.doc_mut() {
+            let id = d.view.selection[0];
+            let text = crate::design::text::Text { font: "Hershey Script".into(), ..crate::design::text::Text::new("Hello") };
+            d.edit_design("", 0.0, |d| d.set_text(id, text));
+        }
+        // The inspector shows the font and the Draw note; the Cut step, the pen's settings.
+        run(&ctx, &mut app, &mut time, &["view.fit", "mode.cut"]);
+        let describe = crate::design::cut::describe(design(&app));
+        assert!(describe.starts_with("Draws ") && describe.ends_with(" lines, then cuts 1 outline"), "{describe}");
         run(&ctx, &mut app, &mut time, &["cut.design"]);
         let toasts = finish_cutting(&ctx, &mut app, &mut time);
         assert!(toasts.iter().any(|m| m.starts_with("Design cut.")), "{toasts:?}");

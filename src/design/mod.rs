@@ -428,6 +428,8 @@ impl Shape {
                 }
                 !open
             }
+            // A single-line font's letters are strokes, with no inside.
+            Kind::Text(t) => !t.laid().single_line,
             _ => true,
         }
     }

@@ -662,7 +662,10 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   mat to change its words. **Into letters** makes a shape of each letter, grouped, to
   move them about on their own; **Into a shape** keeps the outline as it is, so the
   design looks the same on a computer without the font. A font that isn't installed
-  is pointed out, and Inter (which comes with MagicCraft) stands in for it.
+  is pointed out, and Inter (which comes with MagicCraft) stands in for it. The
+  **Hershey** fonts come with MagicCraft too, listed with the others: Hershey Sans,
+  Serif (with italics) and Script, each with a bold. They're single-line fonts, each
+  letter a few strokes rather than an outline, for drawing with a pen.
 - **Import SVG and DXF files** with the import button on the rail, by dropping
   them on the window, or by opening them with MagicCraft from your file manager. An
   SVG comes in a shape for each path (and its text as outlines), in its own colours,
@@ -734,12 +737,12 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   of the material the design takes from its corner, and one undo puts everything
   back.
 - **Action**, in the inspector, is what the cutter does with the selected shapes:
-  **Cut** them out, **Score a fold** along them to fold the card neatly, or
-  **Perforate** them: cut in dashes with uncut bridges between, short ones to tear
+  **Cut** them out, **Score a fold** along them to fold the card neatly, **Draw with
+  a pen** along them, or **Perforate** them: cut in dashes with uncut bridges between, short ones to tear
   along (**Perforated**) or longer ones (**Dashed**), or any lengths you like. The
   dashes are spread evenly, all the way round a shape, and a line starts and ends
-  with a cut. A fold shows dashed on the mat, and a perforation in the very dashes
-  that are cut.
+  with a cut. A fold shows dashed on the mat, a pen line thin, and a perforation in
+  the very dashes that are cut.
 - **Mat**: 12 × 12 or 12 × 24 in, the size of the material on it (Letter, A4,
   12 × 12 in and others, or your own), and millimetres or inches.
 - **Cut in tiles**, under Mat, for a design bigger than the material: it's cut a
@@ -834,6 +837,15 @@ the mat: one light pass of the blade, enough to crease card without cutting it. 
 force and AutoBlade depth are under **Folds** in the Cut step; try a fold on a spare
 piece first. Each step is set up and sent on its own, one after the other, without
 unloading the mat.
+
+**Drawing.** Shapes set to **Draw with a pen** are drawn first, before anything is
+scored or cut, so nothing has shifted and the pen doesn't skip over a crease. Put a
+Silhouette sketch pen (or a pen in an adapter) in the tool holder the blade isn't
+in: holder 2 when the blade is in 1. The pen has its own force and speed, under
+**Pen** in the Cut step, and is set up without the blade's offset or sharpened
+corners. Every drawn shape is drawn with the one pen, whatever its colour; for more
+colours, hide the rest and draw a colour at a time. A cutter with one tool holder
+can't swap the pen for the blade by itself, so draw and cut as two jobs.
 
 ## Command line
 
@@ -1056,6 +1068,13 @@ using the app.
 - Design system: [craft-ui](https://github.com/treeforjs/craftworks).
 - Fonts: [Inter](https://rsms.me/inter/) and
   [JetBrains Mono](https://www.jetbrains.com/lp/mono/), SIL Open Font License.
+- Single-line fonts: the Hershey Fonts, as distributed in
+  [hershey-fonts](https://github.com/kamalmostafa/hershey-fonts). The Hershey Fonts
+  were originally created by Dr. A. V. Hershey while working at the U. S. National
+  Bureau of Standards. The format of the Font data in this distribution was
+  originally created by James Hurt, Cognition, Inc., 900 Technology Park Drive,
+  Billerica, MA 01821 (mit-eddie!ci-dandelion!hurt). The acknowledgement and use
+  restriction that come with the data are in `assets/fonts/hershey/hershey.txt`.
 - Icons: [Lucide](https://lucide.dev), ISC License.
 
 ## Disclaimer

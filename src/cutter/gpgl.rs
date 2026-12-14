@@ -185,7 +185,19 @@ pub fn mat_commands(mat: Mat, model: &CutterModel) -> Vec<String> {
 }
 
 pub fn tool_commands(model: &CutterModel, s: &CutSettings) -> Vec<String> {
+    setup(model, s, false)
+}
+
+/// The commands to set up a pen in the holder `s` names, as inkscape-silhouette's
+/// `silhouette/Graphtec.py` does in `setup()` for a pen: corners aren't sharpened (`FF0,0`,
+/// twice) and there's no blade tip to allow for (`FC0,1`), nor a depth to set.
+pub fn pen_commands(model: &CutterModel, s: &CutSettings) -> Vec<String> {
+    setup(model, &CutSettings { blade_offset_mm: 0.0, autoblade: false, ..s.clone() }, true)
+}
+
+fn setup(model: &CutterModel, s: &CutSettings, pen: bool) -> Vec<String> {
     let t = s.tool_holder.clamp(1, if model.two_tool_holders { 2 } else { 1 });
+    let sharpen = u32::from(!pen);
     let force = s.force.clamp(1, model.max_force);
     let speed = s.speed.clamp(1, model.max_speed);
     let mut c = Vec::new();
@@ -196,10 +208,10 @@ pub fn tool_commands(model: &CutterModel, s: &CutSettings) -> Vec<String> {
         format!("FX{force},{t}"),
         "TJ0".into(), // acceleration
         format!("!{speed},{t}"),
-        format!("FC0,1,{t}"), // cutter offset, first pass
-        format!("FE0,{t}"),   // don't lift at corners
-        format!("FF1,0,{t}"), // sharpen corners: start
-        format!("FF1,1,{t}"), // sharpen corners: start, end
+        format!("FC0,1,{t}"),                 // cutter offset, first pass
+        format!("FE0,{t}"),                   // don't lift at corners
+        format!("FF{sharpen},0,{t}"),         // sharpen corners: start
+        format!("FF{sharpen},{sharpen},{t}"), // sharpen corners: start, end
         format!("FX{force},{t}"),
         "TJ3".into(),
         format!("FC{},1,{t}", units(s.blade_offset_mm.clamp(0.0, 2.3))), // cutter offset for the blade
@@ -294,6 +306,15 @@ mod tests {
             tool_commands(&CAMEO5, &s),
             ["J1", "FX15,1", "TJ0", "!10,1", "FC0,1,1", "FE0,1", "FF1,0,1", "FF1,1,1", "FX15,1", "TJ3", "FC18,1,1", "TF5,1"]
         );
+    }
+
+    #[test]
+    fn a_pen_is_set_up_without_sharp_corners_offset_or_depth() {
+        let s = CutSettings { force: 18, speed: 10, tool_holder: 2, ..Default::default() };
+        assert_eq!(pen_commands(&CAMEO5, &s), ["J2", "FX18,2", "TJ0", "!10,2", "FC0,1,2", "FE0,2", "FF0,0,2", "FF0,0,2", "FX18,2", "TJ3", "FC0,1,2"]);
+        // Even in holder 1, where a blade would have its depth set.
+        let s = CutSettings { tool_holder: 1, ..s };
+        assert!(!pen_commands(&CAMEO5, &s).iter().any(|x| x.starts_with("TF")));
     }
 
     #[test]

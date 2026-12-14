@@ -554,7 +554,7 @@ pub fn job(design: &Design, settings: &CutSettings, number: usize) -> Result<Vec
             let mine: Vec<Piece> = pieces.iter().filter(|p| cut::Step::of(p.op) == Some(step)).cloned().collect();
             let settings = step.settings(&blade);
             let paths = cut::paths(&mine, settings.overcut_mm, settings.passes);
-            (!mine.is_empty()).then(|| Stage { job: CutJob { paths, marks: None, settings }, doing: step.doing().to_owned() })
+            (!mine.is_empty()).then(|| Stage { job: CutJob { paths, marks: None, settings }, doing: step.doing().to_owned(), tool: step.tool() })
         })
         .collect())
 }

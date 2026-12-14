@@ -31,6 +31,8 @@ pub enum CutterError {
     MarksNotFound(String),
     NoMedia,
     Cancelled,
+    /// The job needs a pen and a blade, and the cutter (named) holds one tool at a time.
+    OneHolder(&'static str),
 }
 
 impl std::fmt::Display for CutterError {
@@ -52,6 +54,10 @@ impl std::fmt::Display for CutterError {
             ),
             CutterError::NoMedia => f.write_str("No mat loaded. Load the mat with the printed sheet and try again."),
             CutterError::Cancelled => f.write_str("Cutting cancelled."),
+            CutterError::OneHolder(model) => write!(
+                f,
+                "The {model} holds one tool at a time, so it can't draw and cut in one go. Hide the shapes to cut and draw the rest with the pen in, then show them, hide the drawn ones and cut with the blade."
+            ),
         }
     }
 }
@@ -305,6 +311,8 @@ pub struct Stage {
     pub job: CutJob,
     /// What it does, as the progress tells it: "Scoring the folds".
     pub doing: String,
+    /// What's in the tool holder its settings name.
+    pub tool: tools::ToolKind,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -341,7 +349,7 @@ pub fn run_job_pausing<T: Transport>(
     go_on: Option<&AtomicBool>,
     progress: impl FnMut(Progress),
 ) -> Result<(), CutterError> {
-    run_stages_pausing(transport, &[Stage { job: job.clone(), doing: String::new() }], cancel, go_on, progress)
+    run_stages_pausing(transport, &[Stage { job: job.clone(), doing: String::new(), tool: tools::ToolKind::Blade }], cancel, go_on, progress)
 }
 
 /// Run the stages one after another without unloading the mat, each as a job of its own: set
@@ -378,6 +386,11 @@ pub fn run_stages_pausing<T: Transport>(
     let mut c = Cameo::new(transport);
     let info = c.connect()?;
     progress(Progress::Connected(info));
+    // With one holder, nothing could swap the pen for the blade between stages.
+    let model = c.model();
+    if !model.two_tool_holders && stages.iter().any(|s| s.tool != stages.first().map_or(s.tool, |f| f.tool)) {
+        return Err(CutterError::OneHolder(model.name));
+    }
     let result = (|| {
         let mut sent = 0;
         // Only the first time the marks are read: the sticky note is off after that.
@@ -388,9 +401,11 @@ pub fn run_stages_pausing<T: Transport>(
             if stages.len() > 1 {
                 progress(Progress::Stage { step: i + 1, steps: stages.len(), doing: stage.doing.clone() });
             }
-            let model = c.model();
             c.send(&gpgl::mat_commands(s.mat, &model))?;
-            c.send(&gpgl::tool_commands(&model, s))?;
+            c.send(&match stage.tool {
+                tools::ToolKind::Blade => gpgl::tool_commands(&model, s),
+                tools::ToolKind::Pen => gpgl::pen_commands(&model, s),
+            })?;
 
             if let Some(marks) = &job.marks {
                 progress(Progress::Registering);
@@ -553,13 +568,30 @@ mod tests {
         assert!(!sent.contains("\x03D") && sent.ends_with("TB50,0\x03"));
 
         // A job in stages, each finding the marks: it waits the first time only.
-        let stages = [Stage { job: job(), doing: "Kiss-cutting".into() }, Stage { job: job(), doing: "Cutting the sheet out".into() }];
+        let stages = [
+            Stage { job: job(), doing: "Kiss-cutting".into(), tool: tools::ToolKind::Blade },
+            Stage { job: job(), doing: "Cutting the sheet out".into(), tool: tools::ToolKind::Blade },
+        ];
         let go_on = AtomicBool::new(true);
         let mut t = DryRunTransport::new();
         let mut events = Vec::new();
         run_stages_pausing(&mut t, &stages, &AtomicBool::new(false), Some(&go_on), |p| events.push(p)).unwrap();
         assert_eq!(events.iter().filter(|p| **p == Progress::MarksFound).count(), 1, "{events:?}");
         assert_eq!(String::from_utf8_lossy(&t.sent).matches("TB123,").count(), 2, "the marks are read for each");
+    }
+
+    #[test]
+    fn a_cutter_with_one_holder_wont_draw_and_cut_in_one_go() {
+        let stage = |tool| Stage { job: job(), doing: String::new(), tool };
+        let portrait = || DryRunTransport { model: gpgl::model_for_product(0x113f).unwrap(), ..DryRunTransport::new() };
+        let mut t = portrait();
+        let err = run_stages(&mut t, &[stage(tools::ToolKind::Pen), stage(tools::ToolKind::Blade)], &AtomicBool::new(false), |_| {}).unwrap_err();
+        assert!(matches!(err, CutterError::OneHolder("Portrait 4")), "{err:?}");
+        assert!(err.to_string().starts_with("The Portrait 4 holds one tool at a time"), "{err}");
+        assert!(!String::from_utf8_lossy(&t.sent).contains("FX"), "nothing set up");
+        // One tool alone is fine, and two holders take both.
+        run_stages(portrait(), &[stage(tools::ToolKind::Pen)], &AtomicBool::new(false), |_| {}).unwrap();
+        run_stages(DryRunTransport::new(), &[stage(tools::ToolKind::Pen), stage(tools::ToolKind::Blade)], &AtomicBool::new(false), |_| {}).unwrap();
     }
 
     #[test]

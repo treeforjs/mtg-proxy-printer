@@ -1,12 +1,13 @@
-//! What a design's job does: each shape's outline as points, folds scored before anything is
-//! cut, cuts inside a shape before the shape itself (so a piece is never cut free before its
-//! holes are), then the nearest next, with a little overcut to close every loop. Perforations
-//! are cut in their dashes.
+//! What a design's job does: each shape's outline as points, pen lines drawn and folds scored
+//! before anything is cut, cuts inside a shape before the shape itself (so a piece is never
+//! cut free before its holes are), then the nearest next, with a little overcut to close every
+//! loop. Perforations are cut in their dashes.
 
 use super::geom::{self, Bounds, Point, Poly};
 use super::{Design, Op};
 use crate::cutpaths::{self, Path};
 use crate::cutter::gpgl::CutSettings;
+use crate::cutter::tools::ToolKind;
 use crate::cutter::{CutJob, Stage};
 
 /// One outline to go along, the shape it belongs to, and what's done along it.
@@ -17,41 +18,63 @@ pub struct Piece {
     pub op: Op,
 }
 
-/// The steps of a design's job, in the order they're done: folds are scored before anything
-/// is cut, because pieces cut free can shift on the mat.
+/// The steps of a design's job, in the order they're done: pen lines are drawn and folds
+/// scored before anything is cut, because pieces cut free can shift on the mat; and drawn
+/// before the folds, so the pen doesn't skip over a crease.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
+    Draw,
     Score,
     Cut,
 }
 
 impl Step {
-    pub const ALL: [Step; 2] = [Step::Score, Step::Cut];
+    pub const ALL: [Step; 3] = [Step::Draw, Step::Score, Step::Cut];
 
     /// The step a shape's outline is done in, if any.
     pub fn of(op: Op) -> Option<Step> {
         match op {
+            Op::Draw => Some(Step::Draw),
             Op::Score => Some(Step::Score),
             Op::Cut | Op::Perforate { .. } => Some(Step::Cut),
-            Op::Draw => None,
         }
     }
 
     pub fn doing(self) -> &'static str {
         match self {
+            Step::Draw => "Drawing",
             Step::Score => "Scoring the folds",
             Step::Cut => "Cutting",
         }
     }
 
+    /// What the step is done with.
+    pub fn tool(self) -> ToolKind {
+        match self {
+            Step::Draw => ToolKind::Pen,
+            Step::Score | Step::Cut => ToolKind::Blade,
+        }
+    }
+
     /// The settings the step is done with: the blade's own to cut; to score, one light pass of
-    /// the blade, not deep enough to cut through.
+    /// the blade, not deep enough to cut through; to draw, the pen's own, in the holder the
+    /// blade isn't in.
     pub fn settings(self, blade: &CutSettings) -> CutSettings {
         match self {
             Step::Cut => blade.clone(),
             Step::Score => {
                 CutSettings { force: blade.tools.score_force, depth: blade.tools.score_depth, passes: 1, overcut_mm: 0.0, ..blade.clone() }
             }
+            Step::Draw => CutSettings {
+                force: blade.tools.pen_force,
+                speed: blade.tools.pen_speed,
+                tool_holder: if blade.tool_holder == 2 { 1 } else { 2 },
+                autoblade: false,
+                blade_offset_mm: 0.0,
+                passes: 1,
+                overcut_mm: 0.0,
+                ..blade.clone()
+            },
         }
     }
 }
@@ -81,6 +104,7 @@ pub fn describe(design: &Design) -> String {
     let parts: Vec<String> = steps(design)
         .iter()
         .map(|(step, pieces)| match step {
+            Step::Draw => format!("draws {}", count(pieces.len(), "line", "lines")),
             Step::Score => format!("scores {}", count(pieces.len(), "fold", "folds")),
             Step::Cut => format!("cuts {}", count(pieces.len(), "outline", "outlines")),
         })
@@ -242,7 +266,7 @@ pub fn job(design: &Design, settings: &CutSettings) -> Result<Vec<Stage>, String
         .map(|(step, pieces)| {
             let settings = step.settings(&blade);
             let paths = paths(&pieces, settings.overcut_mm, settings.passes);
-            Stage { job: CutJob { paths, marks: None, settings }, doing: step.doing().to_owned() }
+            Stage { job: CutJob { paths, marks: None, settings }, doing: step.doing().to_owned(), tool: step.tool() }
         })
         .collect())
 }
@@ -399,5 +423,60 @@ mod tests {
             events.iter().filter_map(|e| if let Progress::Stage { doing, .. } = e { Some(doing.as_str()) } else { None }).collect();
         assert_eq!(doing, ["Scoring the folds", "Cutting"]);
         assert_eq!(events.last(), Some(&Progress::Finished));
+    }
+
+    #[test]
+    fn pen_lines_are_drawn_first_with_the_pen_in_the_other_holder() {
+        use crate::cutter::{DryRunTransport, run_stages};
+        let mut d = Design::default();
+        let card = shape(&mut d, Kind::Rect { w: 100.0, h: 60.0, corner: 0.0 }, (60.0, 40.0));
+        let fold = d.add(Shape { op: Op::Score, ..Shape::new(Kind::Line { length: 100.0 }, (60.0, 40.0)) });
+        let star = d.add(Shape { op: Op::Draw, ..Shape::new(Kind::Ellipse { w: 20.0, h: 20.0 }, (60.0, 25.0)) });
+        let order: Vec<(Step, Vec<u64>)> = steps(&d).into_iter().map(|(s, p)| (s, p.iter().map(|p| p.shape).collect())).collect();
+        assert_eq!(order, [(Step::Draw, vec![star]), (Step::Score, vec![fold]), (Step::Cut, vec![card])]);
+        assert_eq!(describe(&d), "Draws 1 line, then scores 1 fold, then cuts 1 outline");
+        let stages = job(&d, &CutSettings { force: 30, passes: 2, ..CutSettings::default() }).unwrap();
+        let draw = &stages[0];
+        assert_eq!((draw.tool, draw.doing.as_str()), (ToolKind::Pen, "Drawing"));
+        let s = &draw.job.settings;
+        assert_eq!((s.force, s.speed, s.tool_holder, s.passes, s.autoblade, s.blade_offset_mm), (18, 10, 2, 1, false, 0.0));
+        assert_eq!(draw.job.paths.len(), 1, "once round, closed and no further");
+        assert_eq!(draw.job.paths[0].first(), draw.job.paths[0].last());
+        assert_eq!(stages.iter().map(|s| s.tool).collect::<Vec<_>>(), [ToolKind::Pen, ToolKind::Blade, ToolKind::Blade]);
+        // With the blade in holder 2, the pen goes in 1.
+        let stages = job(&d, &CutSettings { tool_holder: 2, ..CutSettings::default() }).unwrap();
+        assert_eq!(stages[0].job.settings.tool_holder, 1);
+
+        let stages = job(&d, &CutSettings::default()).unwrap();
+        let mut t = DryRunTransport::new();
+        run_stages(&mut t, &stages, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap();
+        let sent = String::from_utf8_lossy(&t.sent).into_owned();
+        let pos = |needle: &str| sent.find(needle).unwrap_or_else(|| panic!("{needle} not sent: {sent}"));
+        // The pen set up in holder 2, unsharpened, and its circle drawn; then the blade in 1.
+        let circle = format!("\u{3}{}\u{3}D", crate::cutter::gpgl::path_commands(&stages[0].job.paths)[0]);
+        let circle = circle.as_str();
+        assert!(pos("J2\u{3}FX18,2") < pos("FF0,0,2\u{3}FF0,0,2") && pos("FF0,0,2") < pos("TJ3\u{3}FC0,1,2\u{3}"), "{sent}");
+        assert!(pos("TJ3\u{3}FC0,1,2\u{3}") < pos(circle) && pos(circle) < pos("J1"), "{sent}");
+        assert!(pos("J1\u{3}FX10,1") < pos("J1\u{3}FX30,1"), "then the fold, then the cut: {sent}");
+        assert!(!sent.contains("TF0,2") && !sent.contains("FF1,0,2"), "{sent}");
+    }
+
+    #[test]
+    fn single_line_text_is_drawn_as_open_strokes() {
+        let mut d = Design::default();
+        let text = crate::design::text::Text { font: "Hershey Sans".into(), ..crate::design::text::Text::new("HI") };
+        let id = d.add(Shape { op: Op::Draw, ..Shape::new(Kind::Text(text), (60.0, 40.0)) });
+        assert!(!d.get(id).unwrap().is_closed());
+        let pieces = all_pieces(&d);
+        // H is three strokes and I one.
+        assert_eq!(pieces.len(), 4);
+        assert!(pieces.iter().all(|p| !p.poly.closed && p.op == Op::Draw));
+        let stages = job(&d, &CutSettings::default()).unwrap();
+        let [stage] = stages.as_slice() else { panic!("one stage: {stages:?}") };
+        assert_eq!(stage.job.paths.len(), 4);
+        assert!(stage.job.paths.iter().all(|p| p.len() == 2), "straight strokes, as they are: {:?}", stage.job.paths);
+        // Saved and loaded, it's the same.
+        let back: Design = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+        assert_eq!(all_pieces(&back), pieces);
     }
 }

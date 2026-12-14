@@ -101,6 +101,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   dashes with uncut bridges between them, perforated to tear along or dashed, with
   the lengths of each as you like. They're spread evenly round a shape, a line
   starts and ends with a cut, and the mat shows the very dashes the blade will cut.
+- **Draw with pens, with single-line fonts**: set a shape to **Draw with a pen**,
+  and it's drawn with a pen in the other tool holder before anything is scored or
+  cut, the pen set up with its own force and speed (under Pen in the Cut step) and
+  no blade offset. The Hershey fonts come with the app, in the font picker with the
+  installed ones: Hershey Sans, Serif and Script, whose letters are single strokes
+  for a pen rather than outlines, spaced, lined up and curved like any text.
 
 ### Cards
 

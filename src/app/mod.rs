@@ -1580,7 +1580,7 @@ impl App {
         // The texture's grooves take a moment to work out from the art: on the worker.
         type Build = Box<dyn FnOnce() -> Result<Vec<cutter::Stage>, String> + Send>;
         fn one(job: CutJob) -> Vec<cutter::Stage> {
-            vec![cutter::Stage { job, doing: String::new() }]
+            vec![cutter::Stage { job, doing: String::new(), tool: cutter::tools::ToolKind::Blade }]
         }
         fn ready(job: CutJob) -> Build {
             Box::new(move || Ok(one(job)))

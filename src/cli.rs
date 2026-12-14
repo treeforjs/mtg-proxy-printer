@@ -1122,7 +1122,7 @@ fn cut(job: &CutJob, dry_run: bool) -> Result<(), String> {
 
 /// A job of one stage.
 fn one(job: &CutJob) -> [cutter::Stage; 1] {
-    [cutter::Stage { job: job.clone(), doing: String::new() }]
+    [cutter::Stage { job: job.clone(), doing: String::new(), tool: cutter::tools::ToolKind::Blade }]
 }
 
 /// A textured foil job, which says other things than a cut.

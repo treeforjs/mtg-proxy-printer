@@ -467,6 +467,9 @@ fn text_settings(ui: &mut Ui, doc: &mut Doc, id: u64, text: &Text, inches: bool,
     if laid.missing {
         super::super::inspector::warning(ui, &format!("{} isn't installed here, so {} stands in for it.", text.font, text::FALLBACK), t);
     }
+    if laid.single_line {
+        note(ui, "A single-line font: each letter is a few strokes for a pen to draw (Action: Draw with a pen), not an outline to cut out.", t);
+    }
     let family = if laid.missing { text::FALLBACK } else { text.font.as_str() };
     let (has_bold, has_italic) = text::styles(family);
     row(ui, "Style", t, |ui| {
