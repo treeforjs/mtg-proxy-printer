@@ -615,6 +615,15 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
 - **Add shapes** from the rail on the left: squares, circles, triangles, stars,
   hearts and lines, and pentagons, hexagons and octagons under the shapes button.
   Each comes in a colour of its own, in the middle of the material.
+- **Add text** with the T on the rail, and type straight away. Any font installed
+  on your computer can be used (search for it by name), in bold or italic where the
+  font has them, with its own kerning and ligatures. Set the font size, the space
+  between letters and between lines, line the lines up left, centre or right, and
+  curve the text round a circle, arching up or sagging down. Double-click text on the
+  mat to change its words. **Into letters** makes a shape of each letter, grouped, to
+  move them about on their own; **Into a shape** keeps the outline as it is, so the
+  design looks the same on a computer without the font. A font that isn't installed
+  is pointed out, and Inter (which comes with MagicCraft) stands in for it.
 - **Select** by clicking, Shift-click to add to the selection, or drag a box over
   shapes. Drag to move. Drag a corner to size (hold Shift to stretch freely), a side
   to stretch one way, and the round handle above to turn (Shift turns in steps of

@@ -16,6 +16,9 @@ egui = "0.36"
 egui_extras = { version = "0.36", default-features = false, features = ["svg"] }
 # Draws the text of playtest cards.
 ab_glyph = "0.2"
+# Text in designs: the installed fonts, laid out with their kerning and ligatures.
+fontdb = "0.23"
+rustybuzz = "0.20"
 # Draws designs: on the canvas, and for printing.
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 # Checks an update's download against the release's checksums.

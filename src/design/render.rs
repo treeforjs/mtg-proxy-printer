@@ -3,7 +3,7 @@
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 use super::geom::{Affine, El};
-use super::{Design, Shape};
+use super::{Design, Kind, Shape};
 
 /// From millimetres on the mat to pixels: `scale` pixels per millimetre, the mat's corner at
 /// `origin`.
@@ -62,7 +62,9 @@ pub fn draw_shape(pixmap: &mut Pixmap, shape: &Shape, at: &Placement, line_px: f
     let Some(path) = skia_path(&shape.world(), &at.matrix()) else { return };
     let paint = paint(shape.colour);
     if shape.is_closed() {
-        pixmap.fill_path(&path, &paint, FillRule::EvenOdd, Transform::identity(), None);
+        // Fonts mark their holes by the way round they go, so letters fill by winding.
+        let rule = if matches!(shape.kind, Kind::Text(_)) { FillRule::Winding } else { FillRule::EvenOdd };
+        pixmap.fill_path(&path, &paint, rule, Transform::identity(), None);
     } else {
         let stroke = Stroke { width: line_px, ..Stroke::default() };
         pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
@@ -81,7 +83,6 @@ pub fn render(design: &Design, width: u32, height: u32, at: &Placement, line_px:
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::design::{Kind, Shape};
 
     #[test]
     fn shapes_are_drawn_where_they_are_with_holes_left_open() {

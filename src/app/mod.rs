@@ -194,6 +194,7 @@ pub fn run(open: Vec<PathBuf>) -> i32 {
         APP_NAME,
         options,
         Box::new(move |cc| {
+            crate::design::text::warm_up();
             let mut app = App::new(&cc.egui_ctx, open);
             app.look_for_release(&cc.egui_ctx);
             Ok(Box::new(app))

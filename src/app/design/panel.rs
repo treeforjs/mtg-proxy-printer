@@ -10,6 +10,7 @@ use super::super::App;
 use super::super::commands::Mode;
 use super::super::doc::Doc;
 use crate::cutter::gpgl::Mat;
+use crate::design::text::{self, Text, TextAlign};
 use crate::design::{Align, Arrange, Basic, Design, Kind, MATERIAL_SIZES, MM_PER_INCH, Shape};
 use crate::project::Project;
 
@@ -82,6 +83,9 @@ impl App {
             "edit.select_all" => design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked)),
             "design.group" => units >= 2,
             "design.ungroup" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(|s| s.group.is_some()))),
+            "design.text_to_letters" | "design.text_to_shape" => {
+                design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(|s| matches!(s.kind, Kind::Text(_)))))
+            }
             "design.distribute_across" | "design.distribute_down" => units >= 3,
             "view.fit" | "view.zoom_in" | "view.zoom_out" | "design.snap" | "design.units" => design.is_some(),
             _ if id.starts_with("design.add_") => true,
@@ -98,7 +102,11 @@ impl App {
             self.new_design();
             return true;
         }
-        if let Some(b) = Basic::from_command(id) {
+        let new_kind = match id {
+            "design.add_text" => Some(Kind::Text(Text::new("Text"))),
+            _ => Basic::from_command(id).map(Basic::kind),
+        };
+        if let Some(kind) = new_kind {
             if !self.designing() {
                 self.new_design();
             }
@@ -106,11 +114,13 @@ impl App {
             self.mode = Mode::Cards;
             if let Some(d) = self.doc_mut() {
                 let mut added = 0;
+                let text = matches!(kind, Kind::Text(_));
                 d.edit_design("", now, |design| {
                     let at = design.middle();
-                    added = design.add(Shape::new(b.kind(), at));
+                    added = design.add(Shape::new(kind, at));
                 });
                 d.view.selection = vec![added];
+                d.view.edit_text = text;
             }
             return true;
         }
@@ -137,6 +147,13 @@ impl App {
                 design.group(&sel);
             }),
             "design.ungroup" => d.edit_design("", now, |design| design.ungroup(&sel)),
+            "design.text_to_shape" => d.edit_design("", now, |design| design.text_to_shapes(&sel)),
+            "design.text_to_letters" => {
+                let mut letters = Vec::new();
+                d.edit_design("", now, |design| letters = design.text_to_letters(&sel));
+                let kept: Vec<u64> = sel.iter().copied().filter(|i| d.design().is_some_and(|design| design.get(*i).is_some())).collect();
+                d.view.selection = kept.into_iter().chain(letters).collect();
+            }
             "design.flip_across" => d.edit_design("", now, |design| design.flip(&sel, true)),
             "design.flip_down" => d.edit_design("", now, |design| design.flip(&sel, false)),
             "design.distribute_across" => d.edit_design("", now, |design| design.distribute(&sel, true)),
@@ -217,7 +234,7 @@ impl App {
         });
         ui.add_space(space::XS);
         if !sel.is_empty() {
-            selection_section(ui, doc, &design, &sel, now, t);
+            selection_section(ui, doc, &design, &sel, now, t, &mut self.pending);
             arrange_section(ui, &design, &sel, t, &mut self.pending);
         }
         layers_section(ui, doc, &design, now, t);
@@ -226,7 +243,7 @@ impl App {
 }
 
 /// Where the selection is, its size, turn and colour, and the settings of its kind of shape.
-fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens) {
+fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens, pending: &mut Vec<String>) {
     let Some(b) = design.bounds(sel) else { return };
     let single = match sel {
         [id] => design.get(*id).cloned(),
@@ -306,7 +323,10 @@ fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
                     }
                 });
             }
-            kind_settings(ui, doc, s, inches, now, t);
+            match &s.kind {
+                Kind::Text(text) => text_settings(ui, doc, s.id, text, inches, now, t, pending),
+                _ => kind_settings(ui, doc, s, inches, now, t),
+            }
         }
         // Colour: of every selected shape at once.
         let colour = single.as_ref().or_else(|| sel.first().and_then(|i| design.get(*i))).map_or([0; 3], |s| s.colour);
@@ -351,6 +371,138 @@ fn kind_settings(ui: &mut Ui, doc: &mut Doc, s: &Shape, inches: bool, now: f64, 
             }
         });
     }
+}
+
+/// A piece of text's words, font and spacing.
+#[allow(clippy::too_many_arguments)]
+fn text_settings(ui: &mut Ui, doc: &mut Doc, id: u64, text: &Text, inches: bool, now: f64, t: &Tokens, pending: &mut Vec<String>) {
+    let mut new = text.clone();
+    let mut key = "design.text";
+    let edit_id = ui.make_persistent_id(("design_text", id));
+    let out = egui::TextEdit::multiline(&mut new.text).id(edit_id).desired_rows(2).desired_width(f32::INFINITY).hint_text("Type here").show(ui);
+    if doc.view.edit_text {
+        // Just added, or double-clicked: ready to type over.
+        doc.view.edit_text = false;
+        let mut state = out.state.clone();
+        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(new.text.chars().count()));
+        state.cursor.set_char_range(Some(all));
+        state.store(ui.ctx(), edit_id);
+        out.response.request_focus();
+    }
+    ui.add_space(space::XS);
+    let laid = text.laid();
+    if row(ui, "Font", t, |ui| font_picker(ui, &mut new.font)) {
+        key = "design.font";
+    }
+    if laid.missing {
+        super::super::inspector::warning(ui, &format!("{} isn't installed here, so {} stands in for it.", text.font, text::FALLBACK), t);
+    }
+    let family = if laid.missing { text::FALLBACK } else { text.font.as_str() };
+    let (has_bold, has_italic) = text::styles(family);
+    row(ui, "Style", t, |ui| {
+        ui.add_enabled_ui(has_bold || new.bold, |ui| {
+            let tip = if has_bold { "Bold" } else { "Bold (this font has none)" };
+            if craft_ui::icon_button(ui, "bold", &Tip::new(tip), new.bold).clicked() {
+                new.bold = !new.bold;
+                key = "design.font";
+            }
+        });
+        ui.add_enabled_ui(has_italic || new.italic, |ui| {
+            let tip = if has_italic { "Italic" } else { "Italic (this font has none)" };
+            if craft_ui::icon_button(ui, "italic", &Tip::new(tip), new.italic).clicked() {
+                new.italic = !new.italic;
+                key = "design.font";
+            }
+        });
+        ui.separator();
+        for a in TextAlign::ALL {
+            if craft_ui::icon_button(ui, a.icon(), &Tip::new(a.label()), new.align == a).clicked() {
+                new.align = a;
+                key = "design.align";
+            }
+        }
+    });
+    if let Some(size) = row(ui, "Font size", t, |ui| length(ui, new.size, inches, 1.0)) {
+        new.size = size;
+        key = "design.font_size";
+    }
+    row(ui, "Spacing", t, |ui| {
+        let unit = if inches { MM_PER_INCH } else { 1.0 };
+        let mut letter = new.letter / unit;
+        let r = ui
+            .add_sized(
+                vec2(96.0, ui.spacing().interact_size.y),
+                egui::DragValue::new(&mut letter)
+                    .speed(if inches { 0.005 } else { 0.1 })
+                    .max_decimals(if inches { 3 } else { 2 })
+                    .range(-20.0 / unit..=100.0 / unit)
+                    .suffix(if inches { " in" } else { " mm" }),
+            )
+            .on_hover_text("Space added between letters");
+        if r.changed() {
+            new.letter = letter * unit;
+            key = "design.letter";
+        }
+        let r = ui
+            .add(egui::DragValue::new(&mut new.line).speed(0.01).range(0.5..=4.0).max_decimals(2).suffix("×"))
+            .on_hover_text("Space between lines, as a multiple of the font's own");
+        if r.changed() {
+            key = "design.line";
+        }
+    });
+    let r = row(ui, "Curve", t, |ui| {
+        ui.add(egui::DragValue::new(&mut new.curve).speed(1.0).range(-text::MAX_CURVE..=text::MAX_CURVE).max_decimals(0).suffix("°"))
+            .on_hover_text("Bends the text round a circle: more than 0 arches it up, less than 0 sags it down. 360° goes all the way round.")
+    });
+    if r.changed() {
+        key = "design.curve";
+    }
+    if new != *text {
+        doc.edit_design(key, now, |d| d.set_text(id, new));
+    }
+    ui.horizontal_wrapped(|ui| {
+        if craft_ui::button_with_icon(ui, Some("ungroup"), "Into letters", Variant::Secondary)
+            .on_hover_text("A shape for each letter, grouped, to move about on their own")
+            .clicked()
+        {
+            pending.push("design.text_to_letters".into());
+        }
+        if craft_ui::button_with_icon(ui, Some("spline"), "Into a shape", Variant::Secondary)
+            .on_hover_text("An outline that no longer changes with the font")
+            .clicked()
+        {
+            pending.push("design.text_to_shape".into());
+        }
+    });
+}
+
+/// Every installed font family, to search through.
+fn font_picker(ui: &mut Ui, font: &mut String) -> bool {
+    let mut changed = false;
+    egui::ComboBox::from_id_salt("design_font").selected_text(font.as_str()).width(ui.available_width()).height(360.0).show_ui(ui, |ui| {
+        let filter_id = ui.make_persistent_id("design_font_filter");
+        let mut filter: String = ui.data_mut(|d| d.get_temp(filter_id)).unwrap_or_default();
+        let r = ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Search fonts").desired_width(f32::INFINITY));
+        if ui.memory(|m| m.focused().is_none()) {
+            r.request_focus();
+        }
+        ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
+        let needle = filter.to_lowercase();
+        let matches: Vec<&String> = text::families().iter().filter(|f| needle.is_empty() || f.to_lowercase().contains(&needle)).collect();
+        if matches.is_empty() {
+            ui.label("No fonts match.");
+        }
+        let row_h = ui.spacing().interact_size.y;
+        egui::ScrollArea::vertical().max_height(300.0).show_rows(ui, row_h, matches.len(), |ui, range| {
+            for f in matches.get(range).unwrap_or_default() {
+                if ui.selectable_label(*f == font, f.as_str()).clicked() {
+                    font.clone_from(f);
+                    changed = true;
+                }
+            }
+        });
+    });
+    changed
 }
 
 /// Lining up, spacing out, and putting in front or behind.

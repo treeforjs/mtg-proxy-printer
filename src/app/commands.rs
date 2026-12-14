@@ -101,6 +101,9 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.add_star", "Add a star", "Design › Shapes", Some("star")), "shape"),
     kw(cmd("design.add_heart", "Add a heart", "Design › Shapes", Some("heart")), "love valentine shape"),
     kw(cmd("design.add_line", "Add a line", "Design › Shapes", Some("minus")), "score fold straight"),
+    kw(cmd("design.add_text", "Add text", "Design", Some("type")), "words letters font type write"),
+    kw(cmd("design.text_to_letters", "Turn text into letters", "Design › Text", Some("ungroup")), "split separate characters"),
+    kw(cmd("design.text_to_shape", "Turn text into a shape", "Design › Text", Some("spline")), "outline convert path"),
     with_key(kw(cmd("design.duplicate", "Duplicate", "Design", Some("copy")), "copy clone again"), Modifiers::COMMAND, Key::D),
     with_key(cmd("design.group", "Group", "Design", Some("group")), Modifiers::COMMAND, Key::G),
     with_key(cmd("design.ungroup", "Ungroup", "Design", Some("ungroup")), CMD_SHIFT, Key::G),
@@ -273,6 +276,13 @@ pub const ICONS_USED: &[&str] = &[
     "maximize",
     "zoom-in",
     "zoom-out",
+    "type",
+    "bold",
+    "italic",
+    "align-left",
+    "align-center",
+    "align-right",
+    "spline",
 ];
 
 #[cfg(test)]

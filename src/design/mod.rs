@@ -5,11 +5,13 @@
 pub mod cut;
 pub mod geom;
 pub mod render;
+pub mod text;
 
 use serde::{Deserialize, Serialize};
 
 use crate::cutter::gpgl::Mat;
 use geom::{Affine, Bounds, El, Point, Poly};
+use text::Text;
 
 /// The extension a design is saved with. It's a project like any other inside.
 pub const EXTENSION: &str = "mcdesign";
@@ -77,6 +79,8 @@ pub enum Kind {
         #[serde(with = "geom::svg_data")]
         d: Vec<El>,
     },
+    /// Words in a font.
+    Text(Text),
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -98,6 +102,7 @@ impl Kind {
             Kind::Heart { w, h } => geom::heart(*w, *h),
             Kind::Line { length } => vec![El::Move((-length / 2.0, 0.0)), El::Line((length / 2.0, 0.0))],
             Kind::Path { d } => d.clone(),
+            Kind::Text(t) => t.laid().outline(),
         }
     }
 
@@ -109,13 +114,14 @@ impl Kind {
             }
             Kind::Line { length } => (*length, 0.0),
             Kind::Path { d } => Bounds::of_polys(&geom::flatten(d, geom::TOLERANCE_MM)).map_or((0.0, 0.0), |b| (b.w(), b.h())),
+            Kind::Text(t) => t.laid().size,
         }
     }
 
     /// Whether the size is part of the outline (so a rounded corner stays round when it's
     /// stretched), rather than a stretch of it.
     fn sized_by_itself(&self) -> bool {
-        !matches!(self, Kind::Path { .. })
+        !matches!(self, Kind::Path { .. } | Kind::Text(_))
     }
 
     /// A name for a new shape of this kind.
@@ -134,6 +140,7 @@ impl Kind {
             Kind::Heart { .. } => "Heart",
             Kind::Line { .. } => "Line",
             Kind::Path { .. } => "Shape",
+            Kind::Text(_) => "Text",
         }
     }
 }
@@ -241,9 +248,13 @@ fn one() -> f64 {
 
 impl Shape {
     pub fn new(kind: Kind, at: Point) -> Self {
+        let name = match &kind {
+            Kind::Text(t) => text::label(&t.text),
+            other => other.name().to_owned(),
+        };
         Self {
             id: 0,
-            name: kind.name().to_owned(),
+            name,
             kind,
             x: at.0,
             y: at.1,
@@ -279,7 +290,11 @@ impl Shape {
     }
 
     pub fn bounds(&self) -> Option<Bounds> {
-        Bounds::of_polys(&self.polys())
+        match Bounds::of_polys(&self.polys()) {
+            // Text with no letters yet is still somewhere, so it can be selected and typed in.
+            None if matches!(self.kind, Kind::Text(_)) => Some(Bounds::new(self.x, self.y, self.x, self.y)),
+            b => b,
+        }
     }
 
     /// The width and height before turning.
@@ -302,7 +317,7 @@ impl Shape {
                 | Kind::Star { w: kw, h: kh, .. }
                 | Kind::Heart { w: kw, h: kh } => (*kw, *kh) = (w, h),
                 Kind::Line { length } => *length = w,
-                Kind::Path { .. } => {}
+                Kind::Path { .. } | Kind::Text(_) => {}
             }
             self.sx = self.sx.signum();
             self.sy = self.sy.signum();
@@ -320,6 +335,14 @@ impl Shape {
     /// Whether the point (on the mat) is on the shape: inside a closed outline, or within
     /// `slop` of its line.
     pub fn hit(&self, p: Point, slop: f64) -> bool {
+        // Anywhere in a piece of text's box, so the gaps between letters count.
+        if let Kind::Text(_) = self.kind {
+            let (w, h) = self.kind.natural_size();
+            let m = self.matrix();
+            let Some((x, y)) = m.invert().map(|inv| inv.apply(p)) else { return false };
+            let slop = slop / m.scale_factor().max(1e-9);
+            return x.abs() <= w / 2.0 + slop && y.abs() <= h / 2.0 + slop;
+        }
         if self.bounds().is_none_or(|b| !b.expand(slop).contains(p)) {
             return false;
         }
@@ -459,10 +482,7 @@ impl Design {
 
     /// "Square 2" when there's already a Square.
     fn fresh_name(&self, base: &str) -> String {
-        let base = match base.rsplit_once(' ') {
-            Some((b, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => b,
-            _ => base,
-        };
+        let base = base_name(base);
         let taken = |n: &str| self.shapes.iter().any(|s| s.name == n);
         if !taken(base) {
             return base.to_owned();
@@ -709,6 +729,73 @@ impl Design {
         }
     }
 
+    /// Change a piece of text, keeping the edge its lines line up on, and its top, where they
+    /// were. Its name follows its first line, unless it's been given a name of its own.
+    pub fn set_text(&mut self, id: u64, text: Text) {
+        let Some(s) = self.get(id) else { return };
+        let Kind::Text(old) = &s.kind else { return };
+        let (old_label, new_label) = (text::label(&old.text), text::label(&text.text));
+        let named_by_text = [old_label.as_str(), "Text"].contains(&base_name(&s.name));
+        let name = (old_label != new_label && named_by_text).then(|| self.fresh_name(&new_label));
+        let align = text.align;
+        let Some(s) = self.get_mut(id) else { return };
+        let (ow, oh) = s.kind.natural_size();
+        s.kind = Kind::Text(text);
+        if let Some(n) = name {
+            s.name = n;
+        }
+        let (nw, nh) = s.kind.natural_size();
+        if ow > 0.0 || oh > 0.0 {
+            let dx = match align {
+                text::TextAlign::Left => (nw - ow) / 2.0,
+                text::TextAlign::Centre => 0.0,
+                text::TextAlign::Right => (ow - nw) / 2.0,
+            };
+            let (mx, my) = Affine::scale(s.sx, s.sy).then(&Affine::rotate(s.rotation)).apply((dx, (nh - oh) / 2.0));
+            s.x += mx;
+            s.y += my;
+        }
+    }
+
+    /// Turn text into shapes of its outline, which no longer change with the font.
+    pub fn text_to_shapes(&mut self, ids: &[u64]) {
+        for s in self.shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
+            if let Kind::Text(t) = &s.kind {
+                s.kind = Kind::Path { d: t.laid().outline() };
+            }
+        }
+    }
+
+    /// Turn text into a shape for each letter, grouped, where the text was. Returns the
+    /// letters' ids.
+    pub fn text_to_letters(&mut self, ids: &[u64]) -> Vec<u64> {
+        let texts: Vec<Shape> = self.shapes.iter().filter(|s| ids.contains(&s.id) && matches!(s.kind, Kind::Text(_))).cloned().collect();
+        let mut out = Vec::new();
+        for s in texts {
+            let Kind::Text(t) = &s.kind else { continue };
+            let laid = t.laid();
+            let letters: Vec<&text::Letter> = laid.letters.iter().filter(|l| !l.outline.is_empty()).collect();
+            let group = match s.group {
+                Some(g) => Some(g),
+                None if letters.len() > 1 => Some(self.new_id()),
+                None => None,
+            };
+            let m = s.matrix();
+            let Some(mut at) = self.shapes.iter().position(|o| o.id == s.id) else { continue };
+            for l in letters {
+                let (d, c) = geom::centred(&l.outline);
+                let (x, y) = m.apply(c);
+                let name = self.fresh_name(if l.text.trim().is_empty() { "Letter" } else { l.text.trim() });
+                let id = self.new_id();
+                at += 1;
+                self.shapes.insert(at.min(self.shapes.len()), Shape { id, name, kind: Kind::Path { d }, x, y, group, ..s.clone() });
+                out.push(id);
+            }
+            self.shapes.retain(|o| o.id != s.id);
+        }
+        out
+    }
+
     /// Turn the shapes clockwise by `degrees` about `centre`.
     pub fn rotate_about(&mut self, ids: &[u64], centre: Point, degrees: f64) {
         let m = Affine::translate(-centre.0, -centre.1).then(&Affine::rotate(degrees)).then(&Affine::translate(centre.0, centre.1));
@@ -716,6 +803,14 @@ impl Design {
             (s.x, s.y) = m.apply((s.x, s.y));
             s.rotation = (s.rotation + degrees).rem_euclid(360.0);
         }
+    }
+}
+
+/// A name without the number added to tell it from another: "Square" for "Square 2".
+fn base_name(name: &str) -> &str {
+    match name.rsplit_once(' ') {
+        Some((b, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => b,
+        _ => name,
     }
 }
 
@@ -747,11 +842,14 @@ mod tests {
         square(&mut d, 50.0, 50.0, 20.0);
         d.add(Shape::from_path(&geom::parse_svg("M10 10 L30 10 L20 30 Z").unwrap(), "Wedge"));
         d.add(Shape::new(Basic::Star.kind(), (100.0, 100.0)));
+        d.add(Shape::new(Kind::Text(Text { curve: 45.0, ..Text::new("Hi") }), (150.0, 150.0)));
         d.inches = true;
         let json = serde_json::to_string(&d).unwrap();
         assert!(json.contains(r#""type":"path","d":"M-10-"#), "{json}");
+        assert!(json.contains(r#""type":"text","text":"Hi","font":"Inter","size":20.0,"curve":45.0"#), "{json}");
         let back: Design = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.shapes.len(), 3);
+        assert_eq!(back.shapes.len(), 4);
+        assert_eq!(back.shapes[3].kind, d.shapes[3].kind);
         assert_eq!(back.shapes[1].name, "Wedge");
         assert!(near(back.shapes[1].x, 20.0) && back.inches);
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
@@ -888,6 +986,78 @@ mod tests {
         }
         d.flip(&[a, b], true);
         assert!(outline(&d).iter().zip(&pts).all(|(p, q)| near(p.0, q.0) && near(p.1, q.1)), "twice is back");
+    }
+
+    fn text(d: &mut Design, s: &str) -> u64 {
+        d.add(Shape::new(Kind::Text(Text::new(s)), (100.0, 100.0)))
+    }
+
+    fn with_text(d: &Design, id: u64, f: impl FnOnce(&mut Text)) -> Text {
+        let Some(Kind::Text(t)) = d.get(id).map(|s| &s.kind) else { panic!("not text") };
+        let mut t = t.clone();
+        f(&mut t);
+        t
+    }
+
+    #[test]
+    fn text_grows_away_from_the_edge_it_lines_up_on() {
+        let mut d = Design::default();
+        let id = text(&mut d, "Hi");
+        let before = d.get(id).unwrap().bounds().unwrap();
+        d.set_text(id, with_text(&d, id, |t| t.text = "Hi there".into()));
+        let after = d.get(id).unwrap().bounds().unwrap();
+        assert!(near(before.x0, after.x0) && near(before.y0, after.y0), "the left and top stay: {before:?} {after:?}");
+        assert!(after.x1 > before.x1 + 20.0);
+        assert_eq!(d.get(id).unwrap().name, "Hi there", "the name follows the text");
+        // Lined up on the right, it grows to the left.
+        d.set_text(id, with_text(&d, id, |t| t.align = text::TextAlign::Right));
+        let before = d.get(id).unwrap().bounds().unwrap();
+        d.set_text(id, with_text(&d, id, |t| t.text = "Hi there, you".into()));
+        let after = d.get(id).unwrap().bounds().unwrap();
+        assert!(near(before.x1, after.x1) && after.x0 < before.x0 - 20.0, "{before:?} {after:?}");
+        // A name of its own stays.
+        d.get_mut(id).unwrap().name = "Greeting".into();
+        d.set_text(id, with_text(&d, id, |t| t.text = "Bye".into()));
+        assert_eq!(d.get(id).unwrap().name, "Greeting");
+    }
+
+    #[test]
+    fn text_is_hit_between_its_letters_and_kept_when_its_empty() {
+        let mut d = Design::default();
+        let id = text(&mut d, "I I");
+        let s = d.get(id).unwrap().clone();
+        // The middle of "I I" is the space between the letters.
+        assert!(!geom::inside(&s.polys(), (100.0, 100.0)));
+        assert!(s.hit((100.0, 100.0), 0.0));
+        assert!(!s.hit((100.0, 140.0), 1.0));
+        d.set_text(id, with_text(&d, id, |t| t.text = String::new()));
+        let b = d.get(id).unwrap().bounds().unwrap();
+        assert!(near(b.w(), 0.0), "an empty text box is still somewhere");
+        assert_eq!(d.bounds(&[id]), Some(b));
+    }
+
+    #[test]
+    fn text_turns_into_shapes_and_letters_where_it_was() {
+        let mut d = Design::default();
+        let below = square(&mut d, 10.0, 10.0, 5.0);
+        let id = text(&mut d, "Hey");
+        let above = square(&mut d, 20.0, 20.0, 5.0);
+        d.rotate_about(&[id], (100.0, 100.0), 30.0);
+        let world = d.get(id).unwrap().polys();
+        let mut shape = d.clone();
+        shape.text_to_shapes(&[id]);
+        assert!(matches!(shape.get(id).unwrap().kind, Kind::Path { .. }));
+        let same = |a: &[Poly], b: &[Poly]| a.iter().flat_map(|p| &p.pts).zip(b.iter().flat_map(|p| &p.pts)).all(|(p, q)| geom::dist(*p, *q) < 1e-6);
+        assert!(same(&shape.get(id).unwrap().polys(), &world));
+        let letters = d.text_to_letters(&[id]);
+        assert_eq!(letters.len(), 3);
+        assert!(d.get(id).is_none());
+        let names: Vec<&str> = d.shapes.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Square", "H", "e", "y", "Square 2"], "in the text's place");
+        assert_eq!(d.units(&letters).len(), 1, "grouped");
+        assert!(d.shapes.first().is_some_and(|s| s.id == below) && d.shapes.last().is_some_and(|s| s.id == above));
+        let pieces: Vec<Poly> = letters.iter().flat_map(|l| d.get(*l).unwrap().polys()).collect();
+        assert!(same(&pieces, &world), "each letter stays where it was");
     }
 
     #[test]

@@ -50,6 +50,8 @@ pub struct View {
     pub free_size: bool,
     /// Where the mat's corner was on screen last frame.
     origin: Pos2,
+    /// Put the cursor in the selected text's box, with its words selected, on the next frame.
+    pub edit_text: bool,
 }
 
 impl View {
@@ -410,6 +412,15 @@ fn pointer(ui: &Ui, doc: &mut Doc, design: &Design, resp: &egui::Response, m: Ma
             None if !shift => doc.view.selection.clear(),
             None => {}
         }
+    }
+
+    // A double click on text is to type in it.
+    if resp.double_clicked()
+        && let Some(id) = resp.interact_pointer_pos().and_then(|p| design.hit(m.mm(p), slop))
+        && design.get(id).is_some_and(|s| matches!(s.kind, crate::design::Kind::Text(_)))
+    {
+        doc.view.selection = vec![id];
+        doc.view.edit_text = true;
     }
 
     if resp.drag_started_by(PointerButton::Primary)
@@ -875,6 +886,9 @@ fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, commands: &mut Commands) {
                     commands.push(b.command().into());
                 }
             }
+            if craft_ui::icon_button(ui, "type", &Tip::new("Add text"), false).clicked() {
+                commands.push("design.add_text".into());
+            }
             let more = craft_ui::icon_button(ui, "shapes", &Tip::new("More shapes"), false);
             egui::Popup::menu(&more).show(|ui| {
                 for b in Basic::ALL {
@@ -961,6 +975,7 @@ mod tests {
     use super::super::commands::Mode;
     use super::*;
     use crate::design::Kind;
+    use crate::design::text::Text;
     use craft_ui::Appearance;
 
     fn frame_with(ctx: &egui::Context, app: &mut App, size: Vec2, time: &mut f64, events: Vec<egui::Event>) {
@@ -992,8 +1007,18 @@ mod tests {
                 app.settings.theme.appearance = appearance;
                 let mut time = 0.0;
                 run(&ctx, &mut app, size, &mut time, &["file.new_design"]);
-                let adds: Vec<&str> = Basic::ALL.iter().map(|b| b.command()).collect();
+                let mut adds: Vec<&str> = Basic::ALL.iter().map(|b| b.command()).collect();
+                adds.push("design.add_text");
                 run(&ctx, &mut app, size, &mut time, &adds);
+                if let Some(d) = app.doc_mut() {
+                    let id = d.view.selection.first().copied().unwrap();
+                    d.edit_design("", 0.0, |d| {
+                        let Some(Kind::Text(t)) = d.get(id).map(|s| &s.kind) else { return };
+                        let t = Text { curve: -120.0, font: "Not installed".into(), text: "Curved\ntext".into(), ..t.clone() };
+                        d.set_text(id, t);
+                    });
+                }
+                run(&ctx, &mut app, size, &mut time, &["view.fit"]);
                 run(&ctx, &mut app, size, &mut time, &["edit.select_all", "design.group", "design.duplicate", "design.units", "view.zoom_in"]);
                 run(&ctx, &mut app, size, &mut time, &["design.ungroup", "design.align_left", "design.distribute_across", "view.fit"]);
                 if let Some(d) = app.doc_mut() {
@@ -1018,6 +1043,32 @@ mod tests {
                 run(&ctx, &mut app, size, &mut time, &["mode.cards"]);
             }
         }
+    }
+
+    #[test]
+    fn text_is_typed_in_and_turned_into_letters() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["design.add_text"]);
+        frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+        assert!(app.designing());
+        assert!(!app.doc().unwrap().view.edit_text, "the text box took the cursor");
+        // The words were selected, so typing replaces them; Delete is for the words too.
+        frame_with(&ctx, &mut app, size, &mut time, vec![egui::Event::Text("Hello".into())]);
+        let delete = egui::Event::Key { key: egui::Key::Delete, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame_with(&ctx, &mut app, size, &mut time, vec![delete]);
+        frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+        let s = design(&app).shapes.first().cloned().unwrap();
+        assert!(matches!(&s.kind, Kind::Text(t) if t.text == "Hello"), "{:?}", s.kind);
+        assert_eq!(s.name, "Hello");
+        assert!(app.command_enabled("design.text_to_letters") && app.command_enabled("design.text_to_shape"));
+        run(&ctx, &mut app, size, &mut time, &["design.text_to_letters"]);
+        assert_eq!(design(&app).shapes.len(), 5);
+        assert_eq!(app.doc().unwrap().view.selection.len(), 5, "the letters are selected");
+        assert!(!app.command_enabled("design.text_to_letters"));
+        run(&ctx, &mut app, size, &mut time, &["edit.undo", "edit.select_all", "design.text_to_shape"]);
+        assert!(matches!(design(&app).shapes.as_slice(), [Shape { kind: Kind::Path { .. }, .. }]));
     }
 
     #[test]

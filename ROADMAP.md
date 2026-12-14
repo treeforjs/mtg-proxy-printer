@@ -20,7 +20,7 @@ Ticked off as each one is done:
 - [x] A design canvas the size of the mat: rulers, snapping, align and distribute,
       group, layers
 - [ ] Shapes, and a starter library of them
-- [ ] Text in any installed font, with letter and line spacing, and curved text
+- [x] Text in any installed font, with letter and line spacing, and curved text
 - [ ] SVG and DXF import
 - [ ] Pictures (PNG and JPG), with background removal and image trace
 - [ ] Weld, slice, unite, subtract, intersect and exclude
