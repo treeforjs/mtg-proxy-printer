@@ -47,7 +47,7 @@ Ticked off as each one is done:
 
 - [ ] A material library, and your own materials, each with its cut settings (each
       paper too, so choosing textured card stock chooses its blade force and depth)
-- [ ] Mirroring for iron-on and sublimation
+- [x] Mirroring for iron-on and sublimation
 - [ ] Kiss-cut sticker sheets
 - [x] Print then cut any design
 - [ ] A mat preview, with designs split across mats by colour and pieces moved between

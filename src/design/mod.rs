@@ -8,6 +8,7 @@ pub mod cut;
 pub mod flatten;
 pub mod geom;
 pub mod import;
+pub mod mirror;
 pub mod nest;
 pub mod offset;
 pub mod pattern;
@@ -517,6 +518,13 @@ pub struct Design {
     /// The weeding box and lines cut round the design.
     #[serde(skip_serializing_if = "weed::Weeding::is_default")]
     pub weeding: weed::Weeding,
+    /// Cut mirrored across the material, for iron-on, which is cut from the back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mirror_cut: bool,
+    /// Printed mirrored across the material, for sublimation and transfer paper, which are
+    /// pressed on face down. A design that prints is cut mirrored with it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mirror_print: bool,
 }
 
 impl Default for Design {
@@ -531,6 +539,8 @@ impl Default for Design {
             nest: nest::Settings::default(),
             tiling: tile::Tiling::default(),
             weeding: weed::Weeding::default(),
+            mirror_cut: false,
+            mirror_print: false,
         }
     }
 }

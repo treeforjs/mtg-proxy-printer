@@ -13,6 +13,7 @@ use super::super::doc::Doc;
 use super::super::jobs::{DialogPurpose, Msg};
 use super::{MAT, MAT_BORDER_MM, MAT_EDGE, MATERIAL, Mapping, RULER};
 use crate::design::flatten;
+use crate::design::mirror;
 use crate::design::pattern::{self, Pattern, SIZES, Style};
 use crate::design::print::{self, Page};
 use crate::design::render::Placement;
@@ -232,7 +233,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
         painter.image(tex.id(), draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     // Where the blade goes, thin, over the print.
-    for piece in crate::design::cut::pieces(&design) {
+    for piece in crate::design::cut::pieces(&mirror::as_cut(&design)) {
         let pts: Vec<egui::Pos2> = piece.poly.cut_points().iter().map(|&q| m.pos(q)).collect();
         painter.add(egui::Shape::line(pts, Stroke::new(1.0, t.accent)));
     }
@@ -447,6 +448,7 @@ impl App {
         let printing = self.jobs.is_running("Printing");
         let mut run: Vec<&str> = Vec::new();
         let mut material: Option<(f64, f64)> = None;
+        let mut mirrored = design.mirror_print;
         craft_ui::section(ui, "design_print", "The page", true, |ui| {
             match print::check(&design, &layout) {
                 Ok(page) => {
@@ -473,6 +475,12 @@ impl App {
                  and cut it out in the Cut step: the cutter finds the marks, then cuts each outline where it printed.",
                 t,
             );
+            ui.checkbox(&mut mirrored, "Mirror, for sublimation or transfer paper").on_hover_text(
+                "Print it the other way round, to be pressed on face down. The marks stay where they are, and the cut follows the print.",
+            );
+            if mirrored {
+                note(ui, "Printed mirrored across the page: it reads the right way round once it's pressed on.", t);
+            }
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!printing && print::prints(&design), |ui| {
                     if craft_ui::button_with_icon(ui, Some("printer"), "Print", Variant::Primary).clicked() {
@@ -558,8 +566,35 @@ impl App {
             if let Some((w, h)) = material {
                 d.edit_design("", now, |d| (d.material.w, d.material.h) = (w, h));
             }
+            if mirrored != design.mirror_print {
+                d.edit_design("", now, |d| d.mirror_print = mirrored);
+            }
         }
         self.pending.extend(run.into_iter().map(Into::into));
+    }
+
+    /// The Cut step's Mirror switch: for iron-on, cut from the back. A design that prints is
+    /// cut as it printed, so it follows the print's switch instead.
+    pub(in crate::app) fn design_mirror_cut(&mut self, ui: &mut Ui, design: &Design, t: &Tokens) {
+        let now = ui.input(|i| i.time);
+        let prints = print::prints(design);
+        let mut on = mirror::cut_mirrored(design);
+        let r = ui
+            .add_enabled(!prints, egui::Checkbox::new(&mut on, "Mirror, for iron-on"))
+            .on_hover_text("Cut it the other way round: iron-on is cut from the back, with its shiny side down on the mat.");
+        if prints {
+            let how = if on { "mirrored, as the print is" } else { "as the print is, not mirrored" };
+            note(ui, &format!("Cut {how}: the switch is in the Print step."), t);
+        } else if on {
+            note(ui, "Cut mirrored across the material. Put the iron-on on the mat shiny side down.", t);
+        } else if self.doc().is_some_and(|d| mirror::iron_on_reminder(design, &d.title())) {
+            note(ui, "Cutting iron-on? Turn on Mirror: it's cut from the back, so without it the words come out backwards.", t);
+        }
+        if r.changed()
+            && let Some(d) = self.doc_mut()
+        {
+            d.edit_design("", now, |d| d.mirror_cut = on);
+        }
     }
 }
 
@@ -693,6 +728,34 @@ mod tests {
         // The inspector shows its rows, in every step.
         run(&ctx, &mut app, size, &mut time, &["mode.print", "mode.cut", "mode.cards"]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn mirrored_designs_cut_and_print_the_other_way_round() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["design.add_text", "design.add_heart", "mode.cut"]);
+        let design = app.doc().and_then(Doc::design).unwrap().clone();
+        assert!(mirror::iron_on_reminder(&design, &app.doc().unwrap().title()), "words in it");
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", time, |d| d.mirror_cut = true);
+        }
+        run(&ctx, &mut app, size, &mut time, &["mode.cards", "mode.cut", "cut.design"]);
+        wait(&ctx, &mut app, size, &mut time, "Cutting");
+        assert!(toasts(&app).iter().any(|m| m.starts_with("Design cut.")), "{:?}", toasts(&app));
+        // Printed, the print's switch decides, in both steps.
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", time, |d| {
+                d.material = Material { w: 215.9, h: 279.4 };
+                d.shapes.iter_mut().for_each(|s| s.print = true);
+                d.mirror_print = true;
+            });
+        }
+        run(&ctx, &mut app, size, &mut time, &["mode.print", "mode.cut"]);
+        assert_eq!(app.mode, Mode::Cut);
+        assert!(mirror::cut_mirrored(app.doc().and_then(Doc::design).unwrap()));
     }
 
     #[test]

@@ -64,7 +64,7 @@ pub fn draw_shape(pixmap: &mut Pixmap, shape: &Shape, at: &Placement, line_px: f
 
 /// Draw one shape through `m`, from where it is (on the mat, or on the shape it was
 /// flattened into) to pixels.
-fn draw_through(pixmap: &mut Pixmap, shape: &Shape, m: &Affine, line_px: f32) {
+pub fn draw_through(pixmap: &mut Pixmap, shape: &Shape, m: &Affine, line_px: f32) {
     if !shape.parts.is_empty() {
         // A flattened shape shows the shapes it was made of.
         let m = shape.matrix().then(m);

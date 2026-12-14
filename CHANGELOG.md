@@ -83,6 +83,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   glitter over the shape's colour, or a picture of your own repeated. Set the
   pattern's colour, how often it repeats and its angle; the canvas shows it as it
   prints.
+- **Mirror** a design across the material: in the Cut step for iron-on, which is cut
+  from the back, and in the Print step for sublimation and transfer paper, which are
+  pressed on face down. A printed design is cut mirrored with its print. A design
+  with words in it, or named for a shirt or iron-on, gets a reminder in the Cut step.
 
 ### Cards
 

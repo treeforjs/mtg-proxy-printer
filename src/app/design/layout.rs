@@ -100,7 +100,8 @@ pub(super) fn tile_grid(ui: &Ui, painter: &Painter, doc: &Doc, design: &Design, 
 /// the design is cut in tiles.
 pub(super) fn cut_preview(ui: &Ui, doc: &Doc, design: &Design) -> (Vec<Piece>, Point) {
     if !design.tiling.on {
-        return (cut::plan(design), (0.0, 0.0));
+        // As the blade cuts it: mirrored for iron-on.
+        return (cut::plan(&crate::design::mirror::as_cut(design)), (0.0, 0.0));
     }
     tile_preview(&cached(ui, doc, design), doc.view.tile)
 }
@@ -201,6 +202,14 @@ impl App {
         craft_ui::section(ui, "design_cut", "The design", true, |ui| {
             if let Err(e) = tile::check(&design) {
                 return super::super::inspector::warning(ui, &e, t);
+            }
+            if crate::design::mirror::cut_mirrored(&design) {
+                // Mirrored across the material, a design bigger than it would land off the mat.
+                super::super::inspector::warning(
+                    ui,
+                    "Mirror is on, but a design cut in tiles is cut the way round it is. For iron-on, flip the shapes themselves.",
+                    t,
+                );
             }
             let filled = l.filled();
             let Some(current) = current_tile(&l, chosen) else { return };

@@ -798,6 +798,15 @@ repeats a picture of your own (PNG, JPEG, WebP and the like) instead, at the siz
 you set; the design keeps where the picture is, so leave it there. The canvas shows
 the pattern as it will print, and it turns with the shape.
 
+**Mirroring.** Iron-on vinyl is cut from the back, shiny side down on the mat, so its
+cut has to be the other way round: turn on **Mirror, for iron-on** in the Cut step,
+and the mat shows the cuts mirrored across the material. A design with words in it,
+or with shirt, tee, tote, hoodie, HTV or iron-on in its name, gets a reminder while
+it's off. Sublimation and transfer paper are pressed on face down, so turn on
+**Mirror, for sublimation or transfer paper** in the Print step: the page prints
+mirrored, the registration marks stay where the cutter looks for them, and the cut
+follows the print. The command line uses the design's settings.
+
 ## Command line
 
 The app's jobs can also run from a terminal. They share the app's blade, printer and

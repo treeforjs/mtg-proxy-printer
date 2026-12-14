@@ -436,6 +436,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 } else {
                     eprintln!("Cutting {n} on the {}, from its top-left corner.", design.mat.label());
                 }
+                if crate::design::mirror::cut_mirrored(design) {
+                    eprintln!("Mirrored across the material, as the design is set to be.");
+                }
                 return run_on_cutter(&job, a.flag("--dry-run"), None, a.flag("--pause"));
             }
             let sheet = sheet_number(a.value("--sheet").unwrap_or("1"))?;
@@ -1076,8 +1079,9 @@ fn design_pdf(p: &Project, title: &str, out: &Path) -> Result<&'static str, Stri
     let bytes = crate::design::print::pdf(design, &p.layout, title)?;
     let page = crate::design::print::page(design, &p.layout)?;
     std::fs::write(out, bytes).map_err(|e| format!("Couldn't write {}: {e}", out.display()))?;
+    let mirrored = if crate::design::mirror::print_mirrored(design) { ", mirrored" } else { "" };
     println!(
-        "Wrote {} ({}, with registration marks). Print it at 100% (actual size), put it on the mat in the top-left corner, and cut it.",
+        "Wrote {} ({}{mirrored}, with registration marks). Print it at 100% (actual size), put it on the mat in the top-left corner, and cut it.",
         out.display(),
         page.label()
     );

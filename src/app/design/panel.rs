@@ -270,6 +270,7 @@ impl App {
                     }
                 }
             }
+            self.design_mirror_cut(ui, &design, t);
             ui.add_enabled_ui(!cutting, |ui| {
                 if craft_ui::button_with_icon(ui, Some("scissors"), "Cut the design", Variant::Primary).clicked() {
                     self.pending.push("cut.design".into());

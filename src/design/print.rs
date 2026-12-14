@@ -9,7 +9,7 @@ use tiny_skia::{BlendMode, Paint, Pixmap, Transform};
 
 use super::geom::{self, Bounds, Point, Poly};
 use super::render::{self, Placement};
-use super::{Design, MM_PER_INCH, Shape, cut};
+use super::{Design, MM_PER_INCH, Shape, cut, mirror};
 use crate::cutpaths;
 use crate::cutter::CutJob;
 use crate::cutter::gpgl::CutSettings;
@@ -126,6 +126,9 @@ fn meets(polys: &[Poly], z: &Bounds) -> bool {
 /// it has found them. The page when there's nothing.
 pub fn check(design: &Design, layout: &LayoutSettings) -> Result<Page, String> {
     let page = page(design, layout)?;
+    // Where the ink lands, mirrored or not; the cut follows it.
+    let shown = mirror::as_printed(design);
+    let design = shown.as_ref();
     let area = page.area().expand(1e-6);
     let zones = page.clear_zones();
     for s in printed(design) {
@@ -152,7 +155,7 @@ pub fn check(design: &Design, layout: &LayoutSettings) -> Result<Page, String> {
 /// What stands in the way of cutting the design: anything that stops a design being cut,
 /// and for one that prints, anything outside the marks.
 pub fn check_cut(design: &Design, layout: &LayoutSettings) -> Result<(), String> {
-    cut::check(design)?;
+    cut::check(&mirror::as_cut(design))?;
     if prints(design) {
         check(design, layout)?;
     }
@@ -164,10 +167,12 @@ pub fn check_cut(design: &Design, layout: &LayoutSettings) -> Result<(), String>
 /// the space kept clear round them.
 pub fn render(design: &Design, page: &Page, width: u32, height: u32, at: &Placement) -> Option<Pixmap> {
     let mut pixmap = Pixmap::new(width.max(1), height.max(1))?;
-    for s in printed(design) {
-        render::draw_shape(&mut pixmap, s, at, 1.0);
-    }
     let m = at.matrix();
+    // Mirrored, the whole picture turns over, patterns and pictures in it too.
+    let through = if mirror::print_mirrored(design) { mirror::matrix(design).then(&m) } else { m };
+    for s in printed(design) {
+        render::draw_through(&mut pixmap, s, &through, 1.0);
+    }
     let (w, h) = (pixmap.width() as f32, pixmap.height() as f32);
     let (ax0, ay0) = m.apply((page.area().x0, page.area().y0));
     let (ax1, ay1) = m.apply((page.area().x1, page.area().y1));
@@ -189,7 +194,7 @@ pub fn render(design: &Design, page: &Page, width: u32, height: u32, at: &Placem
 /// The printed shapes as a picture for the page, at `dpi`, and the box it covers on the page
 /// (in millimetres, its corner on a whole pixel). None when nothing prints inside the marks.
 pub fn image(design: &Design, page: &Page, dpi: f64) -> Option<(Pixmap, Bounds)> {
-    let b = geom::union_all(printed(design).filter_map(Shape::bounds))?;
+    let b = geom::union_all(printed(&mirror::as_printed(design)).filter_map(Shape::bounds))?;
     let a = page.area();
     let b = Bounds::new(b.x0.max(a.x0), b.y0.max(a.y0), b.x1.min(a.x1), b.y1.min(a.y1));
     if b.x0 >= a.x1 || b.y0 >= a.y1 || b.w() <= 0.0 || b.h() <= 0.0 {
@@ -232,11 +237,12 @@ pub fn pdf(design: &Design, layout: &LayoutSettings, title: &str) -> Result<Vec<
 /// marks first, and the calibration is applied, as for card sheets. One that doesn't is cut
 /// from the mat's corner.
 pub fn job(design: &Design, layout: &LayoutSettings, settings: &CutSettings) -> Result<CutJob, String> {
+    let cut_as = mirror::as_cut(design);
     if !prints(design) {
-        return cut::job(design, settings);
+        return cut::job(&cut_as, settings);
     }
     let page = check(design, layout)?;
-    let mut job = cut::job(design, settings)?;
+    let mut job = cut::job(&cut_as, settings)?;
     cutpaths::to_cutter_coords(&job.paths, &page.marks, &settings.correction()).map_err(|e| e.to_string())?;
     job.marks = Some(page.marks);
     Ok(job)
