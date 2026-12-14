@@ -82,14 +82,14 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   be hidden.
 - Unsaved changes survive a crash or a power cut: the app keeps a copy of each
   project with unsaved changes, and opens them again at the next start.
-- Check for updates: the app looks for a new version once a day (or when you ask,
-  in the command palette or Settings), shows what's new, and when you click
+- Check for updates: the app looks for a new version each time it starts (and when
+  you ask, in the command palette or Settings), shows what's new, and when you click
   **Download and install**, downloads it, checks it against the release's checksums
   and installs it the way you installed this copy: over itself for `install.sh`,
   with flatpak for the Flatpak, and with apt or pacman for the packages, which ask
   for your password. Then **Restart now** opens the new version with your projects.
-  `magiccraft upgrade` does the same on the command line. Turn off the daily look
-  in Settings.
+  `magiccraft upgrade` does the same on the command line. Turn off the look at
+  start in Settings.
 
 ### Install
 

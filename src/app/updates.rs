@@ -127,22 +127,17 @@ impl App {
     }
 
     /// What GitHub said the latest release is: for the dialog, if it's waiting, or else from
-    /// the daily look, told once in a toast.
-    pub(super) fn latest_release(&mut self, found: Result<Release, String>, now: f64) {
+    /// the look as the app started, told in a toast when there's a new version.
+    pub(super) fn latest_release(&mut self, found: Result<Release, String>) {
         let asked = self.updates_dialog.as_ref().is_some_and(|d| matches!(d.state, State::Looking));
-        if let Ok(release) = &found {
-            self.settings.updates.checked = updates::now();
-            let tell = !asked && self.settings.updates.worth_telling(&release.version);
-            if tell {
-                let text = format!("MagicCraft {} is out. You have {}.", release.version, updates::VERSION);
-                self.toasts.push(Toast::info(text).with_action("See what\u{2019}s new", "app.check_updates"));
-            }
-            if tell || (asked && release.is_newer()) {
-                self.settings.updates.told.clone_from(&release.version);
-            }
-            self.settings_touched(now);
+        if !asked
+            && let Ok(release) = &found
+            && release.is_newer()
+        {
+            let text = format!("MagicCraft {} is out. You have {}.", release.version, updates::VERSION);
+            self.toasts.push(Toast::info(text).with_action("See what\u{2019}s new", "app.check_updates"));
         }
-        // Offline, or GitHub didn't answer: the daily look tries again next time.
+        // Offline, or GitHub didn't answer: the app looks again the next time it starts.
         if let Some(dlg) = self.updates_dialog.as_mut().filter(|_| asked) {
             dlg.state = match found {
                 Ok(release) if release.is_newer() => State::Found(release),
@@ -406,28 +401,24 @@ mod tests {
         }
     }
 
-    /// The daily look tells you about a new version once, in a toast; asking shows it in the
-    /// dialog instead.
+    /// The look as the app starts tells you about a new version in a toast, and says nothing
+    /// when there's none or GitHub can't be reached; asking shows it in the dialog instead.
     #[test]
-    fn a_new_version_is_told_once() {
+    fn a_new_version_is_told_at_start() {
         let ctx = egui::Context::default();
         let mut app = App::new(&ctx, Vec::new());
-        app.settings.updates = updates::Updates::default();
         app.toasts.clear();
-        app.latest_release(Ok(release("99.0.0")), 0.0);
+        app.latest_release(Ok(release("99.0.0")));
         assert_eq!(app.toasts.items().len(), 1);
-        assert_eq!(app.settings.updates.told, "99.0.0");
         app.toasts.clear();
-        app.latest_release(Ok(release("99.0.0")), 0.0);
-        assert!(app.toasts.items().is_empty(), "told already");
-        app.latest_release(Err("offline".into()), 0.0);
+        app.latest_release(Ok(release("0.0.1")));
+        app.latest_release(Err("offline".into()));
         assert!(app.toasts.items().is_empty());
 
         app.updates_dialog = Some(UpdatesDialog { install: Install::Unknown, state: State::Looking });
-        app.latest_release(Ok(release("99.1.0")), 0.0);
+        app.latest_release(Ok(release("99.1.0")));
         assert!(app.toasts.items().is_empty(), "the dialog shows it");
         assert!(matches!(app.updates_dialog.as_ref().map(|d| &d.state), Some(State::Found(r)) if r.version == "99.1.0"));
-        assert_eq!(app.settings.updates.told, "99.1.0");
 
         // Finishing reopens the dialog with what happened.
         app.updates_dialog = None;

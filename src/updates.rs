@@ -1,5 +1,5 @@
-//! New versions: the app looks on GitHub for the latest release, at most once a day by itself
-//! or whenever you ask, and shows what's new. When you say so, it downloads the new version,
+//! New versions: the app looks on GitHub for the latest release each time it starts, and
+//! whenever you ask, and shows what's new. When you say so, it downloads the new version,
 //! checks it against the release's checksums and installs it the way this copy was installed:
 //! with install.sh, flatpak, or apt or pacman (which ask for your password through pkexec).
 //! A copy built from source gets the steps instead.
@@ -11,8 +11,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 const LATEST: &str = "https://api.github.com/repos/treeforjs/mtg-proxy-printer/releases/latest";
-/// How long between looks, in seconds.
-const EVERY: u64 = 24 * 60 * 60;
 /// The largest download the app takes for an update.
 const MAX_DOWNLOAD: u64 = 200 * 1024 * 1024;
 
@@ -23,26 +21,9 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Updates {
-    /// Don't look by itself.
+    /// Don't look when the app starts.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub off: bool,
-    /// When the app last looked, in seconds since 1970.
-    pub checked: u64,
-    /// The newest release it has told you about, so it says so once.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub told: String,
-}
-
-impl Updates {
-    /// Whether it's time to look again.
-    pub fn due(&self, now: u64) -> bool {
-        !self.off && now.saturating_sub(self.checked) >= EVERY
-    }
-
-    /// Whether `latest` is worth telling you about: newer than this app, and not told already.
-    pub fn worth_telling(&self, latest: &str) -> bool {
-        is_newer(latest, VERSION) && self.told != latest
-    }
 }
 
 /// "v0.2.1" as numbers; None for a pre-release like "0.3.0-beta".
@@ -513,21 +494,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn newer_releases_are_told_once() {
+    fn newer_releases_are_offered() {
         assert!(is_newer("v0.2.1", "0.2.0"));
         assert!(is_newer("0.10.0", "0.9.3"));
         assert!(!is_newer("v0.2.0", "0.2.0"));
         assert!(!is_newer("v0.1.9", "0.2.0"));
         assert!(!is_newer("v0.3.0-beta", "0.2.0"), "pre-releases aren't offered");
-        let mut u = Updates::default();
-        assert!(u.due(EVERY) && !u.due(0));
-        u.checked = 100;
-        assert!(!u.due(100 + EVERY - 1) && u.due(100 + EVERY));
-        u.off = true;
-        assert!(!u.due(u64::MAX));
-        assert!(u.worth_telling("999.0.0"));
-        u.told = "999.0.0".into();
-        assert!(!u.worth_telling("999.0.0"));
+        // Settings saved when the app looked once a day still read.
+        let old: Updates = serde_json::from_str(r#"{"checked": 1765600000, "told": "0.2.0"}"#).unwrap();
+        assert_eq!(old, Updates::default());
     }
 
     fn release() -> Release {

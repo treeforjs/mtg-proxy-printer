@@ -287,9 +287,9 @@ impl App {
         app
     }
 
-    /// Look for a newer release in the background, at most once a day, unless that's turned off.
+    /// Look for a newer release in the background as the app starts, unless that's turned off.
     fn look_for_release(&mut self, ctx: &egui::Context) {
-        if self.screenshot.is_some() || !self.settings.updates.due(crate::updates::now()) {
+        if self.screenshot.is_some() || self.settings.updates.off {
             return;
         }
         self.jobs.quietly(ctx, || Msg::LatestRelease(crate::updates::latest()));
@@ -1643,7 +1643,7 @@ impl App {
                         self.toasts.push(Toast::info(text).with_action("Choose printings", "cards.choose_printings"));
                     }
                 }
-                Msg::LatestRelease(found) => self.latest_release(found, now),
+                Msg::LatestRelease(found) => self.latest_release(found),
                 Msg::UpdateDone { release, done } => self.update_done(release, done),
                 Msg::LowInkCopy { title, copy } => self.low_ink_made(title, copy),
                 Msg::DeckChanged { doc, changes } => {

@@ -190,8 +190,8 @@ Or build the package in `packaging/arch-bin` instead: it installs the prebuilt p
 from the release tarball, so nothing is compiled and `rust` isn't needed. Install
 `cups` to print and `sane` to scan, if you haven't already.
 
-**New versions.** The app looks at the releases page once a day and says when a newer
-version is out. *Check for updates* (in the command palette, or Settings under New
+**New versions.** Each time the app starts, it looks at the releases page and says
+when a newer version is out. *Check for updates* (in the command palette, or Settings under New
 versions) looks now. It shows what's new, and nothing is downloaded until you click
 **Download and install**. Then it downloads the new version, checks it against the
 release's `SHA256SUMS`, and installs it the same way you installed this one:
@@ -208,7 +208,7 @@ release's `SHA256SUMS`, and installs it the same way you installed this one:
 first). Without `pkexec` to ask for the password, the package is left in your
 Downloads folder with the command that installs it. On the command line,
 `magiccraft upgrade` does the same, asking before it downloads (`--yes` doesn't ask;
-`--check` only looks). Turn off the daily look in Settings, under New versions.
+`--check` only looks). Turn off the look at start in Settings, under New versions.
 
 ## How to use it
 

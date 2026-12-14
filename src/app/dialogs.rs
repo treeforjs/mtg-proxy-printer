@@ -277,14 +277,14 @@ impl App {
                 });
                 craft_ui::section(ui, "settings-updates", "New versions", true, |ui| {
                     let mut on = !self.settings.updates.off;
-                    if ui.checkbox(&mut on, "Tell me when a new version is out").changed() {
+                    if ui.checkbox(&mut on, "Check for updates when MagicCraft starts").changed() {
                         self.settings.updates.off = !on;
                         changed = true;
                     }
                     ui.label(
                         RichText::new(
-                            "Looks at the releases on GitHub once a day. Nothing about you or your cards is sent, \
-                             and nothing is downloaded until you say so.",
+                            "Looks at the releases on GitHub each time MagicCraft starts. Nothing about you or your \
+                             cards is sent, and nothing is downloaded until you say so.",
                         )
                         .size(type_size::SMALL)
                         .color(t.text_muted),
