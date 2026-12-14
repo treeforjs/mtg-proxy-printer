@@ -617,6 +617,15 @@ a careful start for 65–80 lb (175–215 gsm) card stock. For heavier stock rai
 depth to 8–10 and the force towards 33 (the maximum), and slow down. Always test on
 a spare sheet first.
 
+**Materials.** Rather than setting the blade by hand, choose what you're cutting under
+Cut › **Material**: card stock of each weight, textured, glitter and foil card stock,
+photo paper and more, each with its own blade, depth, force, speed and passes. The
+built-in settings are starting points; change them for your stock and the change is
+kept with the material (**Back to its starting settings** undoes it), or make a
+material of your own from the blade settings with **+**. Link each paper to its
+material with **Cut as** in the Print panel, and choosing the paper you print on
+chooses how its cards are cut. `magiccraft materials` lists them all.
+
 ### 4. Calibrate (once per printer)
 
 Printers rarely put ink exactly where the PDF says, and feed rollers can stretch a
@@ -796,9 +805,18 @@ against the grid: that corner is where the cutter measures from. In the design's
 **Cut** step the mat shows every cut numbered in the order it's made, with the moves
 between them dashed. Cuts inside a shape go before the shape itself, so a piece
 never comes loose before its holes are cut, and the nearest cut is always next.
-Choose **Cut the design** and load the mat when asked. The blade settings are the
-same ones the cards use (under Blade); vinyl usually wants less force and one pass.
-A shape off the mat is caught before anything is sent.
+Choose **Cut the design** and load the mat when asked. A shape off the mat is
+caught before anything is sent.
+
+**Materials.** Choose what the design is cut from under **Material** in the Cut
+panel: copy paper, card stock (light, 65–80 lb and heavy), textured, glitter and foil
+card stock, photo paper, vellum, kraft board, chipboard (Kraft blade), thin
+cardboard, adhesive, iron-on and printable vinyl, sticker paper, washi sheets,
+bonded fabric, or felt (rotary blade). It fills in the blade settings, says which
+blade to put in which holder, and the design keeps it. The settings are starting
+points to try on a spare piece first; changes you make under Blade are kept with the
+material. Add your own materials with **+**: each takes the blade settings as they
+are, and can be named, changed and forgotten.
 
 **Weeding**, in the Cut step, is for vinyl and the like. **Weeding box** cuts a box
 round the design, as far out as the margin, to lift it from the rest of the sheet.
@@ -985,17 +1003,19 @@ magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run] [--even-any]
                                     save it for the paper. --even-any evens out
                                     the lamp's light however uneven it is
 magiccraft cut PROJECT --sheet N [--dry-run] [--pause] [--svg OUT.svg]
+                  [--material NAME]
                                     Cut one printed sheet (sheets count from
                                     1). --pause waits after the marks are read,
                                     to peel off a sticky note
 magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
+                  [--material NAME]
                                     Cut a design, from the mat's top-left corner,
                                     or where it printed when it has printed
                                     shapes; one cut in tiles a tile at a time
                                     (the first with something on it, unless
                                     --tile says). It says first what goes in
                                     each tool holder
-magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
+magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg] [--material NAME]
                                     Cut a drawing's outlines: an SVG where its
                                     page puts them, a DXF in the middle of the mat
 magiccraft texture PROJECT --sheet N [--look gold|foil|off]
@@ -1007,9 +1027,12 @@ magiccraft texture PROJECT --sheet N [--look gold|foil|off]
                                     and save it. Foil card stock under a sticker
                                     is pressed from the mat's corner, and
                                     --cut-foil cuts its cards out
-magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
+magiccraft test-cut [--card mtg|poker|japanese] [--dry-run] [--material NAME]
                                     Cut one card outline on blank paper, to try
                                     the cutter and blade before printing
+magiccraft materials                List the materials and how each is cut. A cut
+                                    takes its design's material, or the paper's
+                                    for cards, unless --material names another
 magiccraft calibration-pdf OUT.pdf [--paper letter|a4|legal]
 magiccraft cut-calibration [--paper letter|a4|legal] [--dry-run]
 magiccraft calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y

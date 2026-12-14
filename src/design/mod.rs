@@ -559,6 +559,9 @@ pub struct Design {
     /// Made into a sticker sheet: its printed shapes bordered and kiss-cut.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stickers: Option<sticker::Stickers>,
+    /// The library material it's cut from (see [`crate::materials`]), by id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cut_material: Option<String>,
 }
 
 impl Default for Design {
@@ -576,6 +579,7 @@ impl Default for Design {
             mirror_cut: false,
             mirror_print: false,
             stickers: None,
+            cut_material: None,
         }
     }
 }

@@ -1,0 +1,306 @@
+//! Choosing the material to cut: the Material section of the Cut panel, where your own
+//! materials are added, changed and forgotten, and the paper's Cut as in the Print panel.
+//!
+//! The blade settings are always the chosen material's: changing them by hand changes the
+//! material, so going from one material to another and back loses nothing.
+
+use egui::Ui;
+
+use craft_ui::{Tip, Tokens};
+
+use super::App;
+use super::inspector::{combo, note, row};
+use crate::materials::{self, Material, Tool};
+use crate::printing::Paper;
+
+/// A choice from the materials drop-down: a material's id, or None for none.
+type Choice = Option<Option<String>>;
+
+/// The materials drop-down: None, the built-in materials, then your own.
+fn material_combo(ui: &mut Ui, id: &str, current: Option<&str>, all: &[Material], width: f32) -> Choice {
+    let mut chosen = None;
+    let text = current.and_then(|c| all.iter().find(|m| m.id == c)).map_or("None", |m| m.name.as_str());
+    combo(ui, id, text, width, |ui| {
+        if ui.selectable_label(current.is_none(), "None").on_hover_text("No material: just the blade settings").clicked() {
+            chosen = Some(None);
+        }
+        ui.separator();
+        let mut own_started = false;
+        for m in all {
+            if !own_started && !materials::is_built_in(&m.id) {
+                own_started = true;
+                ui.separator();
+            }
+            if ui.selectable_label(current == Some(m.id.as_str()), &m.name).on_hover_text(m.summary()).clicked() {
+                chosen = Some(Some(m.id.clone()));
+            }
+        }
+    });
+    chosen
+}
+
+/// The paper's Cut as row, in the Print panel: the material the paper is, so choosing the
+/// paper fills in the blade settings to cut it. True when it changed.
+pub(super) fn cut_as_row(ui: &mut Ui, paper: &mut Paper, own: &[Material], t: &Tokens) -> bool {
+    let all = materials::library(own);
+    let chosen = row(ui, "Cut as", t, |ui| material_combo(ui, "paper_material", paper.material.as_deref(), &all, 176.0));
+    match chosen {
+        Some(m) if m != paper.material => {
+            paper.material = m;
+            true
+        }
+        _ => false,
+    }
+}
+
+impl App {
+    /// The material the job in front of you is cut from: the design's, or that of the paper in
+    /// the printer for cards.
+    pub(super) fn job_material(&self) -> Option<String> {
+        match self.doc().and_then(|d| d.design()) {
+            Some(design) => design.cut_material.clone(),
+            None => self.settings.print.paper.material.clone(),
+        }
+    }
+
+    /// Fill in the blade settings from the job's material, when they're another material's.
+    pub(super) fn sync_cut_material(&mut self, now: f64) {
+        let Some(id) = self.job_material() else { return };
+        if self.settings.cut_material.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        let Some(m) = materials::find(&self.settings.materials, &id) else { return };
+        m.apply_to(&mut self.settings.cut);
+        self.settings.cut_material = Some(id);
+        self.settings_touched(now);
+    }
+
+    /// Cut the job from material `id` (None for none): fill in the blade settings from it, and
+    /// remember it with the design, or with the paper in the printer.
+    pub(super) fn choose_material(&mut self, id: Option<String>, now: f64) {
+        if let Some(m) = id.as_deref().and_then(|i| materials::find(&self.settings.materials, i)) {
+            m.apply_to(&mut self.settings.cut);
+        }
+        self.settings.cut_material.clone_from(&id);
+        if self.designing() {
+            if let Some(d) = self.doc_mut() {
+                d.edit_design("", now, |design| design.cut_material = id);
+            }
+        } else {
+            self.settings.print.paper.material = id;
+        }
+        self.settings_touched(now);
+    }
+
+    /// Keep blade settings changed by hand in the material they came from.
+    pub(super) fn blade_changed(&mut self) {
+        let Some(id) = self.settings.cut_material.clone() else { return };
+        let Some(mut m) = materials::find(&self.settings.materials, &id) else { return };
+        m.take_from(&self.settings.cut);
+        materials::save(&mut self.settings.materials, m);
+    }
+
+    /// The Material section of the Cut panel: what's being cut, your own materials, and how
+    /// the chosen one is cut.
+    pub(super) fn material_section(&mut self, ui: &mut Ui, t: &Tokens) {
+        let now = ui.input(|i| i.time);
+        self.sync_cut_material(now);
+        let all = materials::library(&self.settings.materials);
+        let current = self.settings.cut_material.as_deref().and_then(|id| all.iter().find(|m| m.id == id)).cloned();
+        let designing = self.designing();
+        let paper = self.settings.print.paper.name.clone();
+        let mut chosen: Choice = None;
+        let (mut add, mut forget, mut reset) = (false, false, false);
+        let mut edited: Option<Material> = None;
+        craft_ui::section(ui, "material", "Material", true, |ui| {
+            row(ui, "Material", t, |ui| {
+                chosen = material_combo(ui, "cut_material", current.as_ref().map(|m| m.id.as_str()), &all, 176.0);
+                add = craft_ui::icon_button(ui, "plus", &Tip::new("New material, from the blade settings below"), false).clicked();
+                match &current {
+                    Some(m) if !materials::is_built_in(&m.id) => {
+                        forget = craft_ui::icon_button(ui, "trash-2", &Tip::new("Forget this material"), false).clicked();
+                    }
+                    Some(m) if materials::changed(&self.settings.materials, &m.id) => {
+                        reset = craft_ui::icon_button(ui, "undo-2", &Tip::new("Back to its starting settings"), false).clicked();
+                    }
+                    _ => {}
+                }
+            });
+            let Some(m) = &current else {
+                note(ui, "Choose what you're cutting, and the blade settings are filled in for it.", t);
+                return;
+            };
+            let mut new = m.clone();
+            if !materials::is_built_in(&m.id) {
+                row(ui, "Name", t, |ui| ui.add(egui::TextEdit::singleline(&mut new.name).desired_width(176.0)));
+            }
+            row(ui, "Cut with", t, |ui| {
+                combo(ui, "material_tool", new.tool.label(), 176.0, |ui| {
+                    for tool in Tool::ALL {
+                        if ui.selectable_label(new.tool == tool, tool.label()).clicked() && tool != new.tool {
+                            new.tool = tool;
+                            new.holder = tool.holder();
+                        }
+                    }
+                });
+            });
+            let holder = new.holder;
+            let how = match new.tool {
+                Tool::AutoBlade => format!("Put the AutoBlade in holder {holder}: the cutter sets its depth."),
+                Tool::Ratchet => format!("Put the ratchet blade in holder {holder}, set to depth {} by hand.", new.depth),
+                Tool::Kraft => format!("Put the Kraft blade in holder {holder}, set to depth {} by hand.", new.depth),
+                Tool::Rotary => format!("Put the rotary blade in holder {holder}."),
+            };
+            note(ui, &how, t);
+            if let Some(tip) = materials::tip(&m.id) {
+                note(ui, tip, t);
+            }
+            if materials::changed(&self.settings.materials, &m.id) {
+                note(ui, "Changed from its starting settings.", t);
+            } else if materials::is_built_in(&m.id) {
+                note(ui, "Starting settings: try them on a spare piece first. Changes below are kept with the material.", t);
+            }
+            let whose = if designing { "Kept with the design.".to_owned() } else { format!("Kept with {paper}, the paper in the printer.") };
+            note(ui, &whose, t);
+            if new != *m {
+                edited = Some(new);
+            }
+        });
+        if let Some(id) = chosen {
+            self.choose_material(id, now);
+        } else if add {
+            let m = materials::new_own(&self.settings.materials, &self.settings.cut);
+            let id = m.id.clone();
+            materials::save(&mut self.settings.materials, m);
+            self.choose_material(Some(id), now);
+        } else if forget && let Some(m) = &current {
+            materials::remove(&mut self.settings.materials, &m.id);
+            self.choose_material(None, now);
+        } else if reset && let Some(m) = &current {
+            materials::remove(&mut self.settings.materials, &m.id);
+            if let Some(start) = materials::find(&self.settings.materials, &m.id) {
+                start.apply_to(&mut self.settings.cut);
+            }
+            self.settings_touched(now);
+        } else if let Some(m) = edited {
+            m.apply_to(&mut self.settings.cut);
+            materials::save(&mut self.settings.materials, m);
+            self.settings_touched(now);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::App;
+    use super::super::commands::Mode;
+    use egui::{Pos2, Rect, vec2};
+
+    fn frame(ctx: &egui::Context, app: &mut App, time: &mut f64) {
+        *time += 0.05;
+        // Never write the settings of whoever runs the tests.
+        app.settings_changed_at = None;
+        let input =
+            egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 900.0))), time: Some(*time), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+        out.textures_delta.clear();
+        app.settings_changed_at = None;
+    }
+
+    fn fresh(ctx: &egui::Context) -> App {
+        let mut app = App::new(ctx, Vec::new());
+        app.settings.materials.clear();
+        app.settings.cut_material = None;
+        app.settings.cut = crate::cutter::gpgl::CutSettings::default();
+        app.settings.print.paper = crate::printing::Paper::default();
+        app.settings.print.papers.clear();
+        app
+    }
+
+    #[test]
+    fn a_designs_material_fills_in_the_blade_and_is_kept_with_it() {
+        let ctx = egui::Context::default();
+        let mut app = fresh(&ctx);
+        let mut time = 0.0;
+        app.pending.push("design.add_square".into());
+        frame(&ctx, &mut app, &mut time);
+        app.choose_material(Some("vinyl".into()), 0.0);
+        assert_eq!((app.settings.cut.depth, app.settings.cut.force), (1, 8));
+        assert_eq!(app.doc().and_then(|d| d.design()).and_then(|d| d.cut_material.clone()).as_deref(), Some("vinyl"));
+        // A change by hand is kept in the material.
+        app.settings.cut.force = 9;
+        app.blade_changed();
+        assert!(crate::materials::changed(&app.settings.materials, "vinyl"));
+        // Another job on other material fills in its own settings, and coming back to the
+        // design brings the vinyl's back, with the change.
+        app.settings.print.paper.material = Some("card-stock-heavy".into());
+        app.pending.push("file.new".into());
+        frame(&ctx, &mut app, &mut time);
+        app.sync_cut_material(0.0);
+        assert_eq!((app.settings.cut.depth, app.settings.cut.force), (9, 33));
+        app.active = 0;
+        app.mode = Mode::Cut;
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!((app.settings.cut.depth, app.settings.cut.force, app.settings.cut_material.as_deref()), (1, 9, Some("vinyl")));
+        // The design saves with its material.
+        let json = serde_json::to_string(app.doc().unwrap().design().unwrap()).unwrap();
+        assert!(json.contains(r#""cut_material":"vinyl""#), "{json}");
+    }
+
+    #[test]
+    fn choosing_the_paper_chooses_how_its_cut() {
+        let ctx = egui::Context::default();
+        let mut app = fresh(&ctx);
+        let mut time = 0.0;
+        app.pending.push("file.new".into());
+        frame(&ctx, &mut app, &mut time);
+        app.settings.print.paper.material = Some("card-stock-textured".into());
+        let mut glossy = crate::printing::Paper::new("Glossy", "");
+        glossy.material = Some("photo-paper".into());
+        app.settings.print.papers.push(glossy);
+        app.mode = Mode::Cut;
+        frame(&ctx, &mut app, &mut time);
+        let s = &app.settings.cut;
+        assert_eq!((s.depth, s.force, s.speed, s.passes), (8, 32, 6, 2), "textured card stock's");
+        assert!(app.settings.print.switch_paper("Glossy"));
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!((app.settings.cut.depth, app.settings.cut.force), (4, 20), "photo paper's");
+        // Choosing a material for a card project links it to the paper in the printer.
+        app.choose_material(Some("card-stock-glitter".into()), 0.0);
+        assert_eq!(app.settings.print.paper.material.as_deref(), Some("card-stock-glitter"));
+        assert_eq!(app.settings.cut.depth, 10);
+        // A paper with no material leaves the blade settings as they are.
+        assert!(app.settings.print.switch_paper("Card stock"));
+        app.settings.print.paper.material = None;
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!(app.settings.cut.depth, 10);
+    }
+
+    #[test]
+    fn own_materials_are_made_from_the_blade_settings() {
+        let ctx = egui::Context::default();
+        let mut app = fresh(&ctx);
+        let mut time = 0.0;
+        app.pending.push("design.add_circle".into());
+        frame(&ctx, &mut app, &mut time);
+        app.settings.cut.force = 17;
+        let m = crate::materials::new_own(&app.settings.materials, &app.settings.cut);
+        let id = m.id.clone();
+        crate::materials::save(&mut app.settings.materials, m);
+        app.choose_material(Some(id.clone()), 0.0);
+        assert_eq!(crate::materials::find(&app.settings.materials, &id).map(|m| m.force), Some(17));
+        // The Cut panel with every kind of material shows.
+        app.mode = Mode::Cut;
+        for chosen in [Some(id.clone()), Some("felt".to_owned()), Some("chipboard".to_owned()), None] {
+            app.choose_material(chosen, 0.0);
+            frame(&ctx, &mut app, &mut time);
+        }
+        // Forgetting a material the design is cut from leaves the design with nothing to fill in.
+        app.choose_material(Some(id.clone()), 0.0);
+        crate::materials::remove(&mut app.settings.materials, &id);
+        app.settings.cut_material = None;
+        app.settings.cut.force = 5;
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!(app.settings.cut.force, 5);
+    }
+}

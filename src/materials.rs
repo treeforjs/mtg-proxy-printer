@@ -1,0 +1,439 @@
+//! What you cut, and how: a library of materials, each with its blade settings, and your own
+//! materials beside them. Choosing a material fills in the blade settings; a paper you print
+//! cards on can be linked to one, so choosing the paper chooses how it's cut.
+//!
+//! The built-in settings are starting points, to try on a spare piece before a real cut.
+
+use serde::{Deserialize, Serialize};
+
+use crate::cutter::gpgl::CutSettings;
+use crate::cutter::tools::ToolKind;
+
+/// The blade a material is cut with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tool {
+    /// Sets its own depth: the cutter turns it to the depth asked for.
+    #[default]
+    AutoBlade,
+    /// Set to its depth by hand, with the cap.
+    Ratchet,
+    /// For thick card, chipboard and thin cardboard; set to its depth by hand.
+    Kraft,
+    /// Rolls through fabric and felt with no backing; it has no depth to set.
+    Rotary,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 4] = [Tool::AutoBlade, Tool::Ratchet, Tool::Kraft, Tool::Rotary];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::AutoBlade => "AutoBlade",
+            Tool::Ratchet => "Ratchet blade",
+            Tool::Kraft => "Kraft blade",
+            Tool::Rotary => "Rotary blade",
+        }
+    }
+
+    /// The tool holder it goes in on a Cameo 4 or 5: the Kraft and rotary blades only fit
+    /// the second.
+    pub fn holder(self) -> u32 {
+        match self {
+            Tool::AutoBlade | Tool::Ratchet => 1,
+            Tool::Kraft | Tool::Rotary => 2,
+        }
+    }
+
+    /// Whether it has a depth: the AutoBlade's is set by the cutter, the others' by hand.
+    pub fn has_depth(self) -> bool {
+        self != Tool::Rotary
+    }
+
+    /// What the job cuts with (see [`crate::cutter::tools`]): the AutoBlade and the ratchet
+    /// blade are both the blade.
+    pub fn kind(self) -> ToolKind {
+        match self {
+            Tool::AutoBlade | Tool::Ratchet => ToolKind::Blade,
+            Tool::Kraft => ToolKind::Kraft,
+            Tool::Rotary => ToolKind::Rotary,
+        }
+    }
+}
+
+/// A material and the settings it's cut with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Material {
+    /// Never changes, so designs and papers can name it: "card-stock" for a built-in one,
+    /// "own-1" for one of your own.
+    pub id: String,
+    pub name: String,
+    pub tool: Tool,
+    pub holder: u32,
+    /// The blade's depth, 0–10.
+    pub depth: u32,
+    /// 1–33.
+    pub force: u32,
+    /// 1–30.
+    pub speed: u32,
+    /// How many times each outline is cut.
+    pub passes: u32,
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        let s = CutSettings::default();
+        Self {
+            id: String::new(),
+            name: String::new(),
+            tool: Tool::AutoBlade,
+            holder: 1,
+            depth: s.depth,
+            force: s.force,
+            speed: s.speed,
+            passes: s.passes,
+        }
+    }
+}
+
+const fn starting(id: &'static str, name: &'static str, tool: Tool, depth: u32, force: u32, speed: u32, passes: u32) -> Starting {
+    Starting { id, name, tool, depth, force, speed, passes }
+}
+
+/// A built-in material as it comes.
+struct Starting {
+    id: &'static str,
+    name: &'static str,
+    tool: Tool,
+    depth: u32,
+    force: u32,
+    speed: u32,
+    passes: u32,
+}
+
+/// The built-in materials: the usual papers, card stocks, vinyls and fabrics. Their settings
+/// are where to start, gathered from the cutter's own material list and from trying; cut a
+/// small shape on a spare piece first, and change them to suit your blade and your stock.
+const BUILT_IN: &[Starting] = &[
+    starting("copy-paper", "Copy paper (20 lb, 75 gsm)", Tool::AutoBlade, 2, 10, 8, 1),
+    starting("card-stock-light", "Card stock, light (50–65 lb)", Tool::AutoBlade, 5, 22, 8, 1),
+    // The same as the blade settings the app has always started with.
+    starting("card-stock", "Card stock (65–80 lb)", Tool::AutoBlade, 7, 30, 10, 2),
+    starting("card-stock-heavy", "Card stock, heavy (100–110 lb)", Tool::AutoBlade, 9, 33, 5, 2),
+    starting("card-stock-textured", "Textured card stock", Tool::AutoBlade, 8, 32, 6, 2),
+    starting("card-stock-glitter", "Glitter card stock", Tool::AutoBlade, 10, 33, 3, 2),
+    starting("card-stock-foil", "Foil card stock", Tool::AutoBlade, 6, 24, 5, 2),
+    starting("photo-paper", "Photo paper", Tool::AutoBlade, 4, 20, 5, 1),
+    starting("vellum", "Vellum", Tool::AutoBlade, 2, 12, 5, 1),
+    starting("kraft-board", "Kraft board", Tool::AutoBlade, 9, 33, 5, 2),
+    starting("chipboard", "Chipboard (1 mm)", Tool::Kraft, 6, 33, 3, 4),
+    starting("cardboard", "Thin cardboard", Tool::Kraft, 10, 33, 2, 5),
+    starting("vinyl", "Adhesive vinyl", Tool::AutoBlade, 1, 8, 8, 1),
+    starting("iron-on", "Iron-on (heat-transfer) vinyl", Tool::AutoBlade, 1, 6, 8, 1),
+    starting("sticker-paper", "Sticker paper", Tool::AutoBlade, 3, 14, 8, 1),
+    starting("printable-vinyl", "Printable vinyl", Tool::AutoBlade, 2, 10, 8, 1),
+    starting("washi-sheet", "Washi sheet", Tool::AutoBlade, 1, 6, 5, 1),
+    starting("fabric-bonded", "Fabric, bonded", Tool::AutoBlade, 3, 20, 3, 1),
+    starting("felt", "Felt", Tool::Rotary, 0, 20, 3, 1),
+];
+
+impl Starting {
+    fn material(&self) -> Material {
+        Material {
+            id: self.id.to_owned(),
+            name: self.name.to_owned(),
+            tool: self.tool,
+            holder: self.tool.holder(),
+            depth: self.depth,
+            force: self.force,
+            speed: self.speed,
+            passes: self.passes,
+        }
+    }
+}
+
+/// A word of advice for some built-in materials, beside their settings.
+pub fn tip(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "iron-on" => "Shiny side down on the mat, and the design flipped across, so it reads the right way once ironed on.",
+        "sticker-paper" | "vinyl" | "printable-vinyl" => "Cut through the top layer only, leaving the backing whole.",
+        "card-stock-glitter" | "card-stock-foil" => "Glitter or foil side up.",
+        "chipboard" | "cardboard" => "Tape it to the mat, and slow down: it takes several passes.",
+        "felt" | "fabric-bonded" => "Use a strong-grip mat.",
+        _ => return None,
+    })
+}
+
+/// Whether `id` is a built-in material.
+pub fn is_built_in(id: &str) -> bool {
+    BUILT_IN.iter().any(|b| b.id == id)
+}
+
+/// A built-in material as it comes, before any changes.
+pub fn starting_settings(id: &str) -> Option<Material> {
+    BUILT_IN.iter().find(|b| b.id == id).map(Starting::material)
+}
+
+/// Every material: the built-in ones (with your changes to them) in their order, then your
+/// own, A to Z. `own` holds your materials and your changes to built-in ones.
+pub fn library(own: &[Material]) -> Vec<Material> {
+    let mut out: Vec<Material> = BUILT_IN.iter().map(|b| own.iter().find(|m| m.id == b.id).cloned().unwrap_or_else(|| b.material())).collect();
+    let mut mine: Vec<Material> = own.iter().filter(|m| !is_built_in(&m.id)).cloned().collect();
+    mine.sort_by_key(|m| m.name.to_lowercase());
+    out.extend(mine);
+    out
+}
+
+/// The material called `id`, with your changes.
+pub fn find(own: &[Material], id: &str) -> Option<Material> {
+    own.iter().find(|m| m.id == id).cloned().or_else(|| starting_settings(id))
+}
+
+/// A material by its id or name (any case), as the command line takes it.
+pub fn lookup(own: &[Material], name: &str) -> Option<Material> {
+    let name = name.trim();
+    library(own).into_iter().find(|m| m.id == name || m.name.eq_ignore_ascii_case(name))
+}
+
+/// Whether a built-in material has been changed from how it comes.
+pub fn changed(own: &[Material], id: &str) -> bool {
+    is_built_in(id) && own.iter().any(|m| m.id == id)
+}
+
+/// Keep a material: one of your own, or a change to a built-in one. A built-in one changed
+/// back to how it comes is no longer kept as a change.
+pub fn save(own: &mut Vec<Material>, m: Material) {
+    if starting_settings(&m.id).is_some_and(|s| s == m) {
+        own.retain(|o| o.id != m.id);
+        return;
+    }
+    match own.iter_mut().find(|o| o.id == m.id) {
+        Some(o) => *o = m,
+        None => own.push(m),
+    }
+}
+
+/// Forget one of your materials, or your changes to a built-in one.
+pub fn remove(own: &mut Vec<Material>, id: &str) {
+    own.retain(|m| m.id != id);
+}
+
+/// A new material of your own, cut with `settings`, under a name no other material has.
+pub fn new_own(own: &[Material], settings: &CutSettings) -> Material {
+    let n = (1..).find(|n| !own.iter().any(|m| m.id == format!("own-{n}"))).unwrap_or(1);
+    let names: Vec<String> = library(own).into_iter().map(|m| m.name.to_lowercase()).collect();
+    let name = std::iter::once("My material".to_owned())
+        .chain((2..).map(|i| format!("My material {i}")))
+        .find(|n| !names.contains(&n.to_lowercase()))
+        .unwrap_or_default();
+    let mut m = Material { id: format!("own-{n}"), name, ..Material::default() };
+    m.take_from(settings);
+    m
+}
+
+impl Material {
+    /// Fill in the blade settings from the material. Everything else (the blade offset, the
+    /// calibration, the mat) stays as it is.
+    pub fn apply_to(&self, s: &mut CutSettings) {
+        s.autoblade = self.tool == Tool::AutoBlade;
+        s.tool_holder = self.holder.clamp(1, 2);
+        s.depth = self.depth.min(10);
+        s.force = self.force.clamp(1, 33);
+        s.speed = self.speed.clamp(1, 30);
+        s.passes = self.passes.clamp(1, 5);
+        // The Kraft and rotary blades cut with their own force and speed: the material's.
+        s.tools.cutter = self.tool.kind();
+        if let Some((force, speed)) = s.tools.force_speed_mut(self.tool.kind()) {
+            (*force, *speed) = (s.force, s.speed);
+        }
+    }
+
+    /// Take the blade settings into the material, as they've been changed.
+    pub fn take_from(&mut self, s: &CutSettings) {
+        self.tool = match (s.tools.cutter, s.autoblade, self.tool) {
+            (ToolKind::Kraft, ..) => Tool::Kraft,
+            (ToolKind::Rotary, ..) => Tool::Rotary,
+            (_, true, _) => Tool::AutoBlade,
+            (ToolKind::Blade, false, Tool::Kraft | Tool::Rotary) | (_, false, Tool::AutoBlade) => Tool::Ratchet,
+            (_, false, t) => t,
+        };
+        self.holder = s.tool_holder;
+        let (force, speed) = s.tools.force_speed(self.tool.kind()).unwrap_or((s.force, s.speed));
+        (self.depth, self.force, self.speed, self.passes) = (s.depth, force, speed, s.passes);
+    }
+
+    /// Whether the blade settings are the material's.
+    pub fn matches(&self, s: &CutSettings) -> bool {
+        let mut m = self.clone();
+        m.take_from(s);
+        m == *self
+    }
+
+    /// "AutoBlade depth 7, force 30, speed 10, 2 passes".
+    pub fn summary(&self) -> String {
+        let depth = match self.tool {
+            Tool::Rotary => String::new(),
+            _ => format!(" depth {}", self.depth),
+        };
+        let holder = if self.holder == self.tool.holder() { String::new() } else { format!(" in holder {}", self.holder) };
+        let passes = if self.passes == 1 { "1 pass".to_owned() } else { format!("{} passes", self.passes) };
+        format!("{}{depth}{holder}, force {}, speed {}, {passes}", self.tool.label(), self.force, self.speed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_library_has_the_usual_materials_with_sensible_settings() {
+        let all = library(&[]);
+        for name in [
+            "Copy paper",
+            "Card stock, light",
+            "Card stock, heavy",
+            "Textured card stock",
+            "Glitter card stock",
+            "Foil card stock",
+            "Kraft board",
+            "Chipboard",
+            "Adhesive vinyl",
+            "Iron-on (heat-transfer) vinyl",
+            "Sticker paper",
+            "Printable vinyl",
+            "Felt",
+            "Fabric, bonded",
+            "Washi sheet",
+            "Thin cardboard",
+        ] {
+            assert!(all.iter().any(|m| m.name.starts_with(name)), "{name}");
+        }
+        for (i, m) in all.iter().enumerate() {
+            assert!(all.iter().skip(i + 1).all(|o| o.id != m.id && o.name != m.name), "{} is there twice", m.id);
+            assert!((1..=33).contains(&m.force) && (1..=30).contains(&m.speed) && m.depth <= 10 && (1..=5).contains(&m.passes), "{m:?}");
+            assert_eq!(m.holder, m.tool.holder());
+        }
+        // Card stock cuts as the app always has.
+        let card = find(&[], "card-stock").unwrap();
+        let mut s = CutSettings { force: 1, depth: 1, ..CutSettings::default() };
+        card.apply_to(&mut s);
+        assert_eq!(s, CutSettings::default());
+    }
+
+    #[test]
+    fn choosing_a_material_fills_in_the_blade_and_nothing_else() {
+        let textured = find(&[], "card-stock-textured").unwrap();
+        let mut s = CutSettings { offset_x_mm: 1.5, overcut_mm: 2.0, mat: crate::cutter::gpgl::Mat::Mat12x24, ..CutSettings::default() };
+        textured.apply_to(&mut s);
+        assert_eq!((s.depth, s.force, s.speed, s.passes), (8, 32, 6, 2));
+        assert!(s.autoblade && s.tool_holder == 1);
+        assert_eq!((s.offset_x_mm, s.overcut_mm, s.mat), (1.5, 2.0, crate::cutter::gpgl::Mat::Mat12x24));
+        assert!(textured.matches(&s));
+        // A Kraft blade is set by hand, in the second holder: no AutoBlade depth is sent.
+        find(&[], "chipboard").unwrap().apply_to(&mut s);
+        assert!(!s.autoblade && s.tool_holder == 2);
+        let commands = crate::cutter::gpgl::tool_commands(&crate::cutter::gpgl::MODELS[0], &s);
+        assert!(commands.contains(&"J2".to_owned()) && !commands.iter().any(|c| c.starts_with("TF")), "{commands:?}");
+    }
+
+    #[test]
+    fn changes_to_built_in_materials_are_kept_and_can_be_undone() {
+        let mut own = Vec::new();
+        let mut vinyl = find(&own, "vinyl").unwrap();
+        vinyl.force = 10;
+        save(&mut own, vinyl.clone());
+        assert!(changed(&own, "vinyl"));
+        assert_eq!(find(&own, "vinyl").unwrap().force, 10);
+        assert_eq!(library(&own).iter().filter(|m| m.id == "vinyl").count(), 1, "still listed once, in its place");
+        // Changed back by hand, it's no longer a change.
+        vinyl.force = starting_settings("vinyl").unwrap().force;
+        save(&mut own, vinyl);
+        assert!(own.is_empty() && !changed(&own, "vinyl"));
+    }
+
+    #[test]
+    fn own_materials_are_added_named_edited_and_removed() {
+        let mut own = Vec::new();
+        let s = CutSettings { force: 12, depth: 3, autoblade: false, tool_holder: 2, ..CutSettings::default() };
+        let mut m = new_own(&own, &s);
+        assert_eq!((m.id.as_str(), m.name.as_str()), ("own-1", "My material"));
+        assert_eq!((m.tool, m.holder, m.force, m.depth), (Tool::Ratchet, 2, 12, 3));
+        save(&mut own, m.clone());
+        let second = new_own(&own, &s);
+        assert_eq!((second.id.as_str(), second.name.as_str()), ("own-2", "My material 2"));
+        m.name = "Shimmer vinyl".into();
+        m.tool = Tool::Kraft;
+        save(&mut own, m.clone());
+        assert_eq!(lookup(&own, "shimmer VINYL").map(|m| m.id), Some("own-1".to_owned()));
+        assert_eq!(library(&own).last().map(|m| m.name.as_str()), Some("Shimmer vinyl"));
+        // Turning the AutoBlade on makes it an AutoBlade material.
+        m.take_from(&CutSettings { autoblade: true, tool_holder: 1, ..CutSettings::default() });
+        assert_eq!(m.tool, Tool::AutoBlade);
+        remove(&mut own, "own-1");
+        assert!(find(&own, "own-1").is_none());
+        // Removing a change to a built-in material leaves the material as it comes.
+        assert_eq!(find(&own, "felt"), starting_settings("felt"));
+    }
+
+    #[test]
+    fn a_kraft_material_cuts_with_the_kraft_blade() {
+        let chipboard = find(&[], "chipboard").unwrap();
+        let mut s = CutSettings::default();
+        chipboard.apply_to(&mut s);
+        assert_eq!((s.tools.cutter, s.tool_holder), (ToolKind::Kraft, 2));
+        assert_eq!(s.tools.force_speed(ToolKind::Kraft), Some((chipboard.force, chipboard.speed)), "its own force and speed");
+        assert!(chipboard.matches(&s));
+        let stages = crate::design::cut::stages(
+            vec![(
+                crate::design::cut::Step::Cut,
+                vec![crate::design::cut::Piece {
+                    poly: crate::design::geom::Poly::open(vec![(0.0, 0.0), (10.0, 0.0)]),
+                    shape: 1,
+                    op: crate::design::Op::Cut,
+                }],
+            )],
+            &s,
+        )
+        .unwrap();
+        assert_eq!(stages.first().map(|s| (s.tool, s.job.settings.force)), Some((ToolKind::Kraft, chipboard.force)));
+        // Back to card stock: the blade again.
+        find(&[], "card-stock").unwrap().apply_to(&mut s);
+        assert_eq!(s.tools.cutter, ToolKind::Blade);
+    }
+
+    #[test]
+    fn materials_round_trip_through_the_settings() {
+        let mut settings = crate::settings::Settings::default();
+        let mut m = new_own(&settings.materials, &CutSettings::default());
+        m.tool = Tool::Rotary;
+        m.holder = 2;
+        save(&mut settings.materials, m.clone());
+        let mut felt = find(&[], "felt").unwrap();
+        felt.speed = 2;
+        save(&mut settings.materials, felt.clone());
+        settings.cut_material = Some(m.id.clone());
+        settings.print.paper.material = Some("card-stock-textured".into());
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(json.contains(r#""tool":"rotary""#), "{json}");
+        let back: crate::settings::Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, settings);
+        assert_eq!(find(&back.materials, "felt"), Some(felt));
+        assert_eq!(find(&back.materials, &m.id), Some(m));
+        // Settings saved before materials load with none of them.
+        let old: crate::settings::Settings = serde_json::from_str(r#"{"cut":{"force":12},"print":{"paper":{"name":"Glossy"}}}"#).unwrap();
+        assert!(old.materials.is_empty() && old.cut_material.is_none() && old.print.paper.material.is_none());
+        // And unchanged settings save as they did.
+        let plain = serde_json::to_string(&crate::settings::Settings::default()).unwrap();
+        assert!(!plain.contains("material"), "{plain}");
+    }
+
+    #[test]
+    fn summaries_say_how_a_material_is_cut() {
+        assert_eq!(find(&[], "card-stock").unwrap().summary(), "AutoBlade depth 7, force 30, speed 10, 2 passes");
+        assert_eq!(find(&[], "felt").unwrap().summary(), "Rotary blade, force 20, speed 3, 1 pass");
+        let odd = Material { holder: 2, ..find(&[], "vinyl").unwrap() };
+        assert!(odd.summary().starts_with("AutoBlade depth 1 in holder 2,"));
+        assert!(tip("iron-on").is_some() && tip("copy-paper").is_none());
+    }
+}

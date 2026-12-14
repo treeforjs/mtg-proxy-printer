@@ -58,7 +58,7 @@ fn tick_box(ui: &mut Ui, rect: Rect, done: bool, hovered: bool, t: &Tokens) {
 }
 
 /// A labelled row: muted label on the left, the control on the right.
-fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
+pub(super) fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, craft_ui::fonts::regular(type_size::BODY), t.text_muted);
@@ -69,7 +69,7 @@ fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) 
 
 /// A drop-down at most `width` wide, its choice cut short to fit, so a long printer or paper
 /// name can't make the panel wider than the window.
-fn combo<R>(ui: &mut Ui, id: &str, text: impl Into<egui::WidgetText>, width: f32, add: impl FnOnce(&mut Ui) -> R) -> egui::Response {
+pub(super) fn combo<R>(ui: &mut Ui, id: &str, text: impl Into<egui::WidgetText>, width: f32, add: impl FnOnce(&mut Ui) -> R) -> egui::Response {
     ui.allocate_ui(vec2(width, ui.spacing().interact_size.y), |ui| {
         egui::ComboBox::from_id_salt(id).selected_text(text).width(width).truncate().show_ui(ui, add).response
     })
@@ -80,7 +80,7 @@ fn mm(v: &mut f64, range: std::ops::RangeInclusive<f64>, speed: f64) -> egui::Dr
     egui::DragValue::new(v).range(range).speed(speed).max_decimals(2).suffix(" mm")
 }
 
-fn note(ui: &mut Ui, text: &str, t: &Tokens) {
+pub(super) fn note(ui: &mut Ui, text: &str, t: &Tokens) {
     ui.label(RichText::new(text).size(type_size::SMALL).color(t.text_muted));
 }
 
@@ -747,6 +747,7 @@ impl App {
                 warning(ui, "Another paper has this name.", t);
             }
             changed |= paper_type(ui, &mut print.paper, info, t);
+            changed |= super::materials::cut_as_row(ui, &mut print.paper, &self.settings.materials, t);
             note(ui, "Each paper keeps its own colour settings. Sheets always print at 100%: scaling would move every cut.", t);
         });
         craft_ui::section(ui, "color", "Colour", true, |ui| {
@@ -1148,6 +1149,7 @@ impl App {
                 }
             });
         });
+        self.material_section(ui, t);
         let bleed = self.doc().map(|d| d.project.layout.bleed_mm).unwrap_or_else(|| LayoutSettings::default().bleed_mm);
         let design = self.doc().and_then(|d| d.project.design.clone());
         let s = &mut self.settings.cut;
@@ -1254,6 +1256,7 @@ impl App {
             changed |= ui.checkbox(&mut s.track_enhancing, "Track enhancing").on_hover_text("Grip the mat harder for long or heavy media.").changed();
         });
         if changed {
+            self.blade_changed();
             self.settings_touched(now);
         }
         if refresh {

@@ -45,7 +45,7 @@ Ticked off as each one is done:
 
 ### Materials and cutting
 
-- [ ] A material library, and your own materials, each with its cut settings (each
+- [x] A material library, and your own materials, each with its cut settings (each
       paper too, so choosing textured card stock chooses its blade force and depth)
 - [x] Mirroring for iron-on and sublimation
 - [x] Kiss-cut sticker sheets

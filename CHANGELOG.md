@@ -139,6 +139,18 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   stones of the size you choose (SS6 to SS30), evenly along the outline or in rows
   across the inside, to cut or punch. The Heat Pen draws like a pen; its
   temperature is set on the pen, as the app says before starting.
+- **Materials**: choose what you're cutting under Cut › Material, and the blade
+  settings are filled in for it: which blade, its depth, force, speed and passes.
+  The library has copy paper, card stock (light, 65–80 lb and heavy), textured,
+  glitter and foil card stock, photo paper, vellum, kraft board, chipboard, thin
+  cardboard, adhesive, iron-on and printable vinyl, sticker paper, washi sheets,
+  bonded fabric and felt. Their settings are starting points, to try on a spare
+  piece first: changes you make are kept with the material, and **Back to its
+  starting settings** undoes them. Add materials of your own from the blade
+  settings, name them and forget them. A design keeps its material, and each paper
+  can be cut as one (**Cut as**, in the Print panel), so choosing textured card stock
+  to print cards on also chooses its force and depth to cut them. On the command
+  line: `materials`, and `--material` for `cut` and `test-cut`.
 
 ### Cards
 

@@ -135,6 +135,10 @@ pub struct Paper {
     /// What one sheet costs, in your own money; 0 when not known.
     #[serde(skip_serializing_if = "is_zero")]
     pub price: f64,
+    /// The material it's cut as (see [`crate::materials`]), by id: choosing the paper fills in
+    /// the blade settings from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -167,6 +171,7 @@ impl Paper {
             chart: None,
             lamp: None,
             price: 0.0,
+            material: None,
         }
     }
 

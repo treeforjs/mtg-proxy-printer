@@ -36,6 +36,12 @@ pub struct Settings {
     /// Wait after the cutter reads a sheet's marks, to peel off a sticky note that covered the
     /// card beside a mark.
     pub pause_after_marks: bool,
+    /// Your own materials, and your changes to the built-in ones.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<crate::materials::Material>,
+    /// The material the blade settings were filled in from, by id, while they're its.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cut_material: Option<String>,
 }
 
 /// What's been done of the one-time setup, for the checklist on Home. Steps the settings

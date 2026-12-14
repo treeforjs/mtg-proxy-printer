@@ -10,6 +10,7 @@ mod doc;
 mod grooves;
 mod inspector;
 mod jobs;
+mod materials;
 mod measure;
 mod playtest;
 mod printings;
@@ -1578,6 +1579,7 @@ impl App {
         if self.cutting() {
             return;
         }
+        self.sync_cut_material(ctx.input(|i| i.time));
         // The texture's grooves take a moment to work out from the art: on the worker.
         type Build = Box<dyn FnOnce() -> Result<Vec<cutter::Stage>, String> + Send>;
         fn one(job: CutJob) -> Vec<cutter::Stage> {

@@ -91,16 +91,18 @@ Usage:
                                       varies up to 8% over the glass, or by any amount with
                                       --even-any
   magiccraft cut PROJECT --sheet N [--dry-run] [--pause] [--svg OUT.svg]
+                    [--material NAME]
                                       Cut one printed sheet (sheets count from 1).
                                       --pause waits after the marks are read, to peel
                                       off a sticky note over the card beside a mark
   magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
+                    [--material NAME]
                                       Cut a design, from the mat's top-left corner, or
                                       where it printed when it has printed shapes; one
                                       cut in tiles a tile at a time (the first with
                                       something on it, unless --tile says). It says
                                       first what goes in each tool holder
-  magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
+  magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg] [--material NAME]
                                       Cut a drawing's outlines: an SVG where its page
                                       puts them (in the middle when they're off the mat),
                                       a DXF in the middle of the mat
@@ -115,9 +117,12 @@ Usage:
                                       or foil card stock under a clear sticker, pressed
                                       from the mat's corner. --cut-foil cuts those foil
                                       cards
-  magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
+  magiccraft test-cut [--card mtg|poker|japanese] [--dry-run] [--material NAME]
                                       Cut one card outline on blank paper, to try the
                                       cutter and blade before anything is printed
+  magiccraft materials                List the materials and how each is cut. A cut
+                                      uses its design's material, or the paper's for
+                                      cards, unless --material names another
   magiccraft calibration-pdf OUT.pdf [--paper letter|a4|legal]
   magiccraft cut-calibration [--paper letter|a4|legal] [--dry-run]
   magiccraft calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
@@ -161,6 +166,7 @@ pub fn is_command(args: &[String]) -> bool {
                 | "cut"
                 | "texture"
                 | "test-cut"
+                | "materials"
                 | "calibration-pdf"
                 | "cut-calibration"
                 | "calibrate"
@@ -395,7 +401,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             measure_color(chart, a.positional.get(1).map(Path::new), a.flag("--dry-run"), a.flag("--even-any"))
         }
         "cut" => {
-            let a = Args::parse(&rest, &["--sheet", "--svg", "--tile"]);
+            let a = Args::parse(&rest, &["--sheet", "--svg", "--tile", "--material"]);
             a.unknown_flags(&["--dry-run", "--pause"])?;
             let path = Path::new(a.arg(0, "the project")?);
             let p = if crate::design::import::can_import(path) {
@@ -408,7 +414,12 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             } else {
                 Project::load(path).map_err(|e| e.to_string())?
             };
-            let settings = Settings::load();
+            let mut settings = Settings::load();
+            let own = match &p.design {
+                Some(d) => d.cut_material.clone(),
+                None => settings.print.paper.material.clone(),
+            };
+            use_material(&mut settings, a.value("--material"), own.as_deref())?;
             if let Some(design) = &p.design {
                 if design.tiling.on {
                     let tile = a.value("--tile").map(|v| v.parse().map_err(|_| format!("{v} isn't a tile number."))).transpose()?;
@@ -535,15 +546,23 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let stylus = [cutter::Stage { job, doing: String::new(), tool: cutter::tools::ToolKind::Stylus }];
             run_on_cutter(&stylus, a.flag("--dry-run"), Some(Pressing::Texture(sheet, foil)), a.flag("--pause"))
         }
+        "materials" => {
+            Args::parse(&rest, &[]).unknown_flags(&[])?;
+            list_materials();
+            Ok(())
+        }
         "test-cut" => {
-            let a = Args::parse(&rest, &["--card"]);
+            let a = Args::parse(&rest, &["--card", "--material"]);
             a.unknown_flags(&["--dry-run"])?;
             let card = a.value("--card").unwrap_or("mtg");
             if crate::layout::card_size(card).is_none() {
                 return Err(format!("Unknown card size {card}. Use mtg, poker or japanese."));
             }
             let layout = compute_layout(&LayoutSettings { card: card.into(), ..Default::default() }).map_err(|e| e.to_string())?;
-            let job = project::test_cut_job(&layout, &Settings::load().cut);
+            let mut settings = Settings::load();
+            let own = settings.print.paper.material.clone();
+            use_material(&mut settings, a.value("--material"), own.as_deref())?;
+            let job = project::test_cut_job(&layout, &settings.cut);
             eprintln!(
                 "Test cut: one {:.1} × {:.1} mm card, {:.0} mm in from the top-left corner of the paper.",
                 layout.card.width,
@@ -1221,6 +1240,44 @@ fn paper_line(p: &crate::printing::Paper) -> String {
     format!("{} ({}; colour: {}{when})", p.name, p.media_label(), p.color.describe())
 }
 
+/// Fill in the blade settings from the material named on the command line, or else from the
+/// job's own (its design's, or the paper's), and say which it is.
+fn use_material(settings: &mut Settings, named: Option<&str>, own: Option<&str>) -> Result<(), String> {
+    let m = match named {
+        Some(n) => Some(
+            crate::materials::lookup(&settings.materials, n)
+                .ok_or_else(|| format!("There's no material called {n}. See them with: magiccraft materials"))?,
+        ),
+        None => own.and_then(|id| crate::materials::find(&settings.materials, id)),
+    };
+    if let Some(m) = m {
+        m.apply_to(&mut settings.cut);
+        eprintln!("Cutting {}: {}.", m.name, m.summary());
+    }
+    Ok(())
+}
+
+/// Every material, with how it's cut, and which papers are cut as it.
+fn list_materials() {
+    let settings = Settings::load();
+    let papers: Vec<&crate::printing::Paper> = std::iter::once(&settings.print.paper).chain(&settings.print.papers).collect();
+    for m in crate::materials::library(&settings.materials) {
+        let mut notes = Vec::new();
+        if crate::materials::changed(&settings.materials, &m.id) {
+            notes.push("changed".to_owned());
+        } else if !crate::materials::is_built_in(&m.id) {
+            notes.push("your own".to_owned());
+        }
+        let linked: Vec<&str> = papers.iter().filter(|p| p.material.as_deref() == Some(m.id.as_str())).map(|p| p.name.as_str()).collect();
+        if !linked.is_empty() {
+            notes.push(format!("for {}", linked.join(", ")));
+        }
+        let notes = if notes.is_empty() { String::new() } else { format!(" [{}]", notes.join("; ")) };
+        println!("{}: {}{notes}", m.name, m.summary());
+    }
+    println!("\nThe built-in settings are starting points: try them on a spare piece first.");
+}
+
 fn papers(switch_to: Option<&str>, set_type: Option<&str>) -> Result<(), String> {
     let mut settings = Settings::load();
     let mut changed = false;
@@ -1568,6 +1625,24 @@ mod tests {
         let pdf = dir.join("stickers.pdf");
         assert_eq!(run(&s(&["pdf", file.to_str().unwrap(), pdf.to_str().unwrap()])), 0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_cut_takes_its_material_or_the_one_named() {
+        assert!(is_command(&s(&["materials"])));
+        assert_eq!(run(&s(&["materials"])), 0);
+        let mut settings = Settings::default();
+        use_material(&mut settings, Some("textured CARD stock"), Some("vinyl")).unwrap();
+        assert_eq!((settings.cut.depth, settings.cut.force, settings.cut.passes), (8, 32, 2), "the one named wins");
+        let mut settings = Settings::default();
+        use_material(&mut settings, None, Some("vinyl")).unwrap();
+        assert_eq!((settings.cut.depth, settings.cut.force, settings.cut.passes), (1, 8, 1));
+        let mut settings = Settings::default();
+        use_material(&mut settings, None, Some("a material since forgotten")).unwrap();
+        assert_eq!(settings.cut, crate::cutter::gpgl::CutSettings::default());
+        assert!(use_material(&mut settings, Some("cheese"), None).is_err());
+        assert_eq!(run(&s(&["test-cut", "--material", "felt", "--dry-run"])), 0);
+        assert_eq!(run(&s(&["test-cut", "--material", "cheese", "--dry-run"])), 1);
     }
 
     #[test]
