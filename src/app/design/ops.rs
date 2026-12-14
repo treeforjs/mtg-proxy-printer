@@ -9,7 +9,8 @@ use super::super::doc::Doc;
 use super::Mapping;
 use super::panel::{length, note, row};
 use crate::cutter::gpgl::CutSettings;
-use crate::design::cut::{Piece, Step};
+use crate::cutter::tools::{self, ToolKind};
+use crate::design::cut::Piece;
 use crate::design::ops::{DASHED, MIN_DASH_MM, PERFORATED};
 use crate::design::{Design, Op};
 
@@ -36,7 +37,11 @@ pub(super) fn op_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
         return;
     }
     match first {
-        Op::Score => note(ui, "Scored with a light pass of the blade before anything is cut. Its force is under Folds in the Cut step.", t),
+        Op::Score => note(
+            ui,
+            "Scored before anything is cut, with a light pass of the blade or a scoring stylus in the other tool holder. Its settings are under Folds in the Cut step.",
+            t,
+        ),
         Op::Perforate { cut, gap } => {
             let mut new = (cut, gap);
             row(ui, "Dashes", t, |ui| {
@@ -106,34 +111,81 @@ pub(super) fn draw_piece(painter: &egui::Painter, piece: &Piece, pts: Vec<Pos2>,
     }
 }
 
-/// How pen lines are drawn and folds scored, in the Cut step of a design that has any.
-/// Returns whether a setting changed.
+/// What's in each tool holder, and how pen lines are drawn and folds scored, in the Cut step
+/// of a design that has any. Returns whether a setting changed.
 pub(in crate::app) fn tools_section(ui: &mut Ui, design: &Design, s: &mut CutSettings, t: &Tokens) -> bool {
     let shown: Vec<&crate::design::Shape> = design.shapes.iter().filter(|sh| !sh.hidden).collect();
-    let mut changed = false;
-    if shown.iter().any(|sh| sh.op == Op::Draw) {
+    let draws = shown.iter().any(|sh| sh.op == Op::Draw);
+    let scores = shown.iter().any(|sh| sh.op == Op::Score);
+    if !draws && !scores {
+        return false;
+    }
+    let mut changed = holders_section(ui, design, s, t);
+    if draws {
         changed |= pen_section(ui, &shown, s, t);
     }
-    if !shown.iter().any(|sh| sh.op == Op::Score) {
+    if !scores {
         return changed;
     }
     craft_ui::section(ui, "design_folds", "Folds", true, |ui| {
-        note(ui, "Folds are scored first, with one light pass of the blade: enough to crease the material, not to cut it.", t);
-        changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.score_force).range(1..=33).speed(0.1))).changed();
-        if s.autoblade {
-            changed |= row(ui, "Depth", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.score_depth).range(0..=10).speed(0.05))).changed();
+        if s.tools.other_holder == ToolKind::Stylus {
+            let holder = tools::other_holder(s.tool_holder);
+            note(ui, &format!("Folds are scored first, with the scoring stylus in tool holder {holder}."), t);
+            changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.stylus_force).range(1..=33).speed(0.1))).changed();
+            changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.stylus_speed).range(1..=30).speed(0.1))).changed();
+        } else {
+            note(ui, "Folds are scored first, with one light pass of the blade: enough to crease the material, not to cut it.", t);
+            changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.score_force).range(1..=33).speed(0.1))).changed();
+            if s.autoblade {
+                changed |= row(ui, "Depth", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.score_depth).range(0..=10).speed(0.05))).changed();
+            }
         }
         note(ui, "Try a fold on a spare piece first: it should bend cleanly along the line without coming apart.", t);
     });
     changed
 }
 
-/// The pen's settings, and where it goes.
+/// Which tool goes in which holder: the blade where the Blade settings say, and the pen or the
+/// scoring stylus in the other.
+fn holders_section(ui: &mut Ui, design: &Design, s: &mut CutSettings, t: &Tokens) -> bool {
+    let mut changed = false;
+    craft_ui::section(ui, "design_holders", "Tool holders", true, |ui| {
+        let other = tools::other_holder(s.tool_holder);
+        for holder in [1, 2] {
+            row(ui, &format!("Holder {holder}"), t, |ui| {
+                if holder != other {
+                    ui.label(ToolKind::Blade.label()).on_hover_text("Under Blade above");
+                    return;
+                }
+                egui::ComboBox::from_id_salt("design_other_holder").selected_text(s.tools.other_holder.label()).width(ui.available_width()).show_ui(
+                    ui,
+                    |ui| {
+                        for k in ToolKind::OTHER {
+                            if ui.selectable_label(s.tools.other_holder == k, k.label()).clicked() && s.tools.other_holder != k {
+                                s.tools.other_holder = k;
+                                changed = true;
+                            }
+                        }
+                    },
+                );
+            });
+        }
+        note(ui, "Whatever is in the other holder does its part first, then the blade cuts, all in one job.", t);
+        if let Err(e) = crate::design::cut::job(design, s) {
+            super::super::inspector::warning(ui, &e, t);
+        }
+    });
+    changed
+}
+
+/// The pen's settings.
 fn pen_section(ui: &mut Ui, shown: &[&crate::design::Shape], s: &mut CutSettings, t: &Tokens) -> bool {
     let mut changed = false;
+    if s.tools.other_holder != ToolKind::Pen {
+        return false;
+    }
     craft_ui::section(ui, "design_pen", "Pen", true, |ui| {
-        let holder = Step::Draw.settings(s).tool_holder;
-        note(ui, &format!("Shapes set to Draw are drawn first, with a pen in tool holder {holder}: the one the blade isn't in."), t);
+        note(ui, "Shapes set to Draw are drawn first, before anything is scored or cut.", t);
         changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.pen_force).range(1..=33).speed(0.1))).changed();
         changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.pen_speed).range(1..=30).speed(0.1))).changed();
         let mut colours: Vec<[u8; 3]> = shown.iter().filter(|sh| sh.op == Op::Draw).map(|sh| sh.colour).collect();
@@ -213,6 +265,27 @@ mod tests {
         run(&ctx, &mut app, &mut time, &["cut.design"]);
         let toasts = finish_cutting(&ctx, &mut app, &mut time);
         assert!(toasts.iter().any(|m| m.starts_with("Design cut.")), "{toasts:?}");
+    }
+
+    #[test]
+    fn starting_says_what_goes_in_each_holder() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        app.settings.cut.tools.other_holder = crate::cutter::tools::ToolKind::Stylus;
+        let mut time = 0.0;
+        run(&ctx, &mut app, &mut time, &["design.add_square", "design.add_line"]);
+        set_op(&mut app, Op::Score);
+        run(&ctx, &mut app, &mut time, &["view.fit", "mode.cut", "cut.design"]);
+        let toasts = finish_cutting(&ctx, &mut app, &mut time);
+        assert!(toasts.iter().any(|m| m == "Put the scoring stylus in tool holder 2 and the blade in tool holder 1."), "{toasts:?}");
+        assert!(toasts.iter().any(|m| m.starts_with("Design cut.")), "{toasts:?}");
+        // With a line to draw too, the stylus is in the way: nothing starts.
+        set_op(&mut app, Op::Draw);
+        app.toasts = Default::default();
+        run(&ctx, &mut app, &mut time, &["cut.design"]);
+        let toasts = finish_cutting(&ctx, &mut app, &mut time);
+        assert!(toasts.iter().any(|m| m.starts_with("Shapes are set to Draw with a pen")), "{toasts:?}");
     }
 
     #[test]

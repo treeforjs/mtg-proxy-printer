@@ -56,7 +56,7 @@ impl std::fmt::Display for CutterError {
             CutterError::Cancelled => f.write_str("Cutting cancelled."),
             CutterError::OneHolder(model) => write!(
                 f,
-                "The {model} holds one tool at a time, so it can't draw and cut in one go. Hide the shapes to cut and draw the rest with the pen in, then show them, hide the drawn ones and cut with the blade."
+                "The {model} holds one tool at a time, so it can't swap the pen or stylus for the blade by itself. Do each tool's shapes as a job of their own: hide the others, put the tool in, and start again."
             ),
         }
     }
@@ -386,7 +386,7 @@ pub fn run_stages_pausing<T: Transport>(
     let mut c = Cameo::new(transport);
     let info = c.connect()?;
     progress(Progress::Connected(info));
-    // With one holder, nothing could swap the pen for the blade between stages.
+    // With one holder, nothing could swap the pen or stylus for the blade between stages.
     let model = c.model();
     if !model.two_tool_holders && stages.iter().any(|s| s.tool != stages.first().map_or(s.tool, |f| f.tool)) {
         return Err(CutterError::OneHolder(model.name));
@@ -402,10 +402,8 @@ pub fn run_stages_pausing<T: Transport>(
                 progress(Progress::Stage { step: i + 1, steps: stages.len(), doing: stage.doing.clone() });
             }
             c.send(&gpgl::mat_commands(s.mat, &model))?;
-            c.send(&match stage.tool {
-                tools::ToolKind::Blade => gpgl::tool_commands(&model, s),
-                tools::ToolKind::Pen => gpgl::pen_commands(&model, s),
-            })?;
+            // A stylus has a round point like a pen's, so it's set up as one.
+            c.send(&if stage.tool.is_point() { gpgl::pen_commands(&model, s) } else { gpgl::tool_commands(&model, s) })?;
 
             if let Some(marks) = &job.marks {
                 progress(Progress::Registering);

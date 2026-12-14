@@ -107,6 +107,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   no blade offset. The Hershey fonts come with the app, in the font picker with the
   installed ones: Hershey Sans, Serif and Script, whose letters are single strokes
   for a pen rather than outlines, spaced, lined up and curved like any text.
+- **Both tool holders in one job, in the right order**: the blade in one holder and
+  a pen or a scoring stylus in the other, chosen under **Tool holders** in the Cut
+  step. The pen draws and the stylus scores first, each with its own force and
+  speed, then the blade cuts, without unloading the mat. The Cut step, the toast on
+  starting and `cut` on the command line say what to put in each holder. A cutter
+  with one holder is stopped before it starts rather than cutting with the wrong
+  tool.
 
 ### Cards
 

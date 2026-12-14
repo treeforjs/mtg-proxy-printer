@@ -1636,6 +1636,13 @@ impl App {
         };
         // Foil card stock for stickers has no marks: pressed and cut from the mat's corner.
         let foil = self.doc().and_then(|d| d.project.texture.as_ref()).map(|t| t.foil).unwrap_or_default();
+        // A pen or stylus and the blade: which goes where, before the cutter starts.
+        if kind == CutKind::Design {
+            let stages = self.design_jobs().and_then(Result::ok).map(|(_, s, _)| s).unwrap_or_default();
+            if let Some(put) = cutter::tools::put_in(&stages) {
+                self.toasts.push(Toast::info(put));
+            }
+        }
         let dry = self.dry_run;
         let what = match (kind, sheet) {
             (CutKind::Test, _) => "the test card".to_owned(),

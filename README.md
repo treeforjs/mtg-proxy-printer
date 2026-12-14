@@ -833,10 +833,10 @@ last. Overlapping stickers each get their own border; flatten them first to make
 one sticker of them.
 
 **Folds** are scored before anything is cut, because pieces cut free can shift on
-the mat: one light pass of the blade, enough to crease card without cutting it. Its
-force and AutoBlade depth are under **Folds** in the Cut step; try a fold on a spare
-piece first. Each step is set up and sent on its own, one after the other, without
-unloading the mat.
+the mat: one light pass of the blade, enough to crease card without cutting it, or
+a scoring stylus (see Tool holders below). Its force and AutoBlade depth are under
+**Folds** in the Cut step; try a fold on a spare piece first. Each step is set up
+and sent on its own, one after the other, without unloading the mat.
 
 **Drawing.** Shapes set to **Draw with a pen** are drawn first, before anything is
 scored or cut, so nothing has shifted and the pen doesn't skip over a crease. Put a
@@ -844,8 +844,22 @@ Silhouette sketch pen (or a pen in an adapter) in the tool holder the blade isn'
 in: holder 2 when the blade is in 1. The pen has its own force and speed, under
 **Pen** in the Cut step, and is set up without the blade's offset or sharpened
 corners. Every drawn shape is drawn with the one pen, whatever its colour; for more
-colours, hide the rest and draw a colour at a time. A cutter with one tool holder
-can't swap the pen for the blade by itself, so draw and cut as two jobs.
+colours, hide the rest and draw a colour at a time.
+
+**Tool holders.** The blade goes in one holder (holder 1, unless you choose 2 under
+Blade) and a pen or a scoring stylus in the other, chosen under **Tool holders** in
+the Cut step. The job uses both in one go, in the right order: whatever is in the
+other holder does its part first (the pen draws, or the stylus scores the folds,
+each with its own force and speed), then the blade cuts. With the pen in, folds are
+scored with the blade; with the stylus in, shapes can't be drawn, and the Cut step
+says so. The Cut step tells you what to put in each holder ("Put the pen in tool
+holder 2 and the blade in tool holder 1."), and so does the app when it starts and
+`cut` on the command line. The Cameo has no command to swap tools in the middle of
+a job, so each tool's part is sent as a job of its own, back to back without
+unloading the mat, as inkscape-silhouette's Multiple Actions does. A cutter with one
+tool holder (the Portraits) can't swap the pen for the blade by itself, so a job
+that needs both is stopped before it starts: do each tool's shapes on their own,
+hiding the rest.
 
 ## Command line
 
@@ -926,7 +940,8 @@ magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
                                     or where it printed when it has printed
                                     shapes; one cut in tiles a tile at a time
                                     (the first with something on it, unless
-                                    --tile says)
+                                    --tile says). It says first what goes in
+                                    each tool holder
 magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
                                     Cut a drawing's outlines: an SVG where its
                                     page puts them, a DXF in the middle of the mat

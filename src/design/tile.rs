@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use super::cut::{self, Piece};
 use super::geom::{self, Bounds, Point, Poly};
 use super::{Design, Kind, Op, Shape};
+use crate::cutter::Stage;
 use crate::cutter::gpgl::CutSettings;
-use crate::cutter::{CutJob, Stage};
 
 /// How far tiles reach over each other when nothing else is chosen, in millimetres.
 pub const DEFAULT_OVERLAP_MM: f64 = 10.0;
@@ -548,15 +548,12 @@ pub fn job(design: &Design, settings: &CutSettings, number: usize) -> Result<Vec
     }
     let mut blade = settings.clone();
     blade.mat = design.mat;
-    Ok(cut::Step::ALL
+    let steps = cut::Step::ALL
         .into_iter()
-        .filter_map(|step| {
-            let mine: Vec<Piece> = pieces.iter().filter(|p| cut::Step::of(p.op) == Some(step)).cloned().collect();
-            let settings = step.settings(&blade);
-            let paths = cut::paths(&mine, settings.overcut_mm, settings.passes);
-            (!mine.is_empty()).then(|| Stage { job: CutJob { paths, marks: None, settings }, doing: step.doing().to_owned(), tool: step.tool() })
-        })
-        .collect())
+        .map(|step| (step, pieces.iter().filter(|p| cut::Step::of(p.op) == Some(step)).cloned().collect::<Vec<_>>()))
+        .filter(|(_, mine)| !mine.is_empty())
+        .collect();
+    cut::stages(steps, &blade)
 }
 
 /// The job for the command line's `cut`: tile `asked`, or else the first with something to

@@ -98,7 +98,8 @@ Usage:
                                       Cut a design, from the mat's top-left corner, or
                                       where it printed when it has printed shapes; one
                                       cut in tiles a tile at a time (the first with
-                                      something on it, unless --tile says)
+                                      something on it, unless --tile says). It says
+                                      first what goes in each tool holder
   magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
                                       Cut a drawing's outlines: an SVG where its page
                                       puts them (in the middle when they're off the mat),
@@ -418,6 +419,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                         println!("Wrote {svg}");
                     }
                     eprintln!("{said}");
+                    if let Some(put) = cutter::tools::put_in(&stages) {
+                        eprintln!("{put}");
+                    }
                     return run_on_cutter(&stages, a.flag("--dry-run"), None, false);
                 }
                 if a.value("--tile").is_some() {
@@ -454,6 +458,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 }
                 if crate::design::mirror::cut_mirrored(design) {
                     eprintln!("Mirrored across the material, as the design is set to be.");
+                }
+                if let Some(put) = cutter::tools::put_in(&stages) {
+                    eprintln!("{put}");
                 }
                 return run_on_cutter(&stages, a.flag("--dry-run"), None, a.flag("--pause"));
             }

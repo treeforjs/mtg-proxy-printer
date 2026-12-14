@@ -241,17 +241,22 @@ impl App {
         let passes = self.settings.cut.passes.max(1);
         let cutting = self.cutting();
         craft_ui::section(ui, "design_cut", "The design", true, |ui| {
-            match crate::design::print::check_cut(&design, &layout) {
+            let job =
+                crate::design::print::check_cut(&design, &layout).and_then(|()| crate::design::sticker::jobs(&design, &layout, &self.settings.cut));
+            match job {
                 Err(e) => super::super::inspector::warning(ui, &e, t),
-                Ok(()) => {
+                Ok(stages) => {
                     let shown = crate::design::sticker::as_cut(&design, &layout);
                     let cuts = crate::design::cut::steps(&shown).iter().any(|(s, _)| *s == crate::design::cut::Step::Cut);
                     // As far as the tools go along the material: perforations only their dashes.
-                    let stages = crate::design::sticker::jobs(&design, &layout, &self.settings.cut).unwrap_or_default();
                     let length: f64 = stages.iter().map(|s| crate::cutpaths::paths_length(&s.job.paths)).sum();
                     let times = if passes == 1 || !cuts { String::new() } else { format!(", each {passes} times") };
                     let what = crate::design::cut::describe(&shown);
                     note(ui, &format!("{what}{times}, {} in all.", crate::design::distance_text(length, design.inches)), t);
+                    // What goes in which holder, to set up before starting.
+                    if let Some(put) = crate::cutter::tools::put_in(&stages) {
+                        note(ui, &put, t);
+                    }
                     let (w, h) = design.mat_size();
                     let mat = format!("{} × {}", crate::design::length_text(w, design.inches), crate::design::length_text(h, design.inches));
                     let place = if printed {
