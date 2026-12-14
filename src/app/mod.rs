@@ -166,6 +166,8 @@ enum CutKind {
     Test,
     /// The reference card of the colour chart, found by the chart's registration marks.
     Reference,
+    /// The active design, measured from the mat's corner.
+    Design,
 }
 
 /// Open the window. Returns the process exit code.
@@ -594,6 +596,7 @@ impl App {
             "file.combine" => self.docs.iter().filter(|d| !d.project.is_design()).count() >= 2,
             "cards.forget_collection" => self.collection.is_some(),
             "cut.sheet" => has_cards && !self.cutting(),
+            "cut.design" => self.designing() && !self.cutting(),
             "cut.test" | "cut.calibration_cut" => !self.cutting(),
             "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
             "cards.make_card" => has_doc,
@@ -886,6 +889,7 @@ impl App {
             "print.refresh" => self.refresh_printers(ctx),
             "print.refresh_info" => self.refresh_printer_info(ctx),
             "cut.sheet" => self.cut(ctx, CutKind::Sheet),
+            "cut.design" => self.cut(ctx, CutKind::Design),
             "cut.calibration_cut" => self.cut(ctx, CutKind::Calibration),
             "cut.test" => self.cut(ctx, CutKind::Test),
             "cards.add_tokens" => self.add_tokens(ctx, false),
@@ -1547,11 +1551,18 @@ impl App {
                     Err(e) => return self.toasts.push(Toast::error(e.to_string())),
                 }
             }
+            CutKind::Design => {
+                let Some((d, design)) = self.doc().and_then(|d| Some((d, d.design()?))) else { return };
+                match crate::design::cut::job(design, &self.settings.cut) {
+                    Ok(j) => (d.id, None, j),
+                    Err(e) => return self.toasts.push(Toast::error(e)),
+                }
+            }
         };
         let dry = self.dry_run;
-        let test = kind == CutKind::Test;
         let what = match (kind, sheet) {
             (CutKind::Test, _) => "the test card".to_owned(),
+            (CutKind::Design, _) => "the design".to_owned(),
             (CutKind::Reference, _) => "the reference card".to_owned(),
             (_, Some(s)) => format!("sheet {}", s + 1),
             (_, None) => "the calibration sheet".to_owned(),
@@ -1560,8 +1571,18 @@ impl App {
             let report = |p: Progress| match p {
                 Progress::Connected(info) => r.send(Msg::CutterConnected(info)),
                 Progress::LoadMedia => {
-                    r.progress(if test { "Load the mat with a blank sheet" } else { "Load the mat with the printed sheet" }, None);
-                    r.send(Msg::LoadMedia { blank: test });
+                    let (status, toast) = match kind {
+                        CutKind::Test => (
+                            "Load the mat with a blank sheet",
+                            "Load the mat with blank paper or card stock in the top-left corner, against the guide. Nothing needs to be printed on it.",
+                        ),
+                        CutKind::Design => {
+                            ("Load the mat with the material", "Load the mat with the material in its top-left corner, against the guide.")
+                        }
+                        _ => ("Load the mat with the printed sheet", "Load the mat with the printed sheet: top-left corner against the guide."),
+                    };
+                    r.progress(status, None);
+                    r.send(Msg::LoadMedia(toast));
                 }
                 Progress::Registering => r.progress("Reading the registration marks", None),
                 Progress::Cutting(done, total) => r.progress(format!("Cutting {what}"), Some(done as f32 / total.max(1) as f32)),
@@ -1577,6 +1598,7 @@ impl App {
             result.map_err(|e| e.to_string())?;
             r.send(match kind {
                 CutKind::Test => Msg::TestCut,
+                CutKind::Design => Msg::Saved { message: "Design cut. Unload the mat and peel the pieces off.".into() },
                 CutKind::Reference => {
                     Msg::Saved { message: "Reference card cut out. Lay it on the scanner glass with your real cards, a little apart.".into() }
                 }
@@ -1721,12 +1743,7 @@ impl App {
                     });
                 }
                 Msg::CutterConnected(info) => self.cutter_info = Some(info),
-                Msg::LoadMedia { blank: false } => {
-                    self.toasts.push(Toast::info("Load the mat with the printed sheet: top-left corner against the guide."))
-                }
-                Msg::LoadMedia { blank: true } => self.toasts.push(Toast::info(
-                    "Load the mat with blank paper or card stock in the top-left corner, against the guide. Nothing needs to be printed on it.",
-                )),
+                Msg::LoadMedia(text) => self.toasts.push(Toast::info(text)),
                 Msg::TestCut => {
                     self.setup_done(now, |s| &mut s.test_cut);
                     self.toasts.push(Toast::success(
@@ -1994,7 +2011,7 @@ impl App {
 
     /// The steps the active project has: a design is made, then cut.
     fn modes(&self) -> Vec<Mode> {
-        if self.designing() { vec![Mode::Cards] } else { Mode::ALL.to_vec() }
+        if self.designing() { vec![Mode::Cards, Mode::Cut] } else { Mode::ALL.to_vec() }
     }
 
     /// The step's main action (right of the top bar), and one secondary beside it.
@@ -2004,7 +2021,17 @@ impl App {
         }
         let Some(d) = self.doc() else { return };
         if d.project.is_design() {
-            return; // the rail and the inspector carry a design's actions
+            // The rail and the inspector carry a design's other actions.
+            if self.mode == Mode::Cut {
+                if self.cutting() {
+                    if craft_ui::button_with_icon(ui, Some("x"), "Stop cutting", Variant::Secondary).clicked() {
+                        self.pending.push("cut.stop".into());
+                    }
+                } else if craft_ui::button_with_icon(ui, Some("scissors"), "Cut the design", Variant::Primary).clicked() {
+                    self.pending.push("cut.design".into());
+                }
+            }
+            return;
         }
         let has_cards = !d.project.cards.is_empty() && d.layout.is_ok();
         let sheets = d.sheets();
@@ -2221,7 +2248,8 @@ impl App {
             let cut = self.settings.cut.clone();
             let actions = match self.docs.get_mut(self.active) {
                 Some(doc) if doc.project.is_design() => {
-                    let commands = ui.scope_builder(UiBuilder::new().max_rect(canvas_rect), |ui| design::show(ui, doc, &t)).inner;
+                    let cut_step = mode == Mode::Cut;
+                    let commands = ui.scope_builder(UiBuilder::new().max_rect(canvas_rect), |ui| design::show(ui, doc, cut_step, &t)).inner;
                     self.pending.extend(commands);
                     Vec::new()
                 }

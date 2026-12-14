@@ -39,7 +39,7 @@ Ticked off as each one is done:
 - [ ] Perforated and dashed cuts
 - [ ] Both tool holders in one job, in the right order
 - [ ] The Kraft and rotary blades, the punch tool (rhinestone templates) and the Heat Pen
-- [ ] Inner cuts before outer ones
+- [x] Inner cuts before outer ones
 
 ### Materials and cutting
 

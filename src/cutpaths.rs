@@ -60,7 +60,7 @@ fn dedupe(pts: Path) -> Path {
 }
 
 /// Points following `path` from its start for `distance` mm (start point excluded).
-fn walk(path: &[Point], distance: f64) -> Path {
+pub fn walk(path: &[Point], distance: f64) -> Path {
     let mut out = Vec::new();
     let mut remaining = distance;
     for pair in path.windows(2) {

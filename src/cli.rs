@@ -87,6 +87,8 @@ Usage:
                                       --even-any
   magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                       Cut one printed sheet (sheets count from 1)
+  magiccraft cut DESIGN.mcdesign [--dry-run] [--svg OUT.svg]
+                                      Cut a design, from the mat's top-left corner
   magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
                                       Cut one card outline on blank paper, to try the
                                       cutter and blade before anything is printed
@@ -363,8 +365,23 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let a = Args::parse(&rest, &["--sheet", "--svg"]);
             a.unknown_flags(&["--dry-run"])?;
             let p = Project::load(Path::new(a.arg(0, "the project")?)).map_err(|e| e.to_string())?;
-            let sheet = sheet_number(a.value("--sheet").unwrap_or("1"))?;
             let settings = Settings::load();
+            if let Some(design) = &p.design {
+                let job = crate::design::cut::job(design, &settings.cut)?;
+                if let Some(svg) = a.value("--svg") {
+                    let (w, h) = design.mat_size();
+                    std::fs::write(svg, cutpaths::paths_to_svg(&job.paths, w, h, None)).map_err(|e| e.to_string())?;
+                    println!("Wrote {svg}");
+                }
+                let n = crate::design::cut::pieces(design).len();
+                eprintln!(
+                    "Cutting {} on the {}, from its top-left corner.",
+                    if n == 1 { "1 outline".to_owned() } else { format!("{n} outlines") },
+                    design.mat.label()
+                );
+                return cut(&job, a.flag("--dry-run"));
+            }
+            let sheet = sheet_number(a.value("--sheet").unwrap_or("1"))?;
             let job = p.cut_job(sheet, &settings.cut).map_err(|e| e.to_string())?;
             if let Some(svg) = a.value("--svg") {
                 let l = p.layout().map_err(|e| e.to_string())?;
@@ -942,7 +959,7 @@ fn cut(job: &CutJob, dry_run: bool) -> Result<(), String> {
             eprintln!("Connected to {} ({}), firmware {}. {}", i.model, i.connection, i.firmware, i.tools);
         }
         Progress::LoadMedia if blank => {
-            eprintln!("Load the mat with blank paper or card stock in the top-left corner (nothing needs to be printed).")
+            eprintln!("Load the mat with the material in the top-left corner: blank paper, card stock or vinyl (nothing needs to be printed).")
         }
         Progress::LoadMedia => eprintln!("Load the mat with the printed sheet (top-left corner first)."),
         Progress::Registering => eprintln!("Reading the registration marks..."),
@@ -1192,6 +1209,28 @@ mod tests {
         assert_eq!(run(&s(&["test-cut", "--card", "poker", "--dry-run"])), 0);
         assert_eq!(run(&s(&["test-cut", "--card", "tarot", "--dry-run"])), 1);
         assert_eq!(run(&s(&["test-cut", "--dry-run", "--force"])), 1);
+    }
+
+    #[test]
+    fn a_design_cuts_from_the_command_line() {
+        let dir = std::env::temp_dir().join(format!("cli-design-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Project::new_design();
+        if let Some(d) = &mut p.design {
+            d.add(crate::design::Shape::new(crate::design::Basic::Heart.kind(), (60.0, 60.0)));
+        }
+        let file = dir.join("heart.mcdesign");
+        p.save(&file).unwrap();
+        let svg = dir.join("heart.svg");
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run", "--svg", svg.to_str().unwrap()])), 0);
+        assert!(std::fs::read_to_string(&svg).unwrap().contains("<path d=\"M"));
+        // Off the mat: refused.
+        if let Some(d) = &mut p.design {
+            d.shapes[0].x = 500.0;
+        }
+        p.save(&file).unwrap();
+        assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run"])), 1);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

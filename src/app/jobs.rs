@@ -140,10 +140,8 @@ pub enum Msg {
         sheets: std::ops::Range<usize>,
     },
     CutterConnected(CutterInfo),
-    /// The cutter wants the mat. `blank` for a test cut, which needs nothing printed.
-    LoadMedia {
-        blank: bool,
-    },
+    /// The cutter wants the mat: what to say about loading it.
+    LoadMedia(&'static str),
     SheetCut {
         doc: u64,
         sheet: Option<usize>,

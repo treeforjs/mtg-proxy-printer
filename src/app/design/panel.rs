@@ -158,6 +158,49 @@ impl App {
         true
     }
 
+    /// What cutting the design will do, at the top of the Cut panel.
+    pub(in crate::app) fn design_cut_section(&mut self, ui: &mut Ui, t: &Tokens) {
+        let Some(design) = self.doc().and_then(Doc::design).cloned() else { return };
+        let passes = self.settings.cut.passes.max(1);
+        let cutting = self.cutting();
+        craft_ui::section(ui, "design_cut", "The design", true, |ui| {
+            match crate::design::cut::check(&design) {
+                Err(e) => super::super::inspector::warning(ui, &e, t),
+                Ok(()) => {
+                    let pieces = crate::design::cut::pieces(&design);
+                    let polys: Vec<_> = pieces.iter().map(|p| p.poly.clone()).collect();
+                    let length: f64 = polys.iter().map(crate::design::geom::Poly::length).sum();
+                    let cuts = if pieces.len() == 1 { "1 cut".to_owned() } else { format!("{} cuts", pieces.len()) };
+                    let times = if passes == 1 { String::new() } else { format!(", each {passes} times") };
+                    note(ui, &format!("{cuts}{times}, {} in all.", crate::design::distance_text(length * f64::from(passes), design.inches)), t);
+                    let (w, h) = design.mat_size();
+                    let mat = format!("{} × {}", crate::design::length_text(w, design.inches), crate::design::length_text(h, design.inches));
+                    note(
+                        ui,
+                        &format!(
+                            "On the {mat} mat, measured from its top-left corner. Cuts inside a shape go before the shape itself, so nothing comes loose early."
+                        ),
+                        t,
+                    );
+                    let off = crate::design::cut::off_material(&design);
+                    if !off.is_empty() {
+                        let names: Vec<String> = off.iter().filter_map(|id| design.get(*id).map(|s| s.name.clone())).collect();
+                        super::super::inspector::warning(
+                            ui,
+                            &format!("Past the edge of the material: {}. It's on the mat, so the blade will cut there.", names.join(", ")),
+                            t,
+                        );
+                    }
+                }
+            }
+            ui.add_enabled_ui(!cutting, |ui| {
+                if craft_ui::button_with_icon(ui, Some("scissors"), "Cut the design", Variant::Primary).clicked() {
+                    self.pending.push("cut.design".into());
+                }
+            });
+        });
+    }
+
     /// The inspector for a design: the selection's properties, then the layers, then the mat.
     pub(in crate::app) fn design_panel(&mut self, ui: &mut Ui, t: &Tokens) {
         let now = ui.input(|i| i.time);

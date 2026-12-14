@@ -2,6 +2,7 @@
 //! A design is part of a project, so it saves, undoes and comes back after a crash the same
 //! way the cards do.
 
+pub mod cut;
 pub mod geom;
 pub mod render;
 
@@ -723,6 +724,11 @@ pub fn length_text(mm: f64, inches: bool) -> String {
     if inches { format!("{} in", geom::short(mm / MM_PER_INCH)) } else { format!("{} mm", geom::short(mm)) }
 }
 
+/// A distance travelled: millimetres, or metres once it's long; inches stay inches.
+pub fn distance_text(mm: f64, inches: bool) -> String {
+    if !inches && mm >= 1000.0 { format!("{:.2} m", mm / 1000.0) } else { length_text(mm, inches) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -888,5 +894,6 @@ mod tests {
     fn lengths_read_in_either_unit() {
         assert_eq!(length_text(25.4, true), "1 in");
         assert_eq!(length_text(12.345, false), "12.35 mm");
+        assert_eq!(distance_text(2967.95, false), "2.97 m");
     }
 }

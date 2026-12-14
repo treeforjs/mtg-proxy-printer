@@ -186,6 +186,7 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("print.back_test_back", "Print back alignment test: back", "Print › Card backs", Some("printer")), "duplex offset nudge line up"),
     kw(cmd("print.back_test_pdf", "Save back alignment test as PDF", "Print › Card backs", Some("ruler")), "duplex offset nudge line up"),
     kw(cmd("cut.sheet", "Cut sheet", "Cut", Some("scissors")), "cameo silhouette"),
+    kw(cmd("cut.design", "Cut the design", "Cut", Some("scissors")), "cameo silhouette shapes vinyl"),
     cmd("cut.stop", "Stop cutting", "Cut", Some("x")),
     kw(cmd("cut.test", "Test cut on blank paper", "Cut", Some("scissors")), "cameo silhouette try blade force check"),
     kw(cmd("cut.refresh", "Look for the cutter again", "Cut", Some("rotate-cw")), "usb cameo connect"),

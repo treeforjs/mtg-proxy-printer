@@ -221,14 +221,18 @@ fn ruler_step(zoom: f32, inches: bool) -> (f64, u32) {
 pub type Commands = Vec<String>;
 
 /// Draw the design canvas and handle the mouse and keys on it. Returns commands to run.
-pub fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) -> Commands {
+/// In the Cut step it shows what will be cut, in the order it's cut, and changes nothing.
+pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands {
     let mut commands = Vec::new();
     let full = ui.max_rect();
     ui.painter().rect_filled(full, 0.0, t.bg);
-    let rail = Rect::from_min_max(full.min, pos2(full.left() + RAIL_W, full.bottom()));
+    let rail_w = if cut_step { 0.0 } else { RAIL_W };
+    let rail = Rect::from_min_max(full.min, pos2(full.left() + rail_w, full.bottom()));
     let area = Rect::from_min_max(pos2(rail.right(), full.top()), full.max);
     let draw = Rect::from_min_max(area.min + vec2(RULER, RULER), area.max);
-    tool_rail(ui, rail, t, &mut commands);
+    if !cut_step {
+        tool_rail(ui, rail, t, &mut commands);
+    }
 
     let Some(design) = doc.project.design.clone() else { return commands };
     doc.view.selection.retain(|id| design.get(*id).is_some_and(|s| !s.hidden));
@@ -245,8 +249,13 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) -> Commands {
     doc.view.origin = m.origin;
     let slop = f64::from(4.0 / m.zoom);
 
-    pointer(ui, doc, &design, &resp, m, slop);
-    keys(ui, doc, &design);
+    if cut_step {
+        doc.view.drag = None;
+        doc.view.preview = None;
+    } else {
+        pointer(ui, doc, &design, &resp, m, slop);
+        keys(ui, doc, &design);
+    }
 
     // The mat, its grid and the material on it.
     let painter = ui.painter().with_clip_rect(draw);
@@ -261,7 +270,13 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) -> Commands {
     let shown = doc.view.preview.clone().unwrap_or_else(|| design.clone());
     shapes_texture(ui, doc, draw, &shown);
     if let Some((_, tex)) = &doc.view.texture {
-        painter.image(tex.id(), draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        let tint = if cut_step { Color32::from_white_alpha(70) } else { Color32::WHITE };
+        painter.image(tex.id(), draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
+    }
+    if cut_step {
+        cut_order(&painter, &design, m, t);
+        rulers(ui, area, draw, m, &design, t);
+        return commands;
     }
     overlay(ui, &painter, doc, &shown, &resp, m, t);
 
@@ -725,6 +740,31 @@ fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, resp: &
     }
 }
 
+/// What the blade will do: each cut in the accent colour with its number in the order, and
+/// the moves between them dashed.
+fn cut_order(painter: &egui::Painter, design: &Design, m: Mapping, t: &Tokens) {
+    let pieces = crate::design::cut::order(crate::design::cut::pieces(design));
+    let mut at = m.pos((0.0, 0.0));
+    let travel = Stroke::new(1.0, t.text_muted.gamma_multiply(0.6));
+    let numbered = pieces.len() <= 99;
+    for (i, piece) in pieces.iter().enumerate() {
+        let pts: Vec<Pos2> = piece.poly.cut_points().iter().map(|&q| m.pos(q)).collect();
+        let Some(&start) = pts.first() else { continue };
+        painter.extend(egui::Shape::dashed_line(&[at, start], travel, 4.0, 4.0));
+        painter.add(egui::Shape::line(pts.clone(), Stroke::new(1.5, t.accent)));
+        painter.circle_filled(start, 3.0, t.accent);
+        if numbered {
+            let label = format!("{}", i + 1);
+            let font = craft_ui::fonts::regular(type_size::CAPTION);
+            let galley = painter.layout_no_wrap(label, font, t.text_on_accent);
+            let r = Rect::from_center_size(start + vec2(0.0, -11.0), galley.size() + vec2(8.0, 2.0));
+            painter.rect_filled(r, CornerRadius::same(7), t.accent);
+            painter.galley(r.center() - galley.size() / 2.0, galley, t.text_on_accent);
+        }
+        at = *pts.last().unwrap_or(&start);
+    }
+}
+
 fn cursor_for((hx, hy): (i8, i8), rotation: f64) -> egui::CursorIcon {
     use egui::CursorIcon::*;
     if hy == -2 {
@@ -918,6 +958,7 @@ fn action_bar(ui: &mut Ui, doc: &Doc, design: &Design, f: &Frame, m: Mapping, bo
 #[cfg(test)]
 mod tests {
     use super::super::App;
+    use super::super::commands::Mode;
     use super::*;
     use crate::design::Kind;
     use craft_ui::Appearance;
@@ -967,6 +1008,14 @@ mod tests {
                 }
                 run(&ctx, &mut app, size, &mut time, &["app.settings"]);
                 assert!(design(&app).shapes.len() >= Basic::ALL.len());
+                // The Cut step: the order shapes are cut in, and what stands in the way.
+                app.settings_open = false;
+                run(&ctx, &mut app, size, &mut time, &["mode.cut", "view.zoom_in"]);
+                assert_eq!(app.mode, Mode::Cut);
+                if let Some(d) = app.doc_mut() {
+                    d.edit_design("", 0.0, |d| d.shapes.iter_mut().for_each(|s| s.hidden = true));
+                }
+                run(&ctx, &mut app, size, &mut time, &["mode.cards"]);
             }
         }
     }
@@ -997,6 +1046,31 @@ mod tests {
         assert_eq!(back.design.as_ref().map(|d| d.shapes.len()), Some(2));
         assert_eq!(back.extension(), crate::design::EXTENSION);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_design_cuts_in_a_dry_run() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["design.add_star", "design.add_circle", "mode.cut"]);
+        assert!(app.command_enabled("cut.design") && !app.command_enabled("cut.sheet"));
+        run(&ctx, &mut app, size, &mut time, &["cut.design"]);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.cutting() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+        }
+        let toasts: Vec<String> = app.toasts.items().iter().map(|t| t.message.clone()).collect();
+        assert!(toasts.iter().any(|m| m.starts_with("Design cut.")), "{toasts:?}");
+        // Off the mat, it isn't cut at all.
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| d.shapes.iter_mut().for_each(|s| s.x = -100.0));
+        }
+        run(&ctx, &mut app, size, &mut time, &["cut.design"]);
+        assert!(!app.cutting());
+        assert!(app.toasts.items().iter().any(|t| t.message.contains("partly off the mat")));
     }
 
     #[test]

@@ -16,6 +16,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   select, hide and lock shapes. The mat is 12 × 12 or 12 × 24 in, with the material
   on it sized as you like, measured in millimetres or inches. Designs save as
   `.mcdesign` files, with undo and crash recovery like any project.
+- **Cut the design** from its Cut step. The mat shows each cut in the order it's
+  made, numbered, with the moves between them dashed. Cuts inside a shape go before
+  the shape itself, so a piece never comes loose before its holes are cut; then the
+  nearest cut is next, and lines are cut from their nearer end. A shape off the mat
+  is caught before anything is sent, and one past the edge of the material is
+  pointed out. On the command line: `cut DESIGN.mcdesign`.
 
 ## 0.2.0 (2026-12-13)
 

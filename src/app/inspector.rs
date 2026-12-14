@@ -1091,6 +1091,10 @@ impl App {
         craft_ui::panel_header(ui, "Cut");
         let mut changed = false;
         let mut refresh = false;
+        let designing = self.designing();
+        if designing {
+            self.design_cut_section(ui, t);
+        }
         craft_ui::section(ui, "cutter", "Cutter", true, |ui| {
             match (&self.cutters, &self.cutter_info) {
                 _ if self.dry_run => status_line(ui, "info", t.accent, "Dry run: cuts are simulated and nothing is sent to a cutter.", t),
@@ -1155,66 +1159,73 @@ impl App {
                     changed = true;
                 }
             });
-            row(ui, "Mat", t, |ui| {
-                let mut i = Mat::ALL.iter().position(|m| *m == s.mat).unwrap_or(0);
-                if craft_ui::segmented(ui, &mut i, &["12 × 12", "12 × 24", "None"]).changed() {
-                    s.mat = Mat::ALL.get(i).copied().unwrap_or_default();
-                    changed = true;
-                }
-            });
+            if !designing {
+                row(ui, "Mat", t, |ui| {
+                    let mut i = Mat::ALL.iter().position(|m| *m == s.mat).unwrap_or(0);
+                    if craft_ui::segmented(ui, &mut i, &["12 × 12", "12 × 24", "None"]).changed() {
+                        s.mat = Mat::ALL.get(i).copied().unwrap_or_default();
+                        changed = true;
+                    }
+                });
+            }
             note(ui, "Test on a spare sheet first. Card stock usually needs more force and two passes.", t);
         });
-        craft_ui::section(ui, "calibration", "Calibration", true, |ui| {
-            note(ui, "Moves every cut to match where your printer puts the marks.", t);
-            changed |=
-                row(ui, "Across", t, |ui| ui.add(mm(&mut s.offset_x_mm, -5.0..=5.0, 0.01))).on_hover_text("Positive moves cuts right.").changed();
-            changed |= row(ui, "Down", t, |ui| ui.add(mm(&mut s.offset_y_mm, -5.0..=5.0, 0.01))).on_hover_text("Positive moves cuts down.").changed();
-            let correction = s.correction();
-            if correction.has_stretch() {
-                let stretch = Correction { dx: 0.0, dy: 0.0, ..correction };
-                note(ui, &format!("Also corrects for the sheet feed: {}.", calibration::describe(&stretch)), t);
-            }
-            if correction != Correction::default() && craft_ui::button(ui, "Reset calibration", Variant::Ghost).clicked() {
-                self.pending.push("cut.reset_calibration".into());
-            }
-            ui.add_space(space::XS);
-            note(ui, "To measure, print the calibration sheet and cut it. At each numbered target, read the tick each slit crosses.", t);
-            // The icon button is taller than the buttons: centre them all on one line.
-            let row_size = egui::vec2(ui.available_width(), t.density.tool_size());
-            ui.allocate_ui_with_layout(row_size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                if craft_ui::button_with_icon(ui, Some("printer"), "Print", Variant::Secondary).on_hover_text("Print calibration sheet").clicked() {
-                    self.pending.push("cut.calibration_print".into());
+        // A design is cut from the mat's corner, with no marks to line up with.
+        if !designing {
+            craft_ui::section(ui, "calibration", "Calibration", true, |ui| {
+                note(ui, "Moves every cut to match where your printer puts the marks.", t);
+                changed |=
+                    row(ui, "Across", t, |ui| ui.add(mm(&mut s.offset_x_mm, -5.0..=5.0, 0.01))).on_hover_text("Positive moves cuts right.").changed();
+                changed |=
+                    row(ui, "Down", t, |ui| ui.add(mm(&mut s.offset_y_mm, -5.0..=5.0, 0.01))).on_hover_text("Positive moves cuts down.").changed();
+                let correction = s.correction();
+                if correction.has_stretch() {
+                    let stretch = Correction { dx: 0.0, dy: 0.0, ..correction };
+                    note(ui, &format!("Also corrects for the sheet feed: {}.", calibration::describe(&stretch)), t);
                 }
-                if craft_ui::button_with_icon(ui, Some("scissors"), "Cut", Variant::Secondary).on_hover_text("Cut calibration sheet").clicked() {
-                    self.pending.push("cut.calibration_cut".into());
+                if correction != Correction::default() && craft_ui::button(ui, "Reset calibration", Variant::Ghost).clicked() {
+                    self.pending.push("cut.reset_calibration".into());
                 }
-                if craft_ui::icon_button(ui, "file-down", &Tip::new("Save calibration sheet as PDF"), false).clicked() {
-                    self.pending.push("cut.calibration_pdf".into());
-                }
-            });
-            let columns = [("X, mm", "Positive: the slit crossed right of zero."), ("Y, mm", "Positive: the slit crossed below zero.")];
-            readings_table(ui, "calibration_readings", &calibration::TARGET_NAMES, &mut self.readings, columns, t);
-            ui.add_enabled_ui(self.readings.iter().any(|r| *r != (0.0, 0.0)), |ui| {
-                if craft_ui::button(ui, "Apply readings", Variant::Secondary).clicked() {
-                    self.pending.push("cut.apply_readings".into());
-                }
-            });
-            if let Some(fit) = &self.last_fit {
-                let left = fit.leftover_mm;
-                if left > bleed {
-                    warning(
-                        ui,
-                        &format!(
-                            "The targets disagree by up to {left:.2} mm that no correction explains, more than the {bleed:.2} mm bleed. \
+                ui.add_space(space::XS);
+                note(ui, "To measure, print the calibration sheet and cut it. At each numbered target, read the tick each slit crosses.", t);
+                // The icon button is taller than the buttons: centre them all on one line.
+                let row_size = egui::vec2(ui.available_width(), t.density.tool_size());
+                ui.allocate_ui_with_layout(row_size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if craft_ui::button_with_icon(ui, Some("printer"), "Print", Variant::Secondary).on_hover_text("Print calibration sheet").clicked()
+                    {
+                        self.pending.push("cut.calibration_print".into());
+                    }
+                    if craft_ui::button_with_icon(ui, Some("scissors"), "Cut", Variant::Secondary).on_hover_text("Cut calibration sheet").clicked() {
+                        self.pending.push("cut.calibration_cut".into());
+                    }
+                    if craft_ui::icon_button(ui, "file-down", &Tip::new("Save calibration sheet as PDF"), false).clicked() {
+                        self.pending.push("cut.calibration_pdf".into());
+                    }
+                });
+                let columns = [("X, mm", "Positive: the slit crossed right of zero."), ("Y, mm", "Positive: the slit crossed below zero.")];
+                readings_table(ui, "calibration_readings", &calibration::TARGET_NAMES, &mut self.readings, columns, t);
+                ui.add_enabled_ui(self.readings.iter().any(|r| *r != (0.0, 0.0)), |ui| {
+                    if craft_ui::button(ui, "Apply readings", Variant::Secondary).clicked() {
+                        self.pending.push("cut.apply_readings".into());
+                    }
+                });
+                if let Some(fit) = &self.last_fit {
+                    let left = fit.leftover_mm;
+                    if left > bleed {
+                        warning(
+                            ui,
+                            &format!(
+                                "The targets disagree by up to {left:.2} mm that no correction explains, more than the {bleed:.2} mm bleed. \
                              Cards may show thin white edges. Check the readings, and that the sheet sits flat and square on the mat."
-                        ),
-                        t,
-                    );
-                } else {
-                    note(ui, &format!("The targets agree to within {left:.2} mm after correcting, inside the {bleed:.2} mm bleed."), t);
+                            ),
+                            t,
+                        );
+                    } else {
+                        note(ui, &format!("The targets agree to within {left:.2} mm after correcting, inside the {bleed:.2} mm bleed."), t);
+                    }
                 }
-            }
-        });
+            });
+        }
         craft_ui::section(ui, "advanced", "Advanced", false, |ui| {
             changed |= row(ui, "Blade offset", t, |ui| ui.add(mm(&mut s.blade_offset_mm, 0.0..=2.0, 0.01)))
                 .on_hover_text("How far the blade tip trails its axis. 0.9 mm suits standard blades.")
@@ -1230,6 +1241,8 @@ impl App {
         if refresh {
             self.pending.push("cut.refresh".into());
         }
-        self.sheets_section(ui, t, false);
+        if !designing {
+            self.sheets_section(ui, t, false);
+        }
     }
 }

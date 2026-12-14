@@ -637,7 +637,16 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   12 × 12 in and others, or your own), and millimetres or inches.
 
 Designs save as `.mcdesign` files, with undo, tabs and crash recovery like any
-project. Put the material in the top-left corner of the mat, where the cutter starts.
+project.
+
+**Cutting a design.** Put the material in the top-left corner of the mat, square
+against the grid: that corner is where the cutter measures from. In the design's
+**Cut** step the mat shows every cut numbered in the order it's made, with the moves
+between them dashed. Cuts inside a shape go before the shape itself, so a piece
+never comes loose before its holes are cut, and the nearest cut is always next.
+Choose **Cut the design** and load the mat when asked. The blade settings are the
+same ones the cards use (under Blade); vinyl usually wants less force and one pass.
+A shape off the mat is caught before anything is sent.
 
 ## Command line
 
@@ -707,6 +716,8 @@ magiccraft measure-color CHART_SCAN [CARDS_SCAN] [--dry-run] [--even-any]
                                     the lamp's light however uneven it is
 magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                     Cut one printed sheet (sheets count from 1)
+magiccraft cut DESIGN.mcdesign [--dry-run] [--svg OUT.svg]
+                                    Cut a design, from the mat's top-left corner
 magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
                                     Cut one card outline on blank paper, to try
                                     the cutter and blade before printing
