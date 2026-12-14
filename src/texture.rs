@@ -1,0 +1,960 @@
+//! Textured foil: grooves pressed into foil card stock by a stylus (or an empty pen) in the
+//! cutter's pen holder, lined up with the print by the registration marks, so the foil
+//! catches the light the way a textured foil card does. The grooves follow the shapes in each
+//! card's art, or make a pattern of their own, or both, over the whole card or only part of
+//! it, such as its gold.
+
+use std::collections::HashMap;
+use std::path::Path as FilePath;
+
+use image::{RgbaImage, imageops};
+use serde::{Deserialize, Serialize};
+
+use crate::cutpaths::{self, Path, Point};
+use crate::cutter::CutJob;
+use crate::cutter::gpgl::CutSettings;
+use crate::layout::PageLayout;
+use crate::project::Project;
+
+/// Pixels per millimetre the art is read at: finer than a stylus groove.
+const RES: f64 = 5.0;
+/// How finely pattern lines are followed, in millimetres.
+const STEP: f64 = 0.25;
+/// Grooves shorter than this aren't worth the stylus going down.
+const MIN_GROOVE_MM: f64 = 1.2;
+
+/// A pattern pressed over the area, as well as (or instead of) the art's shapes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pattern {
+    #[default]
+    None,
+    Lines,
+    Crosshatch,
+    Waves,
+    Rings,
+    Rays,
+    Swirl,
+    /// Little curves that wind into each other, like hammered metal.
+    Hammered,
+}
+
+impl Pattern {
+    pub const ALL: [Pattern; 8] =
+        [Pattern::None, Pattern::Lines, Pattern::Crosshatch, Pattern::Waves, Pattern::Rings, Pattern::Rays, Pattern::Swirl, Pattern::Hammered];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Pattern::None => "None",
+            Pattern::Lines => "Lines",
+            Pattern::Crosshatch => "Crosshatch",
+            Pattern::Waves => "Waves",
+            Pattern::Rings => "Rings",
+            Pattern::Rays => "Rays",
+            Pattern::Swirl => "Swirl",
+            Pattern::Hammered => "Hammered",
+        }
+    }
+
+    /// Whether the pattern runs at an angle that can be changed.
+    pub fn has_angle(self) -> bool {
+        matches!(self, Pattern::Lines | Pattern::Crosshatch | Pattern::Waves)
+    }
+}
+
+/// Which part of the card the grooves go in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Area {
+    #[default]
+    Card,
+    /// Where the card's colour is gold, such as a gleaming gold frame.
+    Gold,
+    /// Inside the art box of a standard frame.
+    Art,
+    /// Outside the art box: the frame.
+    Frame,
+}
+
+impl Area {
+    pub const ALL: [Area; 4] = [Area::Card, Area::Gold, Area::Art, Area::Frame];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Area::Card => "Whole card",
+            Area::Gold => "Gold areas",
+            Area::Art => "Art box",
+            Area::Frame => "Frame",
+        }
+    }
+}
+
+/// How a project's cards are textured.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Texture {
+    /// Grooves along the edges of the shapes in the art.
+    pub follow_art: bool,
+    /// How many of the art's edges: 1, only the strongest, to 10.
+    pub detail: u32,
+    pub pattern: Pattern,
+    /// Between the pattern's lines, in millimetres.
+    pub spacing: f64,
+    /// The pattern's angle, in degrees anticlockwise.
+    pub angle: f64,
+    pub area: Area,
+    /// Kept clear inside the cut line, in millimetres.
+    pub margin: f64,
+}
+
+impl Default for Texture {
+    fn default() -> Self {
+        Self::textured_foil()
+    }
+}
+
+impl Texture {
+    /// Like a gleaming gold card: the gold hammered, with the frame's shapes picked out.
+    pub fn gleaming_gold() -> Self {
+        Self { follow_art: true, detail: 4, pattern: Pattern::Hammered, spacing: 1.4, angle: 0.0, area: Area::Gold, margin: 1.0 }
+    }
+
+    /// Like a textured foil card: the shapes of the art raised all over the card.
+    pub fn textured_foil() -> Self {
+        Self { follow_art: true, detail: 6, pattern: Pattern::None, spacing: 1.5, angle: 45.0, area: Area::Card, margin: 1.0 }
+    }
+
+    /// A number that changes when anything about the texture does, to know when grooves
+    /// worked out before are out of date.
+    pub fn key(&self) -> u64 {
+        let text = format!("{self:?}");
+        crate::images::fnv1a(text.as_bytes(), 0x7e57)
+    }
+}
+
+/// The stylus's settings, kept with the computer like the blade's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stylus {
+    /// 1–33.
+    pub force: u32,
+    /// 1–30.
+    pub speed: u32,
+    pub tool_holder: u32,
+    pub passes: u32,
+}
+
+impl Default for Stylus {
+    fn default() -> Self {
+        Self { force: 12, speed: 5, tool_holder: 2, passes: 1 }
+    }
+}
+
+/// The cutter's settings for pressing: the stylus's force and speed, the blade's calibration
+/// and mat, and nothing a blade needs (no offset for a trailing tip, no overcut).
+pub fn job_settings(cut: &CutSettings, stylus: &Stylus) -> CutSettings {
+    CutSettings {
+        force: stylus.force,
+        speed: stylus.speed,
+        tool_holder: stylus.tool_holder,
+        passes: 1,
+        autoblade: false,
+        blade_offset_mm: 0.0,
+        overcut_mm: 0.0,
+        ..cut.clone()
+    }
+}
+
+// ---- reading the card ----
+
+/// A grid of values over the card, `RES` to the millimetre.
+#[derive(Clone, Debug)]
+struct Grid<T> {
+    w: usize,
+    h: usize,
+    v: Vec<T>,
+}
+
+impl<T: Copy + Default> Grid<T> {
+    fn new(w: usize, h: usize) -> Self {
+        Self { w, h, v: vec![T::default(); w * h] }
+    }
+
+    fn at(&self, x: i64, y: i64) -> T {
+        if x < 0 || y < 0 || x >= self.w as i64 || y >= self.h as i64 {
+            return T::default();
+        }
+        self.v.get(y as usize * self.w + x as usize).copied().unwrap_or_default()
+    }
+
+    fn set(&mut self, x: usize, y: usize, value: T) {
+        if x < self.w
+            && let Some(c) = self.v.get_mut(y * self.w + x)
+        {
+            *c = value;
+        }
+    }
+
+    /// The value at the nearest point on the grid: the edge carries on past it.
+    fn near(&self, x: i64, y: i64) -> T {
+        self.at(x.clamp(0, self.w as i64 - 1), y.clamp(0, self.h as i64 - 1))
+    }
+
+    /// The value under a point in millimetres.
+    fn at_mm(&self, (x, y): Point) -> T {
+        self.at((x * RES).floor() as i64, (y * RES).floor() as i64)
+    }
+}
+
+/// A card's picture, read across the card itself (not its bleed).
+#[derive(Clone, Debug)]
+pub struct CardArt {
+    rgba: Grid<[u8; 4]>,
+}
+
+impl CardArt {
+    /// The picture at the card's size, `card_w` × `card_h` millimetres.
+    pub fn new(src: &RgbaImage, card_w: f64, card_h: f64) -> Self {
+        let (w, h) = src.dimensions();
+        let card = if crate::images::has_source_bleed(w, h, card_w, card_h) {
+            let bleed = crate::images::SOURCE_BLEED_MM;
+            let (sx, sy) = (f64::from(w) / (card_w + 2.0 * bleed), f64::from(h) / (card_h + 2.0 * bleed));
+            let (cx, cy) = ((bleed * sx).round() as u32, (bleed * sy).round() as u32);
+            imageops::crop_imm(src, cx, cy, w.saturating_sub(2 * cx).max(1), h.saturating_sub(2 * cy).max(1)).to_image()
+        } else {
+            src.clone()
+        };
+        let (gw, gh) = (((card_w * RES).round() as u32).max(1), ((card_h * RES).round() as u32).max(1));
+        let small = imageops::resize(&card, gw, gh, imageops::FilterType::Triangle);
+        let mut rgba = Grid::new(gw as usize, gh as usize);
+        for (x, y, p) in small.enumerate_pixels() {
+            rgba.set(x as usize, y as usize, p.0);
+        }
+        Self { rgba }
+    }
+
+    pub fn load(path: &FilePath, card_w: f64, card_h: f64) -> Result<Self, String> {
+        let img = crate::images::load(path).map_err(|e| e.to_string())?;
+        Ok(Self::new(&img, card_w, card_h))
+    }
+
+    fn grey(&self) -> Grid<f32> {
+        let mut g = Grid::new(self.rgba.w, self.rgba.h);
+        for (c, p) in g.v.iter_mut().zip(&self.rgba.v) {
+            let [r, gr, b, a] = p.map(f32::from);
+            // Transparent corners read as white, outside the card.
+            let k = a / 255.0;
+            *c = (0.299 * r + 0.587 * gr + 0.114 * b) * k + 255.0 * (1.0 - k);
+        }
+        g
+    }
+
+    /// Where the card is gold: warm yellow, neither grey nor dark, smoothed so the speckles in
+    /// a hammered gold don't break it up.
+    fn gold(&self) -> Grid<bool> {
+        let mut raw = Grid::<f32>::new(self.rgba.w, self.rgba.h);
+        for (c, p) in raw.v.iter_mut().zip(&self.rgba.v) {
+            *c = if is_gold(*p) { 1.0 } else { 0.0 };
+        }
+        let smooth = box_blur(&raw, 3);
+        let mut out = Grid::new(smooth.w, smooth.h);
+        for (c, v) in out.v.iter_mut().zip(&smooth.v) {
+            *c = *v >= 0.5;
+        }
+        out
+    }
+}
+
+/// Whether a colour is gold: hue between orange and yellow, some colour to it, and light
+/// enough to shine.
+fn is_gold([r, g, b, a]: [u8; 4]) -> bool {
+    if a < 128 {
+        return false;
+    }
+    let (r, g, b) = (f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let chroma = max - min;
+    if max < 0.3 || chroma < 0.12 || chroma / max < 0.2 {
+        return false;
+    }
+    let hue = if max == r {
+        60.0 * ((g - b) / chroma).rem_euclid(6.0)
+    } else if max == g {
+        60.0 * ((b - r) / chroma + 2.0)
+    } else {
+        60.0 * ((r - g) / chroma + 4.0)
+    };
+    (28.0..=62.0).contains(&hue)
+}
+
+/// Each value the mean of the square `radius` around it.
+fn box_blur(g: &Grid<f32>, radius: i64) -> Grid<f32> {
+    let pass = |src: &Grid<f32>, across: bool| {
+        let mut out = Grid::new(src.w, src.h);
+        let n = (2 * radius + 1) as f32;
+        for y in 0..src.h as i64 {
+            for x in 0..src.w as i64 {
+                let sum: f32 = (-radius..=radius).map(|d| if across { src.at(x + d, y) } else { src.at(x, y + d) }).sum();
+                out.set(x as usize, y as usize, sum / n);
+            }
+        }
+        out
+    };
+    pass(&pass(g, true), false)
+}
+
+/// The art box of a standard card frame, in millimetres on a card `w` × `h`.
+fn art_box(w: f64, h: f64) -> (f64, f64, f64, f64) {
+    let (kx, ky) = (w / 63.0, h / 88.0);
+    (5.3 * kx, 10.0 * ky, 57.7 * kx, 48.5 * ky)
+}
+
+/// Where grooves may go: inside the card by the margin, in the chosen area.
+fn area_mask(art: Option<&CardArt>, w: f64, h: f64, radius: f64, t: &Texture) -> Grid<bool> {
+    let (gw, gh) = (((w * RES).round() as usize).max(1), ((h * RES).round() as usize).max(1));
+    let gold = match (t.area, art) {
+        (Area::Gold, Some(a)) => Some(a.gold()),
+        _ => None,
+    };
+    let (ax0, ay0, ax1, ay1) = art_box(w, h);
+    let m = t.margin.max(0.0);
+    let r = (radius - m).max(0.0);
+    let mut out = Grid::new(gw, gh);
+    for y in 0..gh {
+        for x in 0..gw {
+            let p = ((x as f64 + 0.5) / RES, (y as f64 + 0.5) / RES);
+            if !in_rounded(p, m, m, w - m, h - m, r) {
+                continue;
+            }
+            let in_art = (ax0..=ax1).contains(&p.0) && (ay0..=ay1).contains(&p.1);
+            let ok = match t.area {
+                Area::Card => true,
+                Area::Gold => gold.as_ref().is_some_and(|g| g.at(x as i64, y as i64)),
+                Area::Art => in_art,
+                Area::Frame => !in_art,
+            };
+            out.set(x, y, ok);
+        }
+    }
+    out
+}
+
+fn in_rounded((x, y): Point, x0: f64, y0: f64, x1: f64, y1: f64, r: f64) -> bool {
+    if x < x0 || y < y0 || x > x1 || y > y1 {
+        return false;
+    }
+    let cx = x.clamp(x0 + r, x1 - r);
+    let cy = y.clamp(y0 + r, y1 - r);
+    (x - cx).hypot(y - cy) <= r + 1e-9
+}
+
+// ---- the art's shapes ----
+
+/// The edges of the shapes in the art, as lines in millimetres: Canny's method, with the
+/// strongest `detail` tenths or so of the edges kept.
+fn art_edges(art: &CardArt, detail: u32, mask: &Grid<bool>) -> Vec<Path> {
+    let grey = art.grey();
+    let blurred = gaussian(&grey);
+    let (w, h) = (blurred.w, blurred.h);
+    let mut mag = Grid::<f32>::new(w, h);
+    let mut dir = Grid::<u8>::new(w, h);
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            let p = |dx: i64, dy: i64| blurred.near(x + dx, y + dy);
+            let gx = (p(1, -1) + 2.0 * p(1, 0) + p(1, 1)) - (p(-1, -1) + 2.0 * p(-1, 0) + p(-1, 1));
+            let gy = (p(-1, 1) + 2.0 * p(0, 1) + p(1, 1)) - (p(-1, -1) + 2.0 * p(0, -1) + p(1, -1));
+            mag.set(x as usize, y as usize, gx.hypot(gy));
+            // 0: across, 1: down-right diagonal, 2: down, 3: up-right diagonal.
+            let a = gy.atan2(gx).to_degrees().rem_euclid(180.0);
+            let d = if !(22.5..157.5).contains(&a) {
+                0
+            } else if a < 67.5 {
+                1
+            } else if a < 112.5 {
+                2
+            } else {
+                3
+            };
+            dir.set(x as usize, y as usize, d);
+        }
+    }
+    // Thin each edge to its crest.
+    let mut thin = Grid::<f32>::new(w, h);
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            let m = mag.at(x, y);
+            if m <= 0.0 || !mask.at(x, y) {
+                continue;
+            }
+            let (dx, dy) = match dir.at(x, y) {
+                0 => (1, 0),
+                1 => (1, 1),
+                2 => (0, 1),
+                _ => (1, -1),
+            };
+            if m >= mag.at(x + dx, y + dy) && m >= mag.at(x - dx, y - dy) {
+                thin.set(x as usize, y as usize, m);
+            }
+        }
+    }
+    // Keep the strongest: a share of the crests that grows with the detail, and never the
+    // faint ones a flat picture's noise makes.
+    let mut crests: Vec<f32> = thin.v.iter().copied().filter(|v| *v > 0.0).collect();
+    if crests.is_empty() {
+        return Vec::new();
+    }
+    crests.sort_by(f32::total_cmp);
+    let keep = (0.03 * f64::from(detail.clamp(1, 10))).min(0.6);
+    let at = ((crests.len() as f64) * (1.0 - keep)) as usize;
+    let high = crests.get(at.min(crests.len() - 1)).copied().unwrap_or(f32::MAX).max(60.0);
+    let low = high * 0.45;
+    // Grow from the strong crests along the weaker ones they touch.
+    let mut edge = Grid::<bool>::new(w, h);
+    let mut stack: Vec<(i64, i64)> = Vec::new();
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            if thin.at(x, y) >= high && !edge.at(x, y) {
+                edge.set(x as usize, y as usize, true);
+                stack.push((x, y));
+                while let Some((cx, cy)) = stack.pop() {
+                    for (nx, ny) in neighbours(cx, cy) {
+                        if !edge.at(nx, ny) && thin.at(nx, ny) >= low {
+                            edge.set(nx as usize, ny as usize, true);
+                            stack.push((nx, ny));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    trace(&edge).into_iter().map(|p| simplify(&smooth(&simplify(&p, 0.08)), 0.04)).filter(|p| length(p) >= MIN_GROOVE_MM).collect()
+}
+
+fn gaussian(g: &Grid<f32>) -> Grid<f32> {
+    let k = [1.0, 4.0, 6.0, 4.0, 1.0];
+    let pass = |src: &Grid<f32>, across: bool| {
+        let mut out = Grid::new(src.w, src.h);
+        for y in 0..src.h as i64 {
+            for x in 0..src.w as i64 {
+                let mut sum = 0.0;
+                for (i, w) in k.iter().enumerate() {
+                    let d = i as i64 - 2;
+                    sum += w * if across { src.near(x + d, y) } else { src.near(x, y + d) };
+                }
+                out.set(x as usize, y as usize, sum / 16.0);
+            }
+        }
+        out
+    };
+    pass(&pass(g, true), false)
+}
+
+fn neighbours(x: i64, y: i64) -> [(i64, i64); 8] {
+    [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1), (x + 1, y + 1), (x - 1, y - 1), (x + 1, y - 1), (x - 1, y + 1)]
+}
+
+/// Edge pixels as lines through their middles, in millimetres: from each loose end first,
+/// then round what's left (closed loops).
+fn trace(edge: &Grid<bool>) -> Vec<Path> {
+    let count = |x: i64, y: i64| neighbours(x, y).iter().filter(|(nx, ny)| edge.at(*nx, *ny)).count();
+    let mut seen = Grid::<bool>::new(edge.w, edge.h);
+    let mut out = Vec::new();
+    let mm = |x: i64, y: i64| ((x as f64 + 0.5) / RES, (y as f64 + 0.5) / RES);
+    for ends_only in [true, false] {
+        for y in 0..edge.h as i64 {
+            for x in 0..edge.w as i64 {
+                if !edge.at(x, y) || seen.at(x, y) || (ends_only && count(x, y) != 1) {
+                    continue;
+                }
+                let mut path = vec![mm(x, y)];
+                seen.set(x as usize, y as usize, true);
+                let (mut cx, mut cy) = (x, y);
+                // Straight neighbours first, so corners aren't cut.
+                while let Some((nx, ny)) = neighbours(cx, cy).into_iter().find(|&(nx, ny)| edge.at(nx, ny) && !seen.at(nx, ny)) {
+                    seen.set(nx as usize, ny as usize, true);
+                    path.push(mm(nx, ny));
+                    (cx, cy) = (nx, ny);
+                }
+                if path.len() >= 2 {
+                    out.push(path);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Fewer points, none further than `tol` from the line (Ramer–Douglas–Peucker).
+fn simplify(path: &[Point], tol: f64) -> Path {
+    if path.len() < 3 {
+        return path.to_vec();
+    }
+    let mut keep = vec![false; path.len()];
+    if let Some(k) = keep.first_mut() {
+        *k = true;
+    }
+    if let Some(k) = keep.last_mut() {
+        *k = true;
+    }
+    let mut stack = vec![(0, path.len() - 1)];
+    while let Some((a, b)) = stack.pop() {
+        let (Some(&pa), Some(&pb)) = (path.get(a), path.get(b)) else { continue };
+        let mut worst = (0.0, a);
+        for i in a + 1..b {
+            if let Some(&p) = path.get(i) {
+                let d = segment_distance(p, pa, pb);
+                if d > worst.0 {
+                    worst = (d, i);
+                }
+            }
+        }
+        if worst.0 > tol {
+            if let Some(k) = keep.get_mut(worst.1) {
+                *k = true;
+            }
+            stack.push((a, worst.1));
+            stack.push((worst.1, b));
+        }
+    }
+    path.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| *p).collect()
+}
+
+fn segment_distance(p: Point, a: Point, b: Point) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+    (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+}
+
+/// Round off the pixel steps: one pass of Chaikin's corner cutting, ends kept.
+fn smooth(path: &[Point]) -> Path {
+    if path.len() < 3 {
+        return path.to_vec();
+    }
+    let mut out = Vec::with_capacity(path.len() * 2);
+    out.extend(path.first().copied());
+    for w in path.windows(2) {
+        if let [a, b] = w {
+            out.push((0.75 * a.0 + 0.25 * b.0, 0.75 * a.1 + 0.25 * b.1));
+            out.push((0.25 * a.0 + 0.75 * b.0, 0.25 * a.1 + 0.75 * b.1));
+        }
+    }
+    out.extend(path.last().copied());
+    out
+}
+
+pub fn length(path: &[Point]) -> f64 {
+    path.windows(2).map(|w| if let [a, b] = w { (b.0 - a.0).hypot(b.1 - a.1) } else { 0.0 }).sum()
+}
+
+// ---- patterns ----
+
+/// A pattern over a card `w` × `h`, before it's kept to the area.
+fn pattern(t: &Texture, w: f64, h: f64, seed: u64) -> Vec<Path> {
+    let s = t.spacing.clamp(0.5, 20.0);
+    let c = (w / 2.0, h / 2.0);
+    let reach = w.hypot(h) / 2.0 + s;
+    let lines = |angle: f64, wave: bool| -> Vec<Path> {
+        let (dx, dy) = (angle.to_radians().cos(), -angle.to_radians().sin());
+        let (nx, ny) = (-dy, dx);
+        let n = (reach / s).ceil() as i64;
+        (-n..=n)
+            .map(|k| {
+                let o = k as f64 * s;
+                let steps = (2.0 * reach / STEP).ceil() as usize;
+                (0..=steps)
+                    .map(|i| {
+                        let along = -reach + i as f64 * STEP;
+                        let off = if wave { o + s * 0.3 * (along / (s * 4.0) * std::f64::consts::TAU).sin() } else { o };
+                        (c.0 + dx * along + nx * off, c.1 + dy * along + ny * off)
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    match t.pattern {
+        Pattern::None => Vec::new(),
+        Pattern::Lines => lines(t.angle, false),
+        Pattern::Waves => lines(t.angle, true),
+        Pattern::Crosshatch => {
+            let mut out = lines(t.angle, false);
+            out.extend(lines(t.angle + 90.0, false));
+            out
+        }
+        Pattern::Rings => (1..=(reach / s).ceil() as usize)
+            .map(|k| {
+                let r = k as f64 * s;
+                let n = ((std::f64::consts::TAU * r / STEP).ceil() as usize).max(12);
+                (0..=n).map(|i| polar(c, r, i as f64 / n as f64 * std::f64::consts::TAU)).collect()
+            })
+            .collect(),
+        Pattern::Rays => {
+            let n = ((std::f64::consts::TAU * w.min(h) / 2.0 / s).ceil() as usize).max(8);
+            (0..n)
+                .map(|k| {
+                    let a = k as f64 / n as f64 * std::f64::consts::TAU + t.angle.to_radians();
+                    vec![polar(c, s, a), polar(c, reach, a)]
+                })
+                .collect()
+        }
+        Pattern::Swirl => {
+            let mut pts = Vec::new();
+            let mut a: f64 = 0.0;
+            loop {
+                let r = s * a / std::f64::consts::TAU;
+                if r > reach {
+                    break;
+                }
+                pts.push(polar(c, r, a));
+                a += STEP / r.max(s);
+            }
+            vec![pts]
+        }
+        Pattern::Hammered => hammered(w, h, s, seed),
+    }
+}
+
+fn polar(c: Point, r: f64, a: f64) -> Point {
+    (c.0 + r * a.cos(), c.1 + r * a.sin())
+}
+
+/// Truchet tiles: each square of the grid holds two quarter circles joining the middles of its
+/// sides, turned one of two ways at random. They meet their neighbours' and wind about.
+fn hammered(w: f64, h: f64, s: f64, seed: u64) -> Vec<Path> {
+    let mut rng = seed | 1;
+    let mut next = move || {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        rng
+    };
+    let (cols, rows) = ((w / s).ceil() as i64 + 1, (h / s).ceil() as i64 + 1);
+    let mut arcs = Vec::new();
+    for row in 0..rows {
+        for col in 0..cols {
+            let (x, y) = (col as f64 * s, row as f64 * s);
+            let corners = if next() & 1 == 0 { [(x, y), (x + s, y + s)] } else { [(x + s, y), (x, y + s)] };
+            for (cx, cy) in corners {
+                // The quarter of the circle about this corner that lies inside the square.
+                let start = match ((cx - x) > 0.0, (cy - y) > 0.0) {
+                    (false, false) => 0.0,
+                    (true, false) => 90.0,
+                    (true, true) => 180.0,
+                    (false, true) => 270.0,
+                };
+                arcs.push((0..=6).map(|i| polar((cx, cy), s / 2.0, (start + 15.0 * f64::from(i)).to_radians())).collect::<Path>());
+            }
+        }
+    }
+    join(arcs, 1e-6)
+}
+
+/// Join lines that meet end to end into longer ones.
+fn join(paths: Vec<Path>, tol: f64) -> Vec<Path> {
+    let key = |p: Point| ((p.0 / tol.max(1e-9) / 1000.0).round() as i64, (p.1 / tol.max(1e-9) / 1000.0).round() as i64);
+    let mut ends: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (i, p) in paths.iter().enumerate() {
+        for end in [p.first(), p.last()].into_iter().flatten() {
+            ends.entry(key(*end)).or_default().push(i);
+        }
+    }
+    let mut pool: Vec<Option<Path>> = paths.into_iter().map(Some).collect();
+    let mut out = Vec::new();
+    for i in 0..pool.len() {
+        let Some(mut path) = pool.get_mut(i).and_then(Option::take) else { continue };
+        for forward in [true, false] {
+            loop {
+                let at = if forward { path.last() } else { path.first() };
+                let Some(&at) = at else { break };
+                let found = ends.get(&key(at)).and_then(|c| c.iter().copied().find(|&j| pool.get(j).is_some_and(Option::is_some)));
+                let Some(next) = found.and_then(|j| pool.get_mut(j).and_then(Option::take)) else { break };
+                let starts_here = next.first().is_some_and(|p| key(*p) == key(at));
+                let mut next = next;
+                match (forward, starts_here) {
+                    (true, true) | (false, false) => {}
+                    _ => next.reverse(),
+                }
+                if forward {
+                    path.extend(next.into_iter().skip(1));
+                } else {
+                    next.pop();
+                    next.extend(path);
+                    path = next;
+                }
+            }
+        }
+        out.push(path);
+    }
+    out
+}
+
+/// The parts of the lines inside the mask.
+fn clip(paths: &[Path], mask: &Grid<bool>) -> Vec<Path> {
+    let mut out = Vec::new();
+    for path in paths {
+        let mut run: Path = Vec::new();
+        let mut flush = |run: &mut Path| {
+            if length(run) >= MIN_GROOVE_MM {
+                out.push(simplify(run, 0.02));
+            }
+            run.clear();
+        };
+        let mut push = |p: Point, run: &mut Path| {
+            if mask.at_mm(p) {
+                run.push(p);
+            } else {
+                flush(run);
+            }
+        };
+        let Some(&first) = path.first() else { continue };
+        push(first, &mut run);
+        for w in path.windows(2) {
+            let [a, b] = w else { continue };
+            let n = (((b.0 - a.0).hypot(b.1 - a.1)) / STEP).ceil().max(1.0) as usize;
+            for i in 1..=n {
+                let f = i as f64 / n as f64;
+                push((a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f), &mut run);
+            }
+        }
+        flush(&mut run);
+    }
+    out
+}
+
+/// The grooves in the order to press them: each next the nearest, from the card's corner,
+/// either way round.
+fn order(mut paths: Vec<Path>) -> Vec<Path> {
+    let mut out = Vec::with_capacity(paths.len());
+    let mut at = (0.0, 0.0);
+    while !paths.is_empty() {
+        let dist = |p: Option<&Point>| p.map_or(f64::MAX, |p| (p.0 - at.0).hypot(p.1 - at.1));
+        let mut best = (f64::MAX, 0, false);
+        for (i, p) in paths.iter().enumerate() {
+            let (s, e) = (dist(p.first()), dist(p.last()));
+            if s < best.0 {
+                best = (s, i, false);
+            }
+            if e < best.0 {
+                best = (e, i, true);
+            }
+        }
+        let mut p = paths.swap_remove(best.1);
+        if best.2 {
+            p.reverse();
+        }
+        at = p.last().copied().unwrap_or(at);
+        out.push(p);
+    }
+    out
+}
+
+/// The grooves for one card, in millimetres from its top-left corner, in pressing order.
+/// Without its picture, only a pattern over the whole card (or its art box or frame) can go
+/// on it.
+pub fn card_grooves(art: Option<&CardArt>, w: f64, h: f64, radius: f64, t: &Texture, seed: u64) -> Vec<Path> {
+    let mask = area_mask(art, w, h, radius, t);
+    let mut paths = Vec::new();
+    if t.follow_art
+        && let Some(a) = art
+    {
+        paths.extend(art_edges(a, t.detail, &mask));
+    }
+    paths.extend(clip(&pattern(t, w, h, seed), &mask));
+    order(paths)
+}
+
+/// How long and how many the grooves are: total millimetres, and stylus lifts.
+pub fn measure(paths: &[Path]) -> (f64, usize) {
+    (paths.iter().map(|p| length(p)).sum(), paths.len())
+}
+
+/// About how many minutes pressing takes at `speed` (centimetres a second), with a moment for
+/// each lift.
+pub fn minutes(length_mm: f64, lifts: usize, speed: u32, passes: u32) -> f64 {
+    (length_mm / (f64::from(speed.max(1)) * 10.0) + lifts as f64 * 0.15) * f64::from(passes.max(1)) / 60.0
+}
+
+/// The grooves for every card on a sheet, on the page (millimetres), card by card in the
+/// order the blade goes round them, each pressed `passes` times.
+pub fn sheet_grooves(project: &Project, layout: &PageLayout, sheet: usize, t: &Texture, passes: u32) -> Vec<Path> {
+    let flat = project.flat_cards();
+    let range = layout.cards_on_sheet(sheet, flat.len());
+    let slots: Vec<usize> = (0..range.len()).collect();
+    let (w, h) = (layout.card.width, layout.card.height);
+    let mut per_image: HashMap<std::path::PathBuf, Vec<Path>> = HashMap::new();
+    let mut out = Vec::new();
+    for idx in cutpaths::card_order(layout, &slots) {
+        let (Some(slot), Some(entry)) = (layout.slots.get(idx), flat.get(range.start + idx).and_then(|e| project.cards.get(*e))) else {
+            continue;
+        };
+        let grooves = per_image.entry(entry.image.clone()).or_insert_with(|| {
+            let art = CardArt::load(&entry.image, w, h).ok();
+            card_grooves(art.as_ref(), w, h, layout.corner_radius, t, seed_for(&entry.image))
+        });
+        for g in grooves.iter() {
+            let placed: Path = g.iter().map(|&(x, y)| (x + slot.trim.x, y + slot.trim.y)).collect();
+            for _ in 0..passes.max(1) {
+                out.push(placed.clone());
+            }
+        }
+    }
+    out
+}
+
+/// A pattern's randomness for a card: the same each time for the same picture.
+pub fn seed_for(image: &FilePath) -> u64 {
+    crate::images::fnv1a(image.to_string_lossy().as_bytes(), 0x5eed)
+}
+
+/// The job that presses a sheet's texture.
+pub fn sheet_job(project: &Project, sheet: usize, cut: &CutSettings, stylus: &Stylus) -> Result<CutJob, String> {
+    let Some(t) = &project.texture else { return Err("Textured foil isn't on for this project.".into()) };
+    let layout = project.layout().map_err(|e| e.to_string())?;
+    if layout.cards_on_sheet(sheet, project.total_cards()).is_empty() {
+        return Err(format!("There's no sheet {}.", sheet + 1));
+    }
+    let paths = sheet_grooves(project, &layout, sheet, t, stylus.passes);
+    if paths.is_empty() {
+        return Err("There's nothing to press on this sheet: no part of its cards is in the area chosen.".into());
+    }
+    Ok(CutJob { paths, marks: Some(layout.marks), settings: job_settings(cut, stylus) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Rgba;
+
+    const W: f64 = 63.0;
+    const H: f64 = 88.0;
+
+    /// A card picture: a gold frame round a blue art box with a white disc in it.
+    fn card() -> RgbaImage {
+        let (w, h) = (630, 880);
+        RgbaImage::from_fn(w, h, |x, y| {
+            let (mx, my) = (f64::from(x) / 10.0, f64::from(y) / 10.0);
+            let (ax0, ay0, ax1, ay1) = art_box(W, H);
+            if (ax0..=ax1).contains(&mx) && (ay0..=ay1).contains(&my) {
+                if (mx - 31.5).hypot(my - 29.0) < 10.0 { Rgba([250, 250, 250, 255]) } else { Rgba([30, 60, 160, 255]) }
+            } else {
+                Rgba([212, 175, 55, 255])
+            }
+        })
+    }
+
+    fn all_inside(paths: &[Path], f: impl Fn(Point) -> bool) -> bool {
+        paths.iter().flatten().all(|p| f(*p))
+    }
+
+    #[test]
+    fn gold_is_told_from_other_colours() {
+        assert!(is_gold([212, 175, 55, 255]));
+        assert!(is_gold([181, 148, 16, 255]));
+        assert!(!is_gold([30, 60, 160, 255]));
+        assert!(!is_gold([128, 128, 128, 255]), "grey");
+        assert!(!is_gold([40, 32, 10, 255]), "too dark to shine");
+        assert!(!is_gold([200, 40, 30, 255]), "red");
+    }
+
+    #[test]
+    fn the_art_s_shapes_are_followed() {
+        let art = CardArt::new(&card(), W, H);
+        let t = Texture { pattern: Pattern::None, area: Area::Art, ..Texture::textured_foil() };
+        let grooves = card_grooves(Some(&art), W, H, 3.0, &t, 1);
+        assert!(!grooves.is_empty());
+        // The disc's edge, 10 mm round its middle, is among them.
+        let on_disc = grooves.iter().flatten().filter(|p| ((p.0 - 31.5).hypot(p.1 - 29.0) - 10.0).abs() < 0.6).count();
+        assert!(on_disc > 50, "{on_disc}");
+        let (ax0, ay0, ax1, ay1) = art_box(W, H);
+        assert!(all_inside(&grooves, |p| p.0 >= ax0 && p.0 <= ax1 && p.1 >= ay0 && p.1 <= ay1), "kept to the art box");
+        // Fewer edges at less detail, and none at all in a flat picture.
+        let fewer = card_grooves(Some(&art), W, H, 3.0, &Texture { detail: 1, ..t.clone() }, 1);
+        assert!(measure(&fewer).0 <= measure(&grooves).0);
+        let flat = CardArt::new(&RgbaImage::from_pixel(63, 88, Rgba([200, 200, 200, 255])), W, H);
+        assert!(card_grooves(Some(&flat), W, H, 3.0, &t, 1).is_empty());
+    }
+
+    #[test]
+    fn gold_areas_take_the_pattern_and_the_rest_doesnt() {
+        let art = CardArt::new(&card(), W, H);
+        let t = Texture { follow_art: false, ..Texture::gleaming_gold() };
+        let grooves = card_grooves(Some(&art), W, H, 3.0, &t, 7);
+        assert!(measure(&grooves).0 > 1000.0, "the frame is covered: {}", measure(&grooves).0);
+        let (ax0, ay0, ax1, ay1) = art_box(W, H);
+        let inside_art = grooves.iter().flatten().filter(|p| p.0 > ax0 + 1.0 && p.0 < ax1 - 1.0 && p.1 > ay0 + 1.0 && p.1 < ay1 - 1.0).count();
+        assert_eq!(inside_art, 0, "nothing in the blue art box");
+        assert!(all_inside(&grooves, |p| p.0 >= 0.99 && p.1 >= 0.99 && p.0 <= W - 0.99 && p.1 <= H - 0.99), "the margin is kept clear");
+        // The same picture gets the same pattern.
+        assert_eq!(card_grooves(Some(&art), W, H, 3.0, &t, 7), grooves);
+    }
+
+    #[test]
+    fn every_pattern_fills_a_card_without_its_picture() {
+        for pattern in Pattern::ALL {
+            let t = Texture { follow_art: true, pattern, area: Area::Card, ..Texture::textured_foil() };
+            let grooves = card_grooves(None, W, H, 3.0, &t, 3);
+            if pattern == Pattern::None {
+                assert!(grooves.is_empty());
+                continue;
+            }
+            let (len, _) = measure(&grooves);
+            // Lines 1.5 mm apart over 61 × 86 mm come to about 3.5 m; rays and rings less.
+            assert!(len > 1000.0 && len < 9000.0, "{pattern:?}: {len}");
+            assert!(all_inside(&grooves, |p| p.0 >= 0.99 && p.1 >= 0.99 && p.0 <= W - 0.99 && p.1 <= H - 0.99), "{pattern:?}");
+            assert!(grooves.iter().all(|g| length(g) >= MIN_GROOVE_MM - 1e-9));
+        }
+        // The art box or frame alone, without a picture.
+        let art_only = card_grooves(None, W, H, 3.0, &Texture { pattern: Pattern::Lines, area: Area::Art, ..Texture::textured_foil() }, 3);
+        let frame = card_grooves(None, W, H, 3.0, &Texture { pattern: Pattern::Lines, area: Area::Frame, ..Texture::textured_foil() }, 3);
+        assert!(measure(&art_only).0 > 500.0 && measure(&frame).0 > measure(&art_only).0);
+        // Gold needs the picture to find the gold.
+        assert!(card_grooves(None, W, H, 3.0, &Texture::gleaming_gold(), 3).is_empty());
+    }
+
+    #[test]
+    fn hammered_curves_join_up() {
+        let pieces = hammered(20.0, 20.0, 2.0, 9);
+        // Two quarter circles a square, 11 × 11 squares, joined into far fewer lines.
+        assert!(pieces.len() < 242 / 2, "{}", pieces.len());
+        let total: f64 = pieces.iter().map(|p| length(p)).sum();
+        assert!((total - 242.0 * std::f64::consts::PI / 2.0).abs() < 5.0, "{total}");
+    }
+
+    #[test]
+    fn grooves_are_pressed_nearest_first() {
+        let paths = vec![vec![(50.0, 50.0), (60.0, 50.0)], vec![(10.0, 0.0), (1.0, 0.0)], vec![(12.0, 0.0), (20.0, 0.0)]];
+        let o = order(paths);
+        assert_eq!(o[0], vec![(1.0, 0.0), (10.0, 0.0)], "turned round to start at the near end");
+        assert_eq!(o[1][0], (12.0, 0.0));
+        assert_eq!(o[2][0], (50.0, 50.0));
+        assert!((minutes(6000.0, 0, 10, 1) - 1.0).abs() < 1e-9, "6 m at 10 cm/s is a minute");
+    }
+
+    #[test]
+    fn a_sheet_s_texture_is_a_job_for_the_stylus() {
+        let mut p = Project::default();
+        let dir = std::env::temp_dir().join(format!("texture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("gold.png");
+        card().save(&image).unwrap();
+        p.cards.push(crate::project::CardEntry { copies: 2, ..crate::project::CardEntry::from_image(&image) });
+        let cut = CutSettings::default();
+        assert!(sheet_job(&p, 0, &cut, &Stylus::default()).is_err(), "not on");
+        p.texture = Some(Texture::gleaming_gold());
+        let job = sheet_job(&p, 0, &cut, &Stylus::default()).unwrap();
+        assert!(job.marks.is_some());
+        assert_eq!((job.settings.tool_holder, job.settings.force, job.settings.blade_offset_mm, job.settings.autoblade), (2, 12, 0.0, false));
+        let layout = p.layout().unwrap();
+        // Each card's grooves sit on that card.
+        for slot in layout.slots.iter().take(2) {
+            let r = slot.trim;
+            assert!(job.paths.iter().any(|g| g.iter().all(|&(x, y)| x > r.x && x < r.x2() && y > r.y && y < r.y2())));
+        }
+        assert!(job.paths.iter().all(|g| {
+            layout.slots.iter().take(2).any(|s| g.iter().all(|&(x, y)| x > s.trim.x && x < s.trim.x2() && y > s.trim.y && y < s.trim.y2()))
+        }));
+        assert!(sheet_job(&p, 1, &cut, &Stylus::default()).is_err(), "no second sheet");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

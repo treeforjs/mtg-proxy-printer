@@ -30,4 +30,5 @@ pub mod recovery;
 pub mod scanner;
 pub mod scryfall;
 pub mod settings;
+pub mod texture;
 pub mod updates;

@@ -40,6 +40,8 @@ Ticked off as each one is done:
 - [ ] Both tool holders in one job, in the right order
 - [ ] The Kraft and rotary blades, the punch tool (rhinestone templates) and the Heat Pen
 - [x] Inner cuts before outer ones
+- [x] Textured foil: a stylus presses grooves into foil laid over the print, following
+      the art, a pattern, or both
 
 ### Materials and cutting
 

@@ -31,6 +31,8 @@ pub struct Settings {
     pub setup: Setup,
     /// Looking for new releases.
     pub updates: crate::updates::Updates,
+    /// The stylus that presses textured foil.
+    pub stylus: crate::texture::Stylus,
 }
 
 /// What's been done of the one-time setup, for the checklist on Home. Steps the settings

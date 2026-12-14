@@ -33,6 +33,20 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   is caught before anything is sent, and one past the edge of the material is
   pointed out. On the command line: `cut DESIGN.mcdesign`.
 
+### Cards
+
+- **Textured foil.** Lay foil over a printed sheet, and a stylus in the Cameo's
+  second tool holder presses grooves into it, lined up with the print by the marks,
+  before the sheet is cut without moving the mat. The grooves follow the shapes in
+  each card's art, make a pattern (hammered, lines, crosshatch, waves, rings, rays or
+  a swirl), or both, over the whole card, its gold, its art box or its frame.
+  **Gleaming gold** hammers a card's gold and picks out its frame; **Textured foil**
+  raises the art's shapes all over. The Cut view previews the grooves and how long
+  they take, and keeps the stylus's force, speed and passes. On the command line:
+  `texture PROJECT --sheet N`.
+- Troubleshooting explains the sticky note over the bottom-left card when the cutter
+  can't find the marks.
+
 ## 0.2.0 (2026-12-13)
 
 ### Cards

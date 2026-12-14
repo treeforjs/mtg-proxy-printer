@@ -53,7 +53,16 @@ fn floating_frame(ui: &Ui, rect: Rect, t: &Tokens) {
     p.rect(rect, CornerRadius::same(radius::LG), t.surface_raised, Stroke::new(1.0, t.border), StrokeKind::Inside);
 }
 
-pub fn show(ui: &mut Ui, doc: &Doc, thumbs: &mut Thumbs, mode: Mode, cut: &CutSettings, t: &Tokens) -> Vec<Action> {
+/// `grooves`: the textured foil's grooves over the whole page, shown in the Cut step.
+pub fn show(
+    ui: &mut Ui,
+    doc: &Doc,
+    thumbs: &mut Thumbs,
+    mode: Mode,
+    cut: &CutSettings,
+    grooves: Option<&egui::TextureHandle>,
+    t: &Tokens,
+) -> Vec<Action> {
     let mut actions = Vec::new();
     let full = ui.max_rect();
     ui.painter().rect_filled(full, 0.0, t.bg);
@@ -155,6 +164,10 @@ pub fn show(ui: &mut Ui, doc: &Doc, thumbs: &mut Thumbs, mode: Mode, cut: &CutSe
         painter.rect_filled(m.rect(&r), 0.0, INK);
     }
     if mode == Mode::Cut {
+        if let Some(g) = grooves {
+            let page = m.rect(&crate::layout::Rect::new(0.0, 0.0, layout.width, layout.height));
+            painter.with_clip_rect(full).image(g.id(), page, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
         let on_sheet = layout.cards_on_sheet(doc.sheet, doc.project.total_cards()).len();
         let slots: Vec<usize> = (0..on_sheet).collect();
         let stroke = Stroke::new(1.5, t.accent);

@@ -11,6 +11,7 @@ use crate::layout::{LayoutSettings, compute_layout, paper_size};
 use crate::pdf::Sides;
 use crate::project::{self, Project, SheetsOptions};
 use crate::settings::Settings;
+use crate::texture::{self, Texture};
 use crate::{cutpaths, pdf, printing, scryfall};
 
 pub const USAGE: &str = "\
@@ -93,6 +94,12 @@ Usage:
                                       Cut a drawing's outlines: an SVG where its page
                                       puts them (in the middle when they're off the mat),
                                       a DXF in the middle of the mat
+  magiccraft texture PROJECT --sheet N [--look gold|foil|off] [--dry-run] [--svg OUT.svg]
+                                      Press textured foil's grooves into a printed sheet
+                                      with foil laid over it, with the stylus. Then cut
+                                      the sheet without moving the mat. --look sets the
+                                      project's texture and saves it: gleaming gold,
+                                      textured foil, or none
   magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
                                       Cut one card outline on blank paper, to try the
                                       cutter and blade before anything is printed
@@ -137,6 +144,7 @@ pub fn is_command(args: &[String]) -> bool {
                 | "scan"
                 | "measure-color"
                 | "cut"
+                | "texture"
                 | "test-cut"
                 | "calibration-pdf"
                 | "cut-calibration"
@@ -403,6 +411,46 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 println!("Wrote {svg}");
             }
             cut(&job, a.flag("--dry-run"))
+        }
+        "texture" => {
+            let a = Args::parse(&rest, &["--sheet", "--svg", "--look"]);
+            a.unknown_flags(&["--dry-run"])?;
+            let path = Path::new(a.arg(0, "the project")?);
+            let mut p = Project::load(path).map_err(|e| e.to_string())?;
+            if p.is_design() {
+                return Err("A design has no printed cards to texture.".into());
+            }
+            if let Some(look) = a.value("--look") {
+                p.texture = match look {
+                    "gold" => Some(Texture::gleaming_gold()),
+                    "foil" => Some(Texture::textured_foil()),
+                    "off" => None,
+                    _ => return Err(format!("Unknown look {look}. Use gold, foil or off.")),
+                };
+                p.save(path).map_err(|e| e.to_string())?;
+                if p.texture.is_none() {
+                    println!("Textured foil is off for {}.", path.display());
+                    return Ok(());
+                }
+            }
+            let settings = Settings::load();
+            let sheet = sheet_number(a.value("--sheet").unwrap_or("1"))?;
+            let job = texture::sheet_job(&p, sheet, &settings.cut, &settings.stylus)?;
+            if let Some(svg) = a.value("--svg") {
+                let l = p.layout().map_err(|e| e.to_string())?;
+                std::fs::write(svg, cutpaths::paths_to_svg(&job.paths, l.width, l.height, Some(&l.marks))).map_err(|e| e.to_string())?;
+                println!("Wrote {svg}");
+            }
+            let s = &settings.stylus;
+            let (length, grooves) = texture::measure(&job.paths);
+            eprintln!(
+                "Pressing {grooves} grooves, {:.1} m in all, with the stylus in tool holder {} at force {} (about {:.0} min).",
+                length / 1000.0,
+                s.tool_holder,
+                s.force,
+                texture::minutes(length, grooves, s.speed, 1).ceil()
+            );
+            press(&job, a.flag("--dry-run"), sheet)
         }
         "test-cut" => {
             let a = Args::parse(&rest, &["--card"]);
@@ -966,19 +1014,27 @@ fn print(p: &Project, title: &str, sides: Sides, sheets: Option<Range<usize>>) -
 }
 
 fn cut(job: &CutJob, dry_run: bool) -> Result<(), String> {
+    run_on_cutter(job, dry_run, None)
+}
+
+/// Press a sheet's texture: the mat stays in for the cut.
+fn press(job: &CutJob, dry_run: bool, sheet: usize) -> Result<(), String> {
+    run_on_cutter(job, dry_run, Some(sheet))
+}
+
+/// `pressing`: the sheet whose texture this presses.
+fn run_on_cutter(job: &CutJob, dry_run: bool, pressing: Option<usize>) -> Result<(), String> {
     let cancel = AtomicBool::new(false);
     let blank = job.marks.is_none();
-    let report = |p: Progress| match p {
-        Progress::Connected(i) => {
-            eprintln!("Connected to {} ({}), firmware {}. {}", i.model, i.connection, i.firmware, i.tools);
+    let report = |p: Progress| match (p, pressing) {
+        (Progress::LoadMedia, Some(_)) => {
+            eprintln!("Load the mat with the printed sheet, foil laid over the cards and the marks uncovered (top-left corner first).")
         }
-        Progress::LoadMedia if blank => {
-            eprintln!("Load the mat with the material in the top-left corner: blank paper, card stock or vinyl (nothing needs to be printed).")
+        (Progress::Cutting(done, total), Some(_)) => eprintln!("Pressing {}%", (done * 100).checked_div(total).unwrap_or(100)),
+        (Progress::Finished, Some(sheet)) => {
+            eprintln!("Done. Leave the mat where it is and cut the sheet: magiccraft cut PROJECT --sheet {}.", sheet + 1)
         }
-        Progress::LoadMedia => eprintln!("Load the mat with the printed sheet (top-left corner first)."),
-        Progress::Registering => eprintln!("Reading the registration marks..."),
-        Progress::Cutting(done, total) => eprintln!("Cutting {}%", (done * 100).checked_div(total).unwrap_or(100)),
-        Progress::Finished => eprintln!("Done. Unload the mat."),
+        (p, _) => report_cut(p, blank),
     };
     let result = if dry_run {
         let mut t = DryRunTransport::new();
@@ -991,6 +1047,22 @@ fn cut(job: &CutJob, dry_run: bool) -> Result<(), String> {
         cutter::run_job(t, job, &cancel, report)
     };
     result.map_err(|e| e.to_string())
+}
+
+/// A cut's progress, on the terminal. `blank`: cut from the corner of blank material.
+fn report_cut(p: Progress, blank: bool) {
+    match p {
+        Progress::Connected(i) => {
+            eprintln!("Connected to {} ({}), firmware {}. {}", i.model, i.connection, i.firmware, i.tools);
+        }
+        Progress::LoadMedia if blank => {
+            eprintln!("Load the mat with the material in the top-left corner: blank paper, card stock or vinyl (nothing needs to be printed).")
+        }
+        Progress::LoadMedia => eprintln!("Load the mat with the printed sheet (top-left corner first)."),
+        Progress::Registering => eprintln!("Reading the registration marks..."),
+        Progress::Cutting(done, total) => eprintln!("Cutting {}%", (done * 100).checked_div(total).unwrap_or(100)),
+        Progress::Finished => eprintln!("Done. Unload the mat."),
+    }
 }
 
 fn paper_line(p: &crate::printing::Paper) -> String {
@@ -1251,6 +1323,36 @@ mod tests {
         assert!(std::fs::read_to_string(&svg).unwrap().contains("<path d=\"M"));
         std::fs::write(&drawing, "not a drawing").unwrap();
         assert_eq!(run(&s(&["cut", drawing.to_str().unwrap(), "--dry-run"])), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_sheet_s_texture_is_pressed_from_the_command_line() {
+        let dir = std::env::temp_dir().join(format!("cli-texture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A gold card with a dark disc in the middle.
+        let image = dir.join("gold.png");
+        image::RgbaImage::from_fn(630, 880, |x, y| {
+            let (dx, dy) = (f64::from(x) - 315.0, f64::from(y) - 440.0);
+            if dx.hypot(dy) < 150.0 { image::Rgba([20, 20, 60, 255]) } else { image::Rgba([212, 175, 55, 255]) }
+        })
+        .save(&image)
+        .unwrap();
+        let mut p = Project::default();
+        p.cards.push(project::CardEntry::from_image(&image));
+        let file = dir.join("gold.mtgproxy");
+        p.save(&file).unwrap();
+        let f = file.to_str().unwrap();
+        assert!(is_command(&s(&["texture", f])));
+        assert_eq!(run(&s(&["texture", f, "--dry-run"])), 1, "not textured yet");
+        assert_eq!(run(&s(&["texture", f, "--look", "shiny", "--dry-run"])), 1);
+        let svg = dir.join("grooves.svg");
+        assert_eq!(run(&s(&["texture", f, "--look", "gold", "--dry-run", "--svg", svg.to_str().unwrap()])), 0);
+        assert!(std::fs::read_to_string(&svg).unwrap().contains("<path d=\"M"));
+        assert_eq!(Project::load(&file).unwrap().texture, Some(Texture::gleaming_gold()), "the look is saved");
+        assert_eq!(run(&s(&["texture", f, "--sheet", "2", "--dry-run"])), 1, "no second sheet");
+        assert_eq!(run(&s(&["texture", f, "--look", "off"])), 0);
+        assert_eq!(Project::load(&file).unwrap().texture, None);
         let _ = std::fs::remove_dir_all(dir);
     }
 

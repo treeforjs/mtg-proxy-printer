@@ -7,6 +7,7 @@ mod commands;
 mod design;
 mod dialogs;
 mod doc;
+mod grooves;
 mod inspector;
 mod jobs;
 mod measure;
@@ -28,7 +29,7 @@ use craft_ui::tokens::{space, type_size};
 use craft_ui::{Palette, PaletteItem, Toast, Toasts, Variant};
 
 use crate::cutpaths::Correction;
-use crate::cutter::{self, CutterInfo, DryRunTransport, FoundCutter, Progress, UsbTransport};
+use crate::cutter::{self, CutJob, CutterInfo, DryRunTransport, FoundCutter, Progress, UsbTransport};
 use crate::layout::{PageLayout, compute_layout};
 use crate::pdf::{Flip, Sides};
 use crate::printing::{self, Printers};
@@ -95,6 +96,8 @@ pub struct App {
     toasts: Toasts,
     jobs: Jobs,
     thumbs: Thumbs,
+    /// The textured foil's grooves on the sheet on show.
+    grooves: grooves::Grooves,
     printers: Option<Result<Printers, String>>,
     /// What CUPS says about the printer printed to (its queue name, then the answer).
     printer_info: Option<(String, Result<printing::PrinterInfo, String>)>,
@@ -168,6 +171,8 @@ enum CutKind {
     Reference,
     /// The active design, measured from the mat's corner.
     Design,
+    /// The textured foil's grooves on the active sheet, pressed by the stylus.
+    Texture,
 }
 
 /// Open the window. Returns the process exit code.
@@ -239,6 +244,7 @@ impl App {
             toasts: Toasts::default(),
             jobs: Jobs::default(),
             thumbs: Thumbs::new(ctx),
+            grooves: grooves::Grooves::default(),
             printers: None,
             printer_info: None,
             printer_info_due: None,
@@ -596,7 +602,10 @@ impl App {
         }
         // A design has no cards, sheets or sheet printing of the card kind.
         if self.designing()
-            && (id.starts_with("cards.") || id.starts_with("print.") || id.starts_with("sheet.") || matches!(id, "file.export" | "cut.sheet"))
+            && (id.starts_with("cards.")
+                || id.starts_with("print.")
+                || id.starts_with("sheet.")
+                || matches!(id, "file.export" | "cut.sheet" | "cut.texture"))
         {
             return false;
         }
@@ -609,6 +618,7 @@ impl App {
             "file.combine" => self.docs.iter().filter(|d| !d.project.is_design()).count() >= 2,
             "cards.forget_collection" => self.collection.is_some(),
             "cut.sheet" => has_cards && !self.cutting(),
+            "cut.texture" => has_cards && self.doc().is_some_and(|d| d.project.texture.is_some()) && !self.cutting(),
             "cut.design" => self.designing() && !self.cutting(),
             "cut.test" | "cut.calibration_cut" => !self.cutting(),
             "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
@@ -903,6 +913,7 @@ impl App {
             "print.refresh_info" => self.refresh_printer_info(ctx),
             "cut.sheet" => self.cut(ctx, CutKind::Sheet),
             "cut.design" => self.cut(ctx, CutKind::Design),
+            "cut.texture" => self.cut(ctx, CutKind::Texture),
             "cut.calibration_cut" => self.cut(ctx, CutKind::Calibration),
             "cut.test" => self.cut(ctx, CutKind::Test),
             "cards.add_tokens" => self.add_tokens(ctx, false),
@@ -1541,7 +1552,12 @@ impl App {
         if self.cutting() {
             return;
         }
-        let (doc, sheet, job) = match kind {
+        // The texture's grooves take a moment to work out from the art: on the worker.
+        type Build = Box<dyn FnOnce() -> Result<CutJob, String> + Send>;
+        fn ready(job: CutJob) -> Build {
+            Box::new(move || Ok(job))
+        }
+        let (doc, sheet, job): (u64, Option<usize>, Build) = match kind {
             CutKind::Calibration | CutKind::Test => {
                 let l = match self.calibration_layout() {
                     Ok(l) => l,
@@ -1551,25 +1567,30 @@ impl App {
                     CutKind::Test => project::test_cut_job(&l, &self.settings.cut),
                     _ => project::calibration_job(&l, &self.settings.cut),
                 };
-                (self.doc().map_or(0, |d| d.id), None, job)
+                (self.doc().map_or(0, |d| d.id), None, ready(job))
             }
             CutKind::Reference => match measure::reference_cut(self) {
-                Ok(j) => (self.doc().map_or(0, |d| d.id), None, j),
+                Ok(j) => (self.doc().map_or(0, |d| d.id), None, ready(j)),
                 Err(e) => return self.toasts.push(Toast::error(e)),
             },
             CutKind::Sheet => {
                 let Some(d) = self.doc() else { return };
                 match d.project.cut_job(d.sheet, &self.settings.cut) {
-                    Ok(j) => (d.id, Some(d.sheet), j),
+                    Ok(j) => (d.id, Some(d.sheet), ready(j)),
                     Err(e) => return self.toasts.push(Toast::error(e.to_string())),
                 }
             }
             CutKind::Design => {
                 let Some((d, design)) = self.doc().and_then(|d| Some((d, d.design()?))) else { return };
                 match crate::design::cut::job(design, &self.settings.cut) {
-                    Ok(j) => (d.id, None, j),
+                    Ok(j) => (d.id, None, ready(j)),
                     Err(e) => return self.toasts.push(Toast::error(e)),
                 }
+            }
+            CutKind::Texture => {
+                let Some(d) = self.doc() else { return };
+                let (project, sheet, cut, stylus) = (d.project.clone(), d.sheet, self.settings.cut.clone(), self.settings.stylus.clone());
+                (d.id, Some(sheet), Box::new(move || crate::texture::sheet_job(&project, sheet, &cut, &stylus)))
             }
         };
         let dry = self.dry_run;
@@ -1577,10 +1598,13 @@ impl App {
             (CutKind::Test, _) => "the test card".to_owned(),
             (CutKind::Design, _) => "the design".to_owned(),
             (CutKind::Reference, _) => "the reference card".to_owned(),
+            (CutKind::Texture, Some(s)) => format!("the texture into sheet {}", s + 1),
             (_, Some(s)) => format!("sheet {}", s + 1),
             (_, None) => "the calibration sheet".to_owned(),
         };
+        let doing = if kind == CutKind::Texture { "Pressing" } else { "Cutting" };
         self.jobs.spawn(ctx, "Cutting", true, move |r| {
+            let job = job()?;
             let report = |p: Progress| match p {
                 Progress::Connected(info) => r.send(Msg::CutterConnected(info)),
                 Progress::LoadMedia => {
@@ -1592,13 +1616,18 @@ impl App {
                         CutKind::Design => {
                             ("Load the mat with the material", "Load the mat with the material in its top-left corner, against the guide.")
                         }
+                        CutKind::Texture => (
+                            "Load the mat with the foiled sheet",
+                            "Load the mat with the printed sheet, foil on and marks uncovered: top-left corner against the guide. \
+                             The stylus goes in tool holder 2.",
+                        ),
                         _ => ("Load the mat with the printed sheet", "Load the mat with the printed sheet: top-left corner against the guide."),
                     };
                     r.progress(status, None);
                     r.send(Msg::LoadMedia(toast));
                 }
                 Progress::Registering => r.progress("Reading the registration marks", None),
-                Progress::Cutting(done, total) => r.progress(format!("Cutting {what}"), Some(done as f32 / total.max(1) as f32)),
+                Progress::Cutting(done, total) => r.progress(format!("{doing} {what}"), Some(done as f32 / total.max(1) as f32)),
                 Progress::Finished => {}
             };
             let cancel = r.cancel.clone();
@@ -1612,6 +1641,9 @@ impl App {
             r.send(match kind {
                 CutKind::Test => Msg::TestCut,
                 CutKind::Design => Msg::Saved { message: "Design cut. Unload the mat and peel the pieces off.".into() },
+                CutKind::Texture => Msg::Saved {
+                    message: "Texture pressed. Leave the mat where it is and cut the sheet: the blade finds the marks again.".into(),
+                },
                 CutKind::Reference => {
                     Msg::Saved { message: "Reference card cut out. Lay it on the scanner glass with your real cards, a little apart.".into() }
                 }
@@ -2286,7 +2318,9 @@ impl App {
                     Vec::new()
                 }
                 Some(doc) => {
-                    ui.scope_builder(UiBuilder::new().max_rect(canvas_rect), |ui| canvas::show(ui, doc, &mut self.thumbs, mode, &cut, &t)).inner
+                    let grooves = if mode == Mode::Cut { self.grooves.get(ui.ctx(), doc).and_then(|g| g.texture.as_ref()) } else { None };
+                    ui.scope_builder(UiBuilder::new().max_rect(canvas_rect), |ui| canvas::show(ui, doc, &mut self.thumbs, mode, &cut, grooves, &t))
+                        .inner
                 }
                 None => Vec::new(),
             };
@@ -2679,6 +2713,39 @@ mod tests {
         assert!(app.docs.is_empty() && app.home);
         app.run(&ctx, "file.reopen");
         assert_eq!(app.docs.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_textured_sheet_is_previewed_and_pressed() {
+        let dir = std::env::temp_dir().join(format!("mtgpp-ui-texture-{}", std::process::id()));
+        let project = demo_project(&dir);
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, vec![project]);
+        app.settings_changed_at = None;
+        app.dry_run = true;
+        app.mode = Mode::Cut;
+        let size = vec2(1280.0, 800.0);
+        frames(&ctx, &mut app, size, 2);
+        assert!(!app.command_enabled("cut.texture"), "not textured");
+        if let Some(d) = app.docs.get_mut(app.active) {
+            d.edit(|p| p.texture = Some(crate::texture::Texture { pattern: crate::texture::Pattern::Lines, ..Default::default() }));
+        }
+        assert!(app.command_enabled("cut.texture") && app.command_enabled("cut.sheet"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.docs.get(app.active).and_then(|d| app.grooves.peek(d)).is_none() && std::time::Instant::now() < deadline {
+            frames(&ctx, &mut app, size, 1);
+        }
+        let grooves = app.docs.get(app.active).and_then(|d| app.grooves.peek(d)).map(|p| (p.grooves, p.texture.is_some()));
+        assert!(grooves.is_some_and(|(n, drawn)| n > 0 && drawn), "{grooves:?}");
+        app.run(&ctx, "cut.texture");
+        while app.cutting() && std::time::Instant::now() < deadline {
+            frames(&ctx, &mut app, size, 1);
+        }
+        frames(&ctx, &mut app, size, 1);
+        let toasts: Vec<String> = app.toasts.items().iter().map(|t| t.message.clone()).collect();
+        assert!(toasts.iter().any(|m| m.starts_with("Texture pressed.")), "{toasts:?}");
+        assert!(app.docs.get(app.active).is_some_and(|d| !d.project.marks(0).cut), "pressing isn't cutting");
         let _ = std::fs::remove_dir_all(dir);
     }
 

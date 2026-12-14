@@ -87,6 +87,9 @@ pub struct Project {
     /// A design of your own, laid out on the mat, rather than cards on sheets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub design: Option<crate::design::Design>,
+    /// Grooves pressed into foil over the printed cards, when they're textured foil.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture: Option<crate::texture::Texture>,
 }
 
 /// Where a project's cards came from, and how they were found, to find them the same way again.
@@ -151,6 +154,7 @@ impl Default for Project {
             progress: Vec::new(),
             source: None,
             design: None,
+            texture: None,
         }
     }
 }

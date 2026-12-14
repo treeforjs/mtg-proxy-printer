@@ -58,6 +58,11 @@ out with rounded corners. No Silhouette Studio, no Windows.
   rather than waste the card stock.
 - **Cut** each printed sheet on the Cameo over USB. The cutter finds the marks, cuts
   each card's rounded rectangle with a little overcut, and parks the blade.
+- **Textured foil.** Lay foil over a printed sheet and a stylus in the Cameo's
+  second tool holder presses grooves into it, lined up with the print by the marks:
+  grooves that follow the shapes in the art, a pattern (hammered, lines, crosshatch,
+  waves, rings, rays or a swirl), or both, over the whole card, its gold, its art or
+  its frame. Then the sheet is cut without moving the mat.
 - **Keep track of a long run.** Each sheet is ticked as its front and back go to the
   printer and as it comes off the cutter, and the ticks are saved with the project.
   After a jam or a break, print just the sheets still to do, such as sheets 9 to 15.
@@ -573,6 +578,27 @@ cards to test those sizes.
   load the next sheet, and repeat. Each sheet cut is ticked under **Sheets**, and the
   button moves on to the next one.
 
+**Textured foil.** Grooves pressed into foil over the print catch the light the way
+a textured foil card does. Open **Textured foil** in the Cut view and turn on
+**Press a texture into foil**.
+
+- **Gleaming gold** hammers the card's gold areas and picks out the shapes in its
+  frame, like a gleaming gold card. **Textured foil** raises the art's shapes all over
+  the card. Either is a starting point: choose how much of the art's detail to
+  follow, a pattern with its spacing and angle, and where the grooves go (the whole
+  card, its gold, the art box or the frame). The grooves show on the preview, with
+  how long they take to press.
+- Print the sheet, lay the foil over the cards, keeping it off the registration
+  marks, and put the sheet on the mat as for cutting.
+- Put a stylus (an embossing tool or an empty pen) in tool holder 2, and the blade in
+  holder 1. Choose **Press the texture**: the cutter reads the marks and presses the
+  grooves.
+- Leave the mat where it is and choose **Cut sheet**. The cutter reads the marks again
+  and cuts the cards out.
+
+Try the stylus force on a spare piece of foil first: enough to dent it without
+tearing it. On the command line: `magiccraft texture PROJECT --sheet 1 --look gold`.
+
 **Blade starting points (AutoBlade).** Depth 7, force 30, speed 10 and 2 passes is
 a careful start for 65–80 lb (175–215 gsm) card stock. For heavier stock raise the
 depth to 8–10 and the force towards 33 (the maximum), and slow down. Always test on
@@ -739,6 +765,12 @@ magiccraft cut DESIGN.mcdesign [--dry-run] [--svg OUT.svg]
 magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
                                     Cut a drawing's outlines: an SVG where its
                                     page puts them, a DXF in the middle of the mat
+magiccraft texture PROJECT --sheet N [--look gold|foil|off] [--dry-run]
+                  [--svg OUT.svg]
+                                    Press textured foil's grooves into a printed
+                                    sheet with foil laid over it, with the
+                                    stylus; then cut it without moving the mat.
+                                    --look sets the project's texture and saves it
 magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
                                     Cut one card outline on blank paper, to try
                                     the cutter and blade before printing
@@ -801,6 +833,11 @@ Close that program, or delete the queue in your printer settings.
 - Check that the marks printed dark black and nothing covers them (tape, a glossy
   coating, strong light from a window).
 - Try a thicker mark line or a larger inset under **Print › Registration marks**.
+- A card's black border, dark art or foil close to a mark can look like the mark to
+  the cutter's sensor, above all on the card next to the bottom-left mark. Cover
+  that card with a sticky note while the marks are read, and peel it off before the
+  cut reaches it. A clear space of 5 mm or more around the marks keeps cards out of
+  the way too, but fits fewer cards on a sheet.
 
 **Cuts are consistently off in one direction.** Run the calibration (above). If the
 error grows across the sheet by more than a few tenths of a millimetre, the printer

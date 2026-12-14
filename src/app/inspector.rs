@@ -17,6 +17,7 @@ use crate::layout::{CARD_SIZES, LayoutSettings, Orientation, PAPER_SIZES};
 use crate::pdf::{Flip, ProxyMark};
 use crate::printing::{MEDIA_TYPES, PaperType, PrinterInfo, Quality};
 use crate::project::{SheetMarks, sheets_label};
+use crate::texture::{Area, Pattern, Texture};
 
 const LABEL_W: f32 = 92.0;
 /// The width of each tick box's column in the sheets list.
@@ -1242,7 +1243,123 @@ impl App {
             self.pending.push("cut.refresh".into());
         }
         if !designing {
+            self.texture_section(ui, t);
             self.sheets_section(ui, t, false);
+        }
+    }
+
+    /// Textured foil: grooves pressed into foil over the print by a stylus, before the cut.
+    fn texture_section(&mut self, ui: &mut Ui, t: &Tokens) {
+        let now = ui.input(|i| i.time);
+        let preview = self.doc().and_then(|d| self.grooves.peek(d)).map(|p| (p.length_mm, p.grooves));
+        let working = self.grooves.working();
+        let cutting = self.cutting();
+        let Some(doc) = self.docs.get_mut(self.active) else { return };
+        let before = doc.project.texture.clone();
+        let mut texture = before.clone();
+        let stylus = &mut self.settings.stylus;
+        let mut stylus_changed = false;
+        let mut press = false;
+        craft_ui::section(ui, "texture", "Textured foil", before.is_some(), |ui| {
+            let mut on = texture.is_some();
+            if ui
+                .checkbox(&mut on, "Press a texture into foil")
+                .on_hover_text("Grooves pressed into foil card stock by a stylus, lined up with the print by the marks.")
+                .changed()
+            {
+                texture = on.then(Texture::default);
+            }
+            let Some(tx) = &mut texture else {
+                note(ui, "Print the sheet, lay foil over it, and the stylus presses grooves into the foil that follow the art.", t);
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::XS;
+                let looks = [("Gleaming gold", Texture::gleaming_gold()), ("Textured foil", Texture::textured_foil())];
+                for (name, look) in looks {
+                    let variant = if *tx == look { Variant::Secondary } else { Variant::Ghost };
+                    if craft_ui::button(ui, name, variant).clicked() {
+                        *tx = look;
+                    }
+                }
+            });
+            ui.checkbox(&mut tx.follow_art, "Follow the art's shapes");
+            if tx.follow_art {
+                row(ui, "Detail", t, |ui| ui.add(egui::DragValue::new(&mut tx.detail).range(1..=10).speed(0.05)))
+                    .on_hover_text("1 presses only the strongest edges in the art, 10 nearly all of them.");
+            }
+            row(ui, "Pattern", t, |ui| {
+                combo(ui, "texture_pattern", tx.pattern.label(), 150.0, |ui| {
+                    for p in Pattern::ALL {
+                        ui.selectable_value(&mut tx.pattern, p, p.label());
+                    }
+                })
+            });
+            if tx.pattern != Pattern::None {
+                row(ui, "Spacing", t, |ui| ui.add(mm(&mut tx.spacing, 0.6..=6.0, 0.02))).on_hover_text("Between the pattern's lines.");
+                if tx.pattern.has_angle() {
+                    row(ui, "Angle", t, |ui| ui.add(egui::DragValue::new(&mut tx.angle).range(-180.0..=180.0).speed(0.5).suffix("°")));
+                }
+            }
+            row(ui, "Area", t, |ui| {
+                combo(ui, "texture_area", tx.area.label(), 150.0, |ui| {
+                    for a in Area::ALL {
+                        ui.selectable_value(&mut tx.area, a, a.label());
+                    }
+                })
+            });
+            row(ui, "Margin", t, |ui| ui.add(mm(&mut tx.margin, 0.0..=5.0, 0.05))).on_hover_text("Kept clear inside the cut line.");
+            match preview {
+                Some((length, grooves)) => {
+                    let minutes = crate::texture::minutes(length, grooves, stylus.speed, stylus.passes);
+                    let text = format!(
+                        "This sheet: {grooves} grooves, {:.1} m in all, about {} to press.{}",
+                        length / 1000.0,
+                        if minutes < 1.5 { "a minute".to_owned() } else { format!("{minutes:.0} minutes") },
+                        if working { " Working out the changes…" } else { "" }
+                    );
+                    note(ui, &text, t);
+                }
+                None if working => note(ui, "Working out the grooves…", t),
+                None => {}
+            }
+            ui.add_space(space::XS);
+            ui.label(RichText::new("Stylus").size(type_size::SMALL).strong().color(t.text));
+            row(ui, "Tool holder", t, |ui| {
+                let mut i = usize::from(stylus.tool_holder == 2);
+                if craft_ui::segmented(ui, &mut i, &["1", "2"]).changed() {
+                    stylus.tool_holder = if i == 1 { 2 } else { 1 };
+                    stylus_changed = true;
+                }
+            });
+            stylus_changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut stylus.force).range(1..=33).speed(0.1)))
+                .on_hover_text("Enough to dent the foil without tearing it. Try it on a spare piece first.")
+                .changed();
+            stylus_changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(&mut stylus.speed).range(1..=30).speed(0.1))).changed();
+            stylus_changed |= row(ui, "Passes", t, |ui| ui.add(egui::DragValue::new(&mut stylus.passes).range(1..=3).speed(0.05)))
+                .on_hover_text("Press each groove more than once for a deeper line.")
+                .changed();
+            ui.add_space(space::XS);
+            note(
+                ui,
+                "1. Print the sheet.  2. Lay the foil over the cards, keeping it off the marks.  3. Press the texture.  \
+                 4. Without moving the mat, cut the sheet.",
+                t,
+            );
+            ui.add_enabled_ui(!cutting, |ui| {
+                press = craft_ui::button_with_icon(ui, Some("stamp"), "Press the texture", Variant::Secondary)
+                    .on_hover_text(format!("Press the texture into sheet {}", doc.sheet + 1))
+                    .clicked();
+            });
+        });
+        if texture != before {
+            doc.edit_keyed("texture", now, |p| p.texture = texture);
+        }
+        if stylus_changed {
+            self.settings_touched(now);
+        }
+        if press {
+            self.pending.push("cut.texture".into());
         }
     }
 }
