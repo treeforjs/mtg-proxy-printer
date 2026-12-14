@@ -59,7 +59,21 @@ fn paint(colour: [u8; 3]) -> Paint<'static> {
 
 /// Draw one shape: filled when it has an inside, as a line of `line_px` when it hasn't.
 pub fn draw_shape(pixmap: &mut Pixmap, shape: &Shape, at: &Placement, line_px: f32) {
-    let Some(path) = skia_path(&shape.world(), &at.matrix()) else { return };
+    draw_through(pixmap, shape, &at.matrix(), line_px);
+}
+
+/// Draw one shape through `m`, from where it is (on the mat, or on the shape it was
+/// flattened into) to pixels.
+fn draw_through(pixmap: &mut Pixmap, shape: &Shape, m: &Affine, line_px: f32) {
+    if !shape.parts.is_empty() {
+        // A flattened shape shows the shapes it was made of.
+        let m = shape.matrix().then(m);
+        for part in shape.parts.iter().filter(|p| !p.hidden) {
+            draw_through(pixmap, part, &m, line_px);
+        }
+        return;
+    }
+    let Some(path) = skia_path(&shape.world(), m) else { return };
     let paint = paint(shape.colour);
     if shape.is_closed() {
         // Fonts mark their holes by the way round they go, so letters fill by winding.

@@ -405,7 +405,7 @@ fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
                 });
             }
         });
-        super::print::print_row(ui, doc, design, sel, now, t);
+        super::print::print_row(ui, doc, design, sel, now, t, pending);
     });
 }
 

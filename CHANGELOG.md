@@ -76,6 +76,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   space they need shaded; the material has to be Letter, A4 or Legal. Print it, or
   save it as a PDF, then the cut finds the marks first. On the command line:
   `pdf DESIGN.mcdesign OUT.pdf`, `print DESIGN.mcdesign`, then `cut DESIGN.mcdesign`.
+- **Flatten** shapes into one printed piece: they print as they are, and only the
+  outline round them all is cut, holes right through included. **Unflatten** puts
+  them back as they were, wherever the piece has been moved or turned to.
 
 ### Cards
 

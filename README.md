@@ -785,6 +785,12 @@ cutter finds the marks first, then cuts every outline where it printed, with the
 calibration the cards use. Shapes that don't print are cut too, so a printed sticker
 can have a plain cut line beside it.
 
+**Flatten** (in the inspector, under Print) makes the selected shapes one piece, for
+a picture built from several shapes, text on a badge, or a line drawn across a shape:
+they print as they are, and the cutter cuts only the outline round them all (and any
+hole right through), not each shape's own. The piece moves, sizes and turns as one.
+**Unflatten** takes it apart into the shapes it was made of, where the piece now is.
+
 ## Command line
 
 The app's jobs can also run from a terminal. They share the app's blade, printer and

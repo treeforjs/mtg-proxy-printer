@@ -5,6 +5,7 @@
 pub mod boolean;
 pub mod contour;
 pub mod cut;
+pub mod flatten;
 pub mod geom;
 pub mod import;
 pub mod nest;
@@ -13,6 +14,7 @@ pub mod print;
 pub mod render;
 pub mod text;
 pub mod tile;
+pub mod trace;
 pub mod warp;
 pub mod weed;
 
@@ -252,7 +254,7 @@ pub struct Shape {
     /// The shapes this one was made from by Unite, Subtract, Intersect or Exclude, in its
     /// own frame, to take it apart again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub parts: Vec<Shape>,
+    pub made_from: Vec<Shape>,
     /// The separate pieces of the outline that Contour leaves out, counted in the order the
     /// outline draws them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -263,6 +265,10 @@ pub struct Shape {
     /// Printed in its colour, then cut out where it printed, rather than only cut.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub print: bool,
+    /// The shapes flattened into this one, placed on it as on the mat: they're what prints,
+    /// and its outline, round them all, is all that cuts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Shape>,
 }
 
 fn one() -> f64 {
@@ -289,10 +295,11 @@ impl Shape {
             group: None,
             hidden: false,
             locked: false,
-            parts: Vec::new(),
+            made_from: Vec::new(),
             left_out: Vec::new(),
             warp: None,
             print: false,
+            parts: Vec::new(),
         }
     }
 

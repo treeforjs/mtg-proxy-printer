@@ -40,7 +40,7 @@ fn two(design: &Design, sel: &[u64]) -> bool {
 }
 
 fn combined(design: &Design, sel: &[u64]) -> bool {
-    sel.iter().any(|i| design.get(*i).is_some_and(|s| !s.parts.is_empty()))
+    sel.iter().any(|i| design.get(*i).is_some_and(|s| !s.made_from.is_empty()))
 }
 
 impl App {

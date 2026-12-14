@@ -320,7 +320,7 @@ impl Design {
         let name = how.name().unwrap_or(like.name.as_str()).to_owned();
         let mut s = self.shape_like(&result, &like, &name);
         if how != Combine::Weld {
-            s.parts = in_order
+            s.made_from = in_order
                 .into_iter()
                 .map(|mut p| {
                     p.x -= s.x;
@@ -400,11 +400,11 @@ impl Design {
     /// they were made from, moved, turned and sized as they have been since. Returns the
     /// shapes brought back.
     pub fn uncombine(&mut self, ids: &[u64]) -> Vec<u64> {
-        let combined: Vec<Shape> = self.shapes.iter().filter(|s| ids.contains(&s.id) && !s.parts.is_empty()).cloned().collect();
+        let combined: Vec<Shape> = self.shapes.iter().filter(|s| ids.contains(&s.id) && !s.made_from.is_empty()).cloned().collect();
         let mut out = Vec::new();
         for c in combined {
             let m = c.matrix();
-            let parts: Vec<Shape> = c.parts.iter().map(|p| placed(p, &m)).collect();
+            let parts: Vec<Shape> = c.made_from.iter().map(|p| placed(p, &m)).collect();
             // Pasted on top, with ids and groups of their own, then moved to where the
             // combined shape was.
             let back = self.paste(parts, 0.0);
@@ -468,7 +468,7 @@ mod tests {
         let id = d.combine(&[a, b], Combine::Weld).unwrap();
         assert_eq!(d.shapes.len(), 1);
         let s = d.get(id).unwrap();
-        assert!(matches!(s.kind, Kind::Path { .. }) && s.parts.is_empty(), "welding is for good");
+        assert!(matches!(s.kind, Kind::Path { .. }) && s.made_from.is_empty(), "welding is for good");
         assert_eq!((s.name.as_str(), s.colour), ("Weld", colour), "the top shape's colour");
         assert_eq!(s.polys().len(), 1, "one loop, no line where they overlapped");
         assert_eq!(crate::design::cut::pieces(&d).len(), 1);
@@ -610,7 +610,7 @@ mod tests {
         d.get_mut(b).unwrap().sx = -1.0;
         let before: Vec<Shape> = d.shapes.clone();
         let id = d.combine(&[a, b], Combine::Unite).unwrap();
-        assert_eq!(d.get(id).unwrap().parts.len(), 2);
+        assert_eq!(d.get(id).unwrap().made_from.len(), 2);
         let mut back = d.clone();
         let ids = back.uncombine(&[id]);
         assert_eq!(ids.len(), 2);
@@ -698,13 +698,13 @@ mod tests {
         let (mut d, a, b) = pair();
         let id = d.combine(&[a, b], Combine::Subtract).unwrap();
         let json = serde_json::to_string(&d).unwrap();
-        assert!(json.contains(r#""parts":[{"id":"#), "{json}");
+        assert!(json.contains(r#""made_from":[{"id":"#), "{json}");
         let mut back: Design = serde_json::from_str(&json).unwrap();
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
-        assert_eq!(back.get(id).unwrap().parts, d.get(id).unwrap().parts);
+        assert_eq!(back.get(id).unwrap().made_from, d.get(id).unwrap().made_from);
         assert_eq!(back.uncombine(&[id]).len(), 2);
         // A shape that isn't made of others saves as it always did.
         let (d, _, _) = pair();
-        assert!(!serde_json::to_string(&d).unwrap().contains("parts"));
+        assert!(!serde_json::to_string(&d).unwrap().contains("made_from"));
     }
 }

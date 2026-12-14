@@ -12,6 +12,7 @@ use super::super::commands::Mode;
 use super::super::doc::Doc;
 use super::super::jobs::{DialogPurpose, Msg};
 use super::{MAT, MAT_BORDER_MM, MAT_EDGE, MATERIAL, Mapping, RULER};
+use crate::design::flatten;
 use crate::design::print::{self, Page};
 use crate::design::render::Placement;
 use crate::design::{Design, Shape};
@@ -45,8 +46,9 @@ fn screen_rect(m: Mapping, x0: f64, y0: f64, x1: f64, y1: f64) -> Rect {
     Rect::from_min_max(m.pos((x0, y0)), m.pos((x1, y1)))
 }
 
-/// The Print checkbox for the selected shapes that have an inside to print.
-pub(super) fn print_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens) {
+/// The Print checkbox for the selected shapes that have an inside to print, and flattening
+/// them into one.
+pub(super) fn print_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens, pending: &mut Vec<String>) {
     let closed: Vec<u64> = sel.iter().copied().filter(|i| design.get(*i).is_some_and(Shape::is_closed)).collect();
     if closed.is_empty() {
         return;
@@ -62,6 +64,23 @@ pub(super) fn print_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64]
                     s.print = on;
                 }
             });
+        }
+    });
+    let flattened: usize = sel.iter().filter_map(|i| design.get(*i)).map(|s| s.parts.len()).sum();
+    if flattened > 0 {
+        let shapes = if flattened == 1 { "1 shape".to_owned() } else { format!("{flattened} shapes") };
+        note(ui, &format!("Flattened from {shapes}: they print, and only the outline round them cuts."), t);
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(LABEL_W + ui.spacing().item_spacing.x);
+        if craft_ui::button_with_icon(ui, Some("layers"), "Flatten", Variant::Secondary)
+            .on_hover_text("Make the selection one piece: it prints as it is, and only the outline round it all is cut.")
+            .clicked()
+        {
+            pending.push("design.flatten".into());
+        }
+        if flattened > 0 && craft_ui::button_with_icon(ui, Some("ungroup"), "Unflatten", Variant::Secondary).clicked() {
+            pending.push("design.unflatten".into());
         }
     });
 }
@@ -189,6 +208,8 @@ impl App {
         Some(match id {
             "design.print" | "design.save_pdf" => design.is_some_and(print::prints) && !self.jobs.is_running("Printing"),
             "design.toggle_print" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(Shape::is_closed))),
+            "design.flatten" => design.is_some_and(|d| flatten::can_flatten(d, sel)),
+            "design.unflatten" => design.is_some_and(|d| flatten::can_unflatten(d, sel)),
             _ => return None,
         })
     }
@@ -221,6 +242,24 @@ impl App {
                         s.print = on;
                     }
                 });
+            }
+            "design.flatten" => {
+                let Some(d) = self.doc_mut() else { return true };
+                let sel = d.view.selection.clone();
+                let mut made = Err(String::new());
+                d.edit_design("", now, |design| made = flatten::flatten(design, &sel));
+                match made {
+                    Ok(id) => d.view.selection = vec![id],
+                    Err(e) => self.toasts.push(Toast::error(e)),
+                }
+            }
+            "design.unflatten" => {
+                let Some(d) = self.doc_mut() else { return true };
+                let sel = d.view.selection.clone();
+                let mut parts = Vec::new();
+                d.edit_design("", now, |design| parts = flatten::unflatten(design, &sel));
+                let kept: Vec<u64> = sel.iter().copied().filter(|i| d.design().is_some_and(|design| design.get(*i).is_some())).collect();
+                d.view.selection = kept.into_iter().chain(parts).collect();
             }
             _ => return false,
         }
@@ -486,6 +525,33 @@ mod tests {
         assert!(app.doc().and_then(Doc::design).unwrap().shapes.iter().all(|s| !s.print), "all on, then all off");
         frame(&ctx, &mut app, size, &mut time);
         assert_eq!(app.mode, Mode::Cards);
+    }
+
+    #[test]
+    fn flattening_makes_one_printed_piece_and_unflattening_takes_it_apart() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["design.add_line"]);
+        assert!(!app.command_enabled("design.flatten"), "a line alone has nothing to print");
+        run(&ctx, &mut app, size, &mut time, &["design.add_heart", "design.add_star", "edit.select_all"]);
+        assert!(app.command_enabled("design.flatten") && !app.command_enabled("design.unflatten"));
+        run(&ctx, &mut app, size, &mut time, &["design.flatten"]);
+        let design = app.doc().and_then(Doc::design).unwrap().clone();
+        assert_eq!(design.shapes.len(), 1);
+        let piece = &design.shapes[0];
+        assert_eq!(piece.parts.len(), 3, "the line prints too");
+        assert!(piece.print && app.doc().unwrap().view.selection == vec![piece.id]);
+        assert_eq!(app.modes(), vec![Mode::Cards, Mode::Print, Mode::Cut], "it prints");
+        assert!(app.command_enabled("design.unflatten"));
+        // Drawn in every step.
+        run(&ctx, &mut app, size, &mut time, &["mode.cut", "mode.cards", "design.unflatten"]);
+        let design = app.doc().and_then(Doc::design).unwrap().clone();
+        assert_eq!(design.shapes.len(), 3);
+        assert_eq!(app.doc().unwrap().view.selection.len(), 3, "the shapes it was made of are selected");
+        assert!(design.shapes.iter().all(|s| s.parts.is_empty() && !s.print));
+        run(&ctx, &mut app, size, &mut time, &["edit.undo"]);
+        assert_eq!(app.doc().and_then(Doc::design).unwrap().shapes.len(), 1, "undone, it's flattened again");
     }
 
     #[test]
