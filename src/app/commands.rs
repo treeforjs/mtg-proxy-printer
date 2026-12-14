@@ -117,6 +117,7 @@ pub const COMMANDS: &[Command] = &[
         cmd("design.show_every_piece", "Show every piece of the outline", "Design › Contour", Some("eye")),
         "contour left out hidden holes bring back restore",
     ),
+    kw(cmd("design.rhinestones", "Make a rhinestone template", "Design", Some("layout-grid")), "stones holes punch hotfix bling"),
     with_key(kw(cmd("design.duplicate", "Duplicate", "Design", Some("copy")), "copy clone again"), Modifiers::COMMAND, Key::D),
     with_key(cmd("design.group", "Group", "Design", Some("group")), Modifiers::COMMAND, Key::G),
     with_key(cmd("design.ungroup", "Ungroup", "Design", Some("ungroup")), CMD_SHIFT, Key::G),

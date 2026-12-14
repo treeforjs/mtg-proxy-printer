@@ -738,11 +738,18 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   back.
 - **Action**, in the inspector, is what the cutter does with the selected shapes:
   **Cut** them out, **Score a fold** along them to fold the card neatly, **Draw with
-  a pen** along them, or **Perforate** them: cut in dashes with uncut bridges between, short ones to tear
-  along (**Perforated**) or longer ones (**Dashed**), or any lengths you like. The
-  dashes are spread evenly, all the way round a shape, and a line starts and ends
-  with a cut. A fold shows dashed on the mat, a pen line thin, and a perforation in
-  the very dashes that are cut.
+  a pen** along them, or **Perforate** them: cut in dashes with uncut bridges
+  between, short ones to tear along (**Perforated**) or longer ones (**Dashed**), or
+  any lengths you like. The dashes are spread evenly, all the way round a shape, and
+  a line starts and ends with a cut. A fold shows dashed on the mat, a pen line
+  thin, and a perforation in the very dashes that are cut.
+- **Rhinestone template**, in the inspector (or **Make a rhinestone template** from
+  the search box), turns the selected shapes into holes for rhinestones: choose the
+  stones (SS6, 2 mm, to SS30, 6.4 mm), the space between them, and whether they go
+  along the outline or in rows across the inside. The holes are 0.2 mm wider than
+  the stones and evenly spaced, never crowding round sharp points; the shape itself
+  is hidden, so only the holes are cut. Cut them with the blade, or punch them with
+  the punch tool, in template material.
 - **Mat**: 12 × 12 or 12 × 24 in, the size of the material on it (Letter, A4,
   12 × 12 in and others, or your own), and millimetres or inches.
 - **Cut in tiles**, under Mat, for a design bigger than the material: it's cut a
@@ -860,6 +867,25 @@ unloading the mat, as inkscape-silhouette's Multiple Actions does. A cutter with
 tool holder (the Portraits) can't swap the pen for the blade by itself, so a job
 that needs both is stopped before it starts: do each tool's shapes on their own,
 hiding the rest.
+
+**Other tools.** Instead of the blade, the blade's holder can have the **Kraft
+blade** (for chipboard and other thick materials), the **rotary blade** (for fabric)
+or the **punch tool** (for rhinestone templates); and instead of the pen, the other
+holder can have the **Heat Pen**, which draws like a pen to press foil on. Each has
+its own force and speed in the Cut step, starting points to try on a spare piece,
+and is set up its own way: the Kraft blade allows for the blade offset (under
+Advanced) and has its depth set on the blade itself; the rotary blade, which the
+cutter turns to face the way it cuts, has no offset; the punch tool and the Heat
+Pen are set up as a pen is. Only the AutoBlade has its depth set by the cutter.
+MagicCraft can't set the Heat Pen's temperature, as there's no known command for
+it: set it as the pen's instructions say, and let it heat up first. The Cut step
+says so before you start.
+
+Before anything moves, MagicCraft asks the cutter what's in each holder. When it
+finds a tool it knows where another is needed (the AutoBlade where the pen should
+be, which would cut instead of draw), the job stops and says what to swap. An
+empty holder, or a tool it can't name (a pen in an adapter, the punch tool, the
+Heat Pen), isn't questioned.
 
 ## Command line
 

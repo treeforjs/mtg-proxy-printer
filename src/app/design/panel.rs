@@ -184,6 +184,7 @@ impl App {
             }),
             "design.ungroup" => d.edit_design("", now, |design| design.ungroup(&sel)),
             "design.text_to_shape" => d.edit_design("", now, |design| design.text_to_shapes(&sel)),
+            "design.rhinestones" => super::ops::make_template(d, &sel, &super::ops::stones(ctx), now),
             "design.text_to_letters" => {
                 let mut letters = Vec::new();
                 d.edit_design("", now, |design| letters = design.text_to_letters(&sel));
@@ -253,8 +254,8 @@ impl App {
                     let times = if passes == 1 || !cuts { String::new() } else { format!(", each {passes} times") };
                     let what = crate::design::cut::describe(&shown);
                     note(ui, &format!("{what}{times}, {} in all.", crate::design::distance_text(length, design.inches)), t);
-                    // What goes in which holder, to set up before starting.
-                    if let Some(put) = crate::cutter::tools::put_in(&stages) {
+                    // What goes in which holder, and anything else to set up before starting.
+                    for put in crate::cutter::tools::instructions(&stages) {
                         note(ui, &put, t);
                     }
                     let (w, h) = design.mat_size();
@@ -306,6 +307,7 @@ impl App {
             selection_section(ui, doc, &design, &sel, now, t, &mut self.pending);
             super::geometry::sections(ui, doc, &design, &sel, now, t, &mut self.pending);
             arrange_section(ui, &design, &sel, t, &mut self.pending);
+            super::ops::rhinestone_section(ui, doc, &design, &sel, now, t);
         }
         if !design.shapes.is_empty() {
             super::layout::nest_section(ui, doc, &design, nesting, now, t, &mut self.pending);

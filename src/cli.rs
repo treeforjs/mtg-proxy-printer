@@ -419,7 +419,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                         println!("Wrote {svg}");
                     }
                     eprintln!("{said}");
-                    if let Some(put) = cutter::tools::put_in(&stages) {
+                    for put in cutter::tools::instructions(&stages) {
                         eprintln!("{put}");
                     }
                     return run_on_cutter(&stages, a.flag("--dry-run"), None, false);
@@ -459,7 +459,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 if crate::design::mirror::cut_mirrored(design) {
                     eprintln!("Mirrored across the material, as the design is set to be.");
                 }
-                if let Some(put) = cutter::tools::put_in(&stages) {
+                for put in cutter::tools::instructions(&stages) {
                     eprintln!("{put}");
                 }
                 return run_on_cutter(&stages, a.flag("--dry-run"), None, a.flag("--pause"));
@@ -532,7 +532,8 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 s.force,
                 texture::minutes(length, grooves, s.speed, 1).ceil()
             );
-            run_on_cutter(&one(&job), a.flag("--dry-run"), Some(Pressing::Texture(sheet, foil)), a.flag("--pause"))
+            let stylus = [cutter::Stage { job, doing: String::new(), tool: cutter::tools::ToolKind::Stylus }];
+            run_on_cutter(&stylus, a.flag("--dry-run"), Some(Pressing::Texture(sheet, foil)), a.flag("--pause"))
         }
         "test-cut" => {
             let a = Args::parse(&rest, &["--card"]);
@@ -1176,7 +1177,7 @@ fn run_on_cutter(stages: &[cutter::Stage], dry_run: bool, pressing: Option<Press
         (p, _) => report_cut(p, blank),
     };
     let result = if dry_run {
-        let mut t = DryRunTransport::new();
+        let mut t = DryRunTransport::for_stages(stages);
         // Run against a recorder so we can say how much would be sent.
         let r = cutter::run_stages_pausing(&mut t, stages, &cancel, pause.then_some(&go_on), report);
         eprintln!("Dry run: {} bytes of commands would be sent.", t.sent.len());

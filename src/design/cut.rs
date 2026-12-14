@@ -48,36 +48,42 @@ impl Step {
         }
     }
 
-    /// What the step is done with, given what's in the holder the blade isn't in: folds are
-    /// scored with a stylus there, or else with the blade.
+    /// What the step is done with, given what's in each holder: lines are drawn with the pen
+    /// or the Heat Pen in the other holder; folds are scored with a stylus there, or else with
+    /// the blade; and the rest is cut with whatever is in the blade's holder.
     pub fn tool(self, s: &CutSettings) -> ToolKind {
         match self {
-            Step::Draw => ToolKind::Pen,
+            Step::Draw => s.tools.other_holder,
             Step::Score if s.tools.other_holder == ToolKind::Stylus => ToolKind::Stylus,
-            Step::Score | Step::Cut => ToolKind::Blade,
+            Step::Score | Step::Cut => s.tools.cutter,
         }
     }
 
-    /// The settings the step is done with: the blade's own to cut; to score, the stylus's own,
-    /// or one light pass of the blade, not deep enough to cut through; to draw, the pen's own.
-    /// The pen and the stylus are in the holder the blade isn't in.
+    /// The settings the step is done with: the blade's own to cut, or the other cutting tool's
+    /// force and speed; to score, the stylus's own, or one light pass of the blade, not deep
+    /// enough to cut through; to draw, the pen's own. Whatever draws or scores with a point is
+    /// in the holder the blade isn't in.
     pub fn settings(self, blade: &CutSettings) -> CutSettings {
         let tools = &blade.tools;
-        let point = |force, speed| CutSettings {
-            force,
-            speed,
-            tool_holder: crate::cutter::tools::other_holder(blade.tool_holder),
-            autoblade: false,
-            blade_offset_mm: 0.0,
-            passes: 1,
-            overcut_mm: 0.0,
-            ..blade.clone()
-        };
-        match (self, self.tool(blade)) {
-            (Step::Cut, _) => blade.clone(),
-            (_, ToolKind::Pen) => point(tools.pen_force, tools.pen_speed),
-            (_, ToolKind::Stylus) => point(tools.stylus_force, tools.stylus_speed),
-            (_, ToolKind::Blade) => CutSettings { force: tools.score_force, depth: tools.score_depth, passes: 1, overcut_mm: 0.0, ..blade.clone() },
+        let kind = self.tool(blade);
+        let (force, speed) = tools.force_speed(kind).unwrap_or((blade.force, blade.speed));
+        let offset = kind.offset(blade.blade_offset_mm);
+        match self {
+            Step::Cut if kind == ToolKind::Blade => blade.clone(),
+            Step::Cut => CutSettings { force, speed, autoblade: false, blade_offset_mm: offset, ..blade.clone() },
+            Step::Draw | Step::Score if ToolKind::OTHER.contains(&kind) => CutSettings {
+                force,
+                speed,
+                tool_holder: crate::cutter::tools::other_holder(blade.tool_holder),
+                autoblade: false,
+                blade_offset_mm: offset,
+                passes: 1,
+                overcut_mm: 0.0,
+                ..blade.clone()
+            },
+            Step::Draw | Step::Score => {
+                CutSettings { force: tools.score_force, depth: tools.score_depth, passes: 1, overcut_mm: 0.0, ..blade.clone() }
+            }
         }
     }
 }
@@ -269,12 +275,20 @@ pub fn job(design: &Design, settings: &CutSettings) -> Result<Vec<Stage>, String
 
 /// A stage for each step, its pieces already in order, done with the tools `blade` says.
 pub fn stages(steps: Vec<(Step, Vec<Piece>)>, blade: &CutSettings) -> Result<Vec<Stage>, String> {
-    // Both holders are used in the one job, so there's no swapping the stylus for a pen.
-    if steps.iter().any(|(s, _)| *s == Step::Draw) && blade.tools.other_holder != ToolKind::Pen {
-        let holder = crate::cutter::tools::other_holder(blade.tool_holder);
+    // Both holders are used in the one job, so there's no swapping one tool for another: what's
+    // in them has to do every step.
+    let holder = crate::cutter::tools::other_holder(blade.tool_holder);
+    let has = |step: Step| steps.iter().any(|(s, _)| *s == step);
+    if has(Step::Draw) && !blade.tools.other_holder.draws() {
         return Err(format!(
             "Shapes are set to Draw with a pen, but tool holder {holder} has the {} in it. Put the pen in and choose Pen for holder {holder} under Tool holders; the folds are then scored with the blade.",
             blade.tools.other_holder.name()
+        ));
+    }
+    if has(Step::Score) && !Step::Score.tool(blade).scores() {
+        return Err(format!(
+            "The {} can't score folds. Put a scoring stylus in tool holder {holder} and choose it under Tool holders, or score the folds with the blade on their own.",
+            blade.tools.cutter.name()
         ));
     }
     Ok(steps
@@ -521,6 +535,68 @@ mod tests {
         assert!(err.starts_with("Shapes are set to Draw with a pen, but tool holder 2 has the scoring stylus in it."), "{err}");
         d.get_mut(star).unwrap().op = Op::Score;
         assert!(job(&d, &stylus).is_ok());
+    }
+
+    #[test]
+    fn the_kraft_blade_cuts_with_its_own_settings_once_the_cutter_has_it() {
+        use crate::cutter::tools::{Tools, put_in};
+        use crate::cutter::{CutterError, DryRunTransport, run_stages};
+        let mut d = Design::default();
+        shape(&mut d, Kind::Rect { w: 100.0, h: 60.0, corner: 0.0 }, (60.0, 40.0));
+        let kraft = CutSettings { tools: Tools { cutter: ToolKind::Kraft, ..Tools::default() }, passes: 3, ..CutSettings::default() };
+        let stages = job(&d, &kraft).unwrap();
+        let [cut] = stages.as_slice() else { panic!("{stages:?}") };
+        assert_eq!(cut.tool, ToolKind::Kraft);
+        let s = &cut.job.settings;
+        // Its own force and speed; the blade's offset and passes; no AutoBlade depth.
+        assert_eq!((s.force, s.speed, s.blade_offset_mm, s.passes, s.autoblade, s.tool_holder), (33, 3, 0.9, 3, false, 1));
+        assert_eq!(cut.job.paths.len(), 3);
+        assert_eq!(put_in(&stages).as_deref(), Some("Put the kraft blade in tool holder 1."));
+        // The cutter says the AutoBlade is in: nothing moves.
+        let mut t = DryRunTransport::new();
+        let err = run_stages(&mut t, &stages, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap_err();
+        assert!(matches!(err, CutterError::WrongTool { holder: 1, found: "AutoBlade", wanted: "kraft blade" }), "{err:?}");
+        // It says the Kraft blade is in: set up as a blade, with no depth.
+        let mut t = DryRunTransport::for_stages(&stages);
+        run_stages(&mut t, &stages, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap();
+        let sent = String::from_utf8_lossy(&t.sent).into_owned();
+        assert!(sent.contains("J1\u{3}FX33,1\u{3}TJ0\u{3}!3,1") && sent.contains("FF1,1,1") && sent.contains("FC18,1,1"), "{sent}");
+        assert!(!sent.contains("TF"), "{sent}");
+        // The rotary blade has no offset; neither blade scores folds.
+        let rotary = CutSettings { tools: Tools { cutter: ToolKind::Rotary, ..Tools::default() }, ..CutSettings::default() };
+        assert_eq!(job(&d, &rotary).unwrap()[0].job.settings.blade_offset_mm, 0.0);
+        d.add(Shape { op: Op::Score, ..Shape::new(Kind::Line { length: 100.0 }, (60.0, 40.0)) });
+        let err = job(&d, &kraft).unwrap_err();
+        assert!(err.starts_with("The kraft blade can't score folds."), "{err}");
+        let stylus = CutSettings { tools: Tools { other_holder: ToolKind::Stylus, ..kraft.tools.clone() }, ..kraft.clone() };
+        let tools: Vec<ToolKind> = job(&d, &stylus).unwrap().iter().map(|s| s.tool).collect();
+        assert_eq!(tools, [ToolKind::Stylus, ToolKind::Kraft]);
+    }
+
+    #[test]
+    fn a_rhinestone_template_is_punched_and_the_heat_pen_draws() {
+        use crate::cutter::tools::{Tools, instructions};
+        use crate::cutter::{DryRunTransport, run_stages};
+        let mut d = Design::default();
+        let heart = d.add(Shape::new(Kind::Heart { w: 50.0, h: 45.0 }, (60.0, 40.0)));
+        let holes = crate::design::rhinestone::template(&mut d, &[heart], &crate::design::rhinestone::Stones::default());
+        d.add(Shape { op: Op::Draw, ..Shape::new(Kind::Line { length: 50.0 }, (60.0, 80.0)) });
+        let settings =
+            CutSettings { tools: Tools { cutter: ToolKind::Punch, other_holder: ToolKind::HeatPen, ..Tools::default() }, ..CutSettings::default() };
+        let stages = job(&d, &settings).unwrap();
+        assert_eq!(stages.iter().map(|s| (s.tool, s.job.settings.tool_holder)).collect::<Vec<_>>(), [(ToolKind::HeatPen, 2), (ToolKind::Punch, 1)]);
+        let n = d.get(holes[0]).unwrap().polys().len();
+        assert_eq!(stages[1].job.paths.len(), n * 2, "each hole, as many passes as the blade");
+        let s = &stages[0].job.settings;
+        assert_eq!((s.force, s.speed, s.blade_offset_mm), (10, 3, 0.0));
+        let told = instructions(&stages);
+        assert_eq!(told[0], "Put the Heat Pen in tool holder 2 and the punch tool in tool holder 1.");
+        assert!(told[1].starts_with("MagicCraft can't set the Heat Pen's temperature"), "{told:?}");
+        // Both set up as points: no sharpened corners and no offset.
+        let mut t = DryRunTransport::for_stages(&stages);
+        run_stages(&mut t, &stages, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap();
+        let sent = String::from_utf8_lossy(&t.sent).into_owned();
+        assert!(sent.contains("FF0,0,2") && sent.contains("FF0,0,1") && !sent.contains("FF1,") && !sent.contains("FC18"), "{sent}");
     }
 
     #[test]

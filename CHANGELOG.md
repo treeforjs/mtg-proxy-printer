@@ -114,6 +114,15 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   starting and `cut` on the command line say what to put in each holder. A cutter
   with one holder is stopped before it starts rather than cutting with the wrong
   tool.
+- **The Kraft and rotary blades, the punch tool (rhinestone templates) and the
+  Heat Pen**: choose them under Tool holders, each set up its own way (no blade
+  offset for a point or the rotary blade, AutoBlade depth only for the AutoBlade)
+  with its own force and speed. Before anything moves, the cutter is asked what's
+  in each holder, and a job that finds the wrong tool there (a blade where the pen
+  should be, say) stops. **Make a rhinestone template** turns shapes into holes for
+  stones of the size you choose (SS6 to SS30), evenly along the outline or in rows
+  across the inside, to cut or punch. The Heat Pen draws like a pen; its
+  temperature is set on the pen, as the app says before starting.
 
 ### Cards
 

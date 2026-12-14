@@ -33,6 +33,12 @@ pub enum CutterError {
     Cancelled,
     /// The job needs a pen and a blade, and the cutter (named) holds one tool at a time.
     OneHolder(&'static str),
+    /// A holder has a tool in it (named) other than the one the job needs there.
+    WrongTool {
+        holder: u32,
+        found: &'static str,
+        wanted: &'static str,
+    },
 }
 
 impl std::fmt::Display for CutterError {
@@ -57,6 +63,10 @@ impl std::fmt::Display for CutterError {
             CutterError::OneHolder(model) => write!(
                 f,
                 "The {model} holds one tool at a time, so it can't swap the pen or stylus for the blade by itself. Do each tool's shapes as a job of their own: hide the others, put the tool in, and start again."
+            ),
+            CutterError::WrongTool { holder, found, wanted } => write!(
+                f,
+                "Tool holder {holder} has the {found} in it, where the job needs the {wanted}. Put the {wanted} in, or change what the Cut step says is in each holder, and start again."
             ),
         }
     }
@@ -96,18 +106,37 @@ pub struct DryRunTransport {
     model: CutterModel,
     pending: Vec<u8>,
     pub sent: Vec<u8>,
+    /// What it answers the tool query with.
+    tools: Vec<u8>,
 }
 
 impl DryRunTransport {
     pub fn new() -> Self {
-        Self { model: gpgl::MODELS[0], pending: Vec::new(), sent: Vec::new() }
+        Self { model: gpgl::MODELS[0], pending: Vec::new(), sent: Vec::new(), tools: b"2,0".to_vec() }
+    }
+
+    /// One that has the tools in it that the stages need, as far as the tool query can tell
+    /// them: the AutoBlade in holder 1 unless they say otherwise.
+    pub fn for_stages(stages: &[Stage]) -> Self {
+        let mut codes = [2, 0];
+        for s in stages {
+            let code = match s.tool {
+                tools::ToolKind::Blade if s.job.settings.autoblade => 2,
+                k => k.codes().first().copied().unwrap_or(0),
+            };
+            if let Some(c) = codes.get_mut((s.job.settings.tool_holder.clamp(1, 2) - 1) as usize) {
+                *c = code;
+            }
+        }
+        let [one, two] = codes;
+        Self { tools: format!("{one},{two}").into_bytes(), ..Self::new() }
     }
 
     fn reply_to(&mut self, data: &[u8]) {
         for cmd in data.split(|&b| b == ETX).filter(|c| !c.is_empty()) {
             let reply: Option<&[u8]> = match cmd {
                 c if c == gpgl::CMD_STATUS => Some(b"0"),
-                c if c == gpgl::CMD_TOOLS => Some(b"2,0"),
+                c if c == gpgl::CMD_TOOLS => Some(self.tools.as_slice()),
                 b"FG" => Some(b"DRY RUN V0.00   "),
                 b"TB71" | b"FA" => Some(b"    0,    0"),
                 c if c.starts_with(b"TB123,") => Some(gpgl::REG_FOUND),
@@ -247,6 +276,13 @@ impl<T: Transport> Cameo<T> {
         let _ = self.query(b"TB71\x03", Duration::from_secs(2), "starting up");
         let _ = self.query(b"FA\x03", Duration::from_secs(2), "starting up");
         Ok(CutterInfo { model: model.name.to_owned(), firmware, tools, connection: self.t.description() })
+    }
+
+    /// The code of the tool in each holder (see `gpgl::tool_name`); 255, the code for an error,
+    /// where the answer can't be read.
+    pub fn tool_codes(&mut self) -> Vec<u32> {
+        let raw = self.query(&gpgl::CMD_TOOLS, Duration::from_secs(2), "reporting its tools").unwrap_or_default();
+        raw.trim().split(',').map(|c| c.trim().parse().unwrap_or(255)).collect()
     }
 
     /// Poll until the cutter is idle with media loaded.
@@ -390,6 +426,18 @@ pub fn run_stages_pausing<T: Transport>(
     let model = c.model();
     if !model.two_tool_holders && stages.iter().any(|s| s.tool != stages.first().map_or(s.tool, |f| f.tool)) {
         return Err(CutterError::OneHolder(model.name));
+    }
+    // The right tool in each holder, as far as the cutter can tell, before anything moves.
+    if model.two_tool_holders {
+        let codes = c.tool_codes();
+        for stage in stages {
+            let holder = stage.job.settings.tool_holder.clamp(1, 2);
+            if let Some(&code) = codes.get((holder - 1) as usize)
+                && stage.tool.is_wrong(code)
+            {
+                return Err(CutterError::WrongTool { holder, found: gpgl::tool_name(code), wanted: stage.tool.name() });
+            }
+        }
     }
     let result = (|| {
         let mut sent = 0;
@@ -589,7 +637,39 @@ mod tests {
         assert!(!String::from_utf8_lossy(&t.sent).contains("FX"), "nothing set up");
         // One tool alone is fine, and two holders take both.
         run_stages(portrait(), &[stage(tools::ToolKind::Pen)], &AtomicBool::new(false), |_| {}).unwrap();
-        run_stages(DryRunTransport::new(), &[stage(tools::ToolKind::Pen), stage(tools::ToolKind::Blade)], &AtomicBool::new(false), |_| {}).unwrap();
+        let pen_in_2 =
+            Stage { job: CutJob { settings: CutSettings { tool_holder: 2, ..CutSettings::default() }, ..job() }, ..stage(tools::ToolKind::Pen) };
+        run_stages(DryRunTransport::new(), &[pen_in_2, stage(tools::ToolKind::Blade)], &AtomicBool::new(false), |_| {}).unwrap();
+    }
+
+    #[test]
+    fn the_wrong_tool_in_a_holder_stops_the_job_before_anything_moves() {
+        let pen = Stage {
+            job: CutJob { settings: CutSettings { tool_holder: 2, ..CutSettings::default() }, ..job() },
+            doing: String::new(),
+            tool: tools::ToolKind::Pen,
+        };
+        let blade = Stage { job: job(), doing: String::new(), tool: tools::ToolKind::Blade };
+        let run = |answer: &'static [u8], stages: &[Stage]| {
+            let mut t = DryRunTransport { tools: answer.to_vec(), ..DryRunTransport::new() };
+            let r = run_stages(&mut t, stages, &AtomicBool::new(false), |_| {});
+            (r, String::from_utf8_lossy(&t.sent).into_owned())
+        };
+        // The pen and the AutoBlade where they should be; or the pen in an adapter, which the
+        // cutter can't see.
+        assert!(run(b"2,7", &[pen.clone(), blade.clone()]).0.is_ok());
+        assert!(run(b"2,0", &[pen.clone(), blade.clone()]).0.is_ok());
+        // An AutoBlade where the pen should be would cut.
+        let (r, sent) = run(b"2,2", &[pen.clone(), blade.clone()]);
+        let err = r.unwrap_err();
+        assert!(matches!(err, CutterError::WrongTool { holder: 2, found: "AutoBlade", wanted: "pen" }), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "Tool holder 2 has the AutoBlade in it, where the job needs the pen. Put the pen in, or change what the Cut step says is in each holder, and start again."
+        );
+        assert!(!sent.contains("FX"), "nothing set up: {sent}");
+        // A card job with the pen in the blade's holder.
+        assert!(matches!(run(b"7,0", &[blade]).0, Err(CutterError::WrongTool { holder: 1, found: "pen", wanted: "blade" })));
     }
 
     #[test]

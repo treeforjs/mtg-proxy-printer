@@ -1585,10 +1585,16 @@ impl App {
         fn ready(job: CutJob) -> Build {
             Box::new(move || Ok(one(job)))
         }
+        // The texture is pressed with the stylus, in the holder its settings say.
+        fn pressing(job: CutJob) -> Vec<cutter::Stage> {
+            vec![cutter::Stage { job, doing: String::new(), tool: cutter::tools::ToolKind::Stylus }]
+        }
         // The tile being cut, and how many there are, when a design is cut in tiles.
         let mut tile = None;
         // A design that printed is cut like a sheet: found by its marks.
         let mut printed = false;
+        // What to put in each tool holder, and anything to do to a tool first.
+        let mut instructions = Vec::new();
         let (doc, sheet, stages): (u64, Option<usize>, Build) = match kind {
             CutKind::Calibration | CutKind::Test => {
                 let l = match self.calibration_layout() {
@@ -1615,7 +1621,7 @@ impl App {
             CutKind::Texture => {
                 let Some(d) = self.doc() else { return };
                 let (project, sheet, cut, stylus) = (d.project.clone(), d.sheet, self.settings.cut.clone(), self.settings.stylus.clone());
-                (d.id, Some(sheet), Box::new(move || crate::texture::sheet_job(&project, sheet, &cut, &stylus).map(one)))
+                (d.id, Some(sheet), Box::new(move || crate::texture::sheet_job(&project, sheet, &cut, &stylus).map(pressing)))
             }
             CutKind::FoilCards => {
                 let Some(d) = self.doc() else { return };
@@ -1628,6 +1634,7 @@ impl App {
                 Some(Ok((d, stages, t))) => {
                     tile = t;
                     printed = stages.first().is_some_and(|s| s.job.marks.is_some());
+                    instructions = cutter::tools::instructions(&stages);
                     (d, None, Box::new(move || Ok(stages)))
                 }
                 Some(Err(e)) => return self.toasts.push(Toast::error(e)),
@@ -1636,12 +1643,9 @@ impl App {
         };
         // Foil card stock for stickers has no marks: pressed and cut from the mat's corner.
         let foil = self.doc().and_then(|d| d.project.texture.as_ref()).map(|t| t.foil).unwrap_or_default();
-        // A pen or stylus and the blade: which goes where, before the cutter starts.
-        if kind == CutKind::Design {
-            let stages = self.design_jobs().and_then(Result::ok).map(|(_, s, _)| s).unwrap_or_default();
-            if let Some(put) = cutter::tools::put_in(&stages) {
-                self.toasts.push(Toast::info(put));
-            }
+        // Which tool goes where, and anything to do to one, before the cutter starts.
+        for put in instructions {
+            self.toasts.push(Toast::info(put));
         }
         let dry = self.dry_run;
         let what = match (kind, sheet) {
@@ -1705,7 +1709,7 @@ impl App {
             let cancel = r.cancel.clone();
             let go_on = go_on.as_deref();
             let result = if dry {
-                cutter::run_stages_pausing(DryRunTransport::new(), &stages, &cancel, go_on, report)
+                cutter::run_stages_pausing(DryRunTransport::for_stages(&stages), &stages, &cancel, go_on, report)
             } else {
                 let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
                 cutter::run_stages_pausing(t, &stages, &cancel, go_on, report)

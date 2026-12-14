@@ -12,6 +12,7 @@ use crate::cutter::gpgl::CutSettings;
 use crate::cutter::tools::{self, ToolKind};
 use crate::design::cut::Piece;
 use crate::design::ops::{DASHED, MIN_DASH_MM, PERFORATED};
+use crate::design::rhinestone::{self, SIZES, Stones};
 use crate::design::{Design, Op};
 
 /// What the selected shapes have done with them: cut, scored and so on, for all of them at once.
@@ -111,28 +112,30 @@ pub(super) fn draw_piece(painter: &egui::Painter, piece: &Piece, pts: Vec<Pos2>,
     }
 }
 
-/// What's in each tool holder, and how pen lines are drawn and folds scored, in the Cut step
-/// of a design that has any. Returns whether a setting changed.
+/// What's in each tool holder, and how each tool the design uses does its part, in a design's
+/// Cut step. Returns whether a setting changed.
 pub(in crate::app) fn tools_section(ui: &mut Ui, design: &Design, s: &mut CutSettings, t: &Tokens) -> bool {
     let shown: Vec<&crate::design::Shape> = design.shapes.iter().filter(|sh| !sh.hidden).collect();
-    let draws = shown.iter().any(|sh| sh.op == Op::Draw);
-    let scores = shown.iter().any(|sh| sh.op == Op::Score);
-    if !draws && !scores {
-        return false;
-    }
+    let uses = |f: fn(Op) -> bool| shown.iter().any(|sh| f(sh.op));
     let mut changed = holders_section(ui, design, s, t);
-    if draws {
+    let cutter = s.tools.cutter;
+    if uses(Op::cuts) && cutter != ToolKind::Blade {
+        craft_ui::section(ui, "design_cutter", cutter.label(), true, |ui| {
+            note(ui, cutter_note(cutter), t);
+            changed |= force_speed(ui, s, cutter, t);
+        });
+    }
+    if uses(|op| op == Op::Draw) {
         changed |= pen_section(ui, &shown, s, t);
     }
-    if !scores {
+    if !uses(|op| op == Op::Score) {
         return changed;
     }
     craft_ui::section(ui, "design_folds", "Folds", true, |ui| {
         if s.tools.other_holder == ToolKind::Stylus {
             let holder = tools::other_holder(s.tool_holder);
             note(ui, &format!("Folds are scored first, with the scoring stylus in tool holder {holder}."), t);
-            changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.stylus_force).range(1..=33).speed(0.1))).changed();
-            changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.stylus_speed).range(1..=30).speed(0.1))).changed();
+            changed |= force_speed(ui, s, ToolKind::Stylus, t);
         } else {
             note(ui, "Folds are scored first, with one light pass of the blade: enough to crease the material, not to cut it.", t);
             changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.score_force).range(1..=33).speed(0.1))).changed();
@@ -145,32 +148,59 @@ pub(in crate::app) fn tools_section(ui: &mut Ui, design: &Design, s: &mut CutSet
     changed
 }
 
-/// Which tool goes in which holder: the blade where the Blade settings say, and the pen or the
-/// scoring stylus in the other.
+/// What the cutting tool in the blade's holder is for, and how it's set up.
+fn cutter_note(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::Kraft => {
+            "For chipboard, balsa and other thick materials. Set its depth on the blade itself; it allows for the blade offset under Advanced, and cuts as many passes as the Blade settings say."
+        }
+        ToolKind::Rotary => "For fabric. The cutter turns the blade to face the way it cuts, so there's no blade offset to allow for.",
+        ToolKind::Punch => {
+            "For rhinestone templates: it goes round each hole as a blade would, with no blade offset. Make a template from a shape in the Design step."
+        }
+        _ => "",
+    }
+}
+
+/// A tool's own force and speed.
+fn force_speed(ui: &mut Ui, s: &mut CutSettings, kind: ToolKind, t: &Tokens) -> bool {
+    let Some((force, speed)) = s.tools.force_speed_mut(kind) else { return false };
+    let mut changed = row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(force).range(1..=33).speed(0.1))).changed();
+    changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(speed).range(1..=30).speed(0.1))).changed();
+    changed
+}
+
+/// Which tool goes in which holder: a cutting tool in the holder the Blade settings name, and
+/// the pen, a scoring stylus or the Heat Pen in the other.
 fn holders_section(ui: &mut Ui, design: &Design, s: &mut CutSettings, t: &Tokens) -> bool {
     let mut changed = false;
     craft_ui::section(ui, "design_holders", "Tool holders", true, |ui| {
         let other = tools::other_holder(s.tool_holder);
         for holder in [1, 2] {
             row(ui, &format!("Holder {holder}"), t, |ui| {
-                if holder != other {
-                    ui.label(ToolKind::Blade.label()).on_hover_text("Under Blade above");
-                    return;
-                }
-                egui::ComboBox::from_id_salt("design_other_holder").selected_text(s.tools.other_holder.label()).width(ui.available_width()).show_ui(
-                    ui,
-                    |ui| {
-                        for k in ToolKind::OTHER {
-                            if ui.selectable_label(s.tools.other_holder == k, k.label()).clicked() && s.tools.other_holder != k {
-                                s.tools.other_holder = k;
-                                changed = true;
-                            }
+                let (salt, kinds, chosen) = if holder == other {
+                    ("design_other_holder", &ToolKind::OTHER[..], &mut s.tools.other_holder)
+                } else {
+                    ("design_cutter_holder", &ToolKind::CUTTERS[..], &mut s.tools.cutter)
+                };
+                egui::ComboBox::from_id_salt(salt).selected_text(chosen.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                    for &k in kinds {
+                        if ui.selectable_label(*chosen == k, k.label()).clicked() && *chosen != k {
+                            *chosen = k;
+                            changed = true;
                         }
-                    },
-                );
+                    }
+                });
             });
         }
-        note(ui, "Whatever is in the other holder does its part first, then the blade cuts, all in one job.", t);
+        note(
+            ui,
+            &format!(
+                "Tool holder {} is set under Blade. Whatever is in the other holder does its part first, then the cutting tool cuts, all in one job.",
+                s.tool_holder.clamp(1, 2)
+            ),
+            t,
+        );
         if let Err(e) = crate::design::cut::job(design, s) {
             super::super::inspector::warning(ui, &e, t);
         }
@@ -178,16 +208,19 @@ fn holders_section(ui: &mut Ui, design: &Design, s: &mut CutSettings, t: &Tokens
     changed
 }
 
-/// The pen's settings.
+/// The pen's settings, or the Heat Pen's.
 fn pen_section(ui: &mut Ui, shown: &[&crate::design::Shape], s: &mut CutSettings, t: &Tokens) -> bool {
     let mut changed = false;
-    if s.tools.other_holder != ToolKind::Pen {
+    let pen = s.tools.other_holder;
+    if !pen.draws() {
         return false;
     }
-    craft_ui::section(ui, "design_pen", "Pen", true, |ui| {
+    craft_ui::section(ui, "design_pen", pen.label(), true, |ui| {
         note(ui, "Shapes set to Draw are drawn first, before anything is scored or cut.", t);
-        changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.pen_force).range(1..=33).speed(0.1))).changed();
-        changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.pen_speed).range(1..=30).speed(0.1))).changed();
+        changed |= force_speed(ui, s, pen, t);
+        if let Some(first) = tools::before_starting(pen) {
+            note(ui, first, t);
+        }
         let mut colours: Vec<[u8; 3]> = shown.iter().filter(|sh| sh.op == Op::Draw).map(|sh| sh.colour).collect();
         colours.sort_unstable();
         colours.dedup();
@@ -195,14 +228,78 @@ fn pen_section(ui: &mut Ui, shown: &[&crate::design::Shape], s: &mut CutSettings
             note(
                 ui,
                 &format!(
-                    "The drawn shapes are in {} colours, but they're all drawn with the one pen. For a pen of each colour, hide the others and draw a colour at a time.",
-                    colours.len()
+                    "The drawn shapes are in {} colours, but they're all drawn with the one {}. For a pen of each colour, hide the others and draw a colour at a time.",
+                    colours.len(),
+                    pen.name()
                 ),
                 t,
             );
         }
     });
     changed
+}
+
+/// The stones last chosen for a rhinestone template, for the inspector and the command alike.
+pub(super) fn stones(ctx: &egui::Context) -> Stones {
+    ctx.data_mut(|d| d.get_temp(egui::Id::new("design_rhinestone_stones"))).unwrap_or_default()
+}
+
+fn keep_stones(ctx: &egui::Context, stones: Stones) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("design_rhinestone_stones"), stones));
+}
+
+/// Make a rhinestone template of each selected shape, and select the templates.
+pub(super) fn make_template(doc: &mut Doc, sel: &[u64], stones: &Stones, now: f64) {
+    let mut made = Vec::new();
+    doc.edit_design("", now, |d| made = rhinestone::template(d, sel, stones));
+    if !made.is_empty() {
+        doc.view.selection = made;
+    }
+}
+
+/// Rhinestone holes for the selected shapes: along their outlines or across their insides,
+/// sized for the stones.
+pub(super) fn rhinestone_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens) {
+    craft_ui::section(ui, "design_rhinestones", "Rhinestone template", false, |ui| {
+        let mut stones = stones(ui.ctx());
+        row(ui, "Stones", t, |ui| {
+            let text = SIZES.iter().find(|(_, mm)| (mm - stones.size).abs() < 1e-9).map_or_else(String::new, |(ss, mm)| format!("{ss}, {mm} mm"));
+            egui::ComboBox::from_id_salt("design_stone_size").selected_text(text).width(ui.available_width()).show_ui(ui, |ui| {
+                for (ss, mm) in SIZES {
+                    if ui.selectable_label((mm - stones.size).abs() < 1e-9, format!("{ss}, {mm} mm")).clicked() {
+                        stones.size = mm;
+                    }
+                }
+            });
+        });
+        row(ui, "Spacing", t, |ui| {
+            if let Some(gap) = length(ui, stones.gap, design.inches, 0.0) {
+                stones.gap = gap;
+            }
+        });
+        row(ui, "", t, |ui| {
+            for (name, fill) in [("Outline", false), ("Fill", true)] {
+                if ui.selectable_label(stones.fill == fill, name).clicked() {
+                    stones.fill = fill;
+                }
+            }
+        });
+        keep_stones(ui.ctx(), stones);
+        note(
+            ui,
+            &format!(
+                "Holes {} mm wider than the stones, evenly along the outline or in rows across the inside, to cut or punch in template material.",
+                rhinestone::CLEARANCE_MM
+            ),
+            t,
+        );
+        if craft_ui::button_with_icon(ui, Some("layout-grid"), "Make a template", craft_ui::Variant::Secondary)
+            .on_hover_text("A shape of holes for each selected shape, which is hidden")
+            .clicked()
+        {
+            make_template(doc, sel, &stones, now);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -286,6 +383,30 @@ mod tests {
         run(&ctx, &mut app, &mut time, &["cut.design"]);
         let toasts = finish_cutting(&ctx, &mut app, &mut time);
         assert!(toasts.iter().any(|m| m.starts_with("Shapes are set to Draw with a pen")), "{toasts:?}");
+    }
+
+    #[test]
+    fn a_rhinestone_template_is_made_and_punched() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        let mut time = 0.0;
+        run(&ctx, &mut app, &mut time, &["design.add_heart", "view.fit", "design.rhinestones"]);
+        let d = design(&app);
+        let sel = app.doc().unwrap().view.selection.clone();
+        let [template] = sel.as_slice() else { panic!("{sel:?}") };
+        let t = d.get(*template).unwrap();
+        assert!(t.name.ends_with(" rhinestones") && t.polys().len() > 20, "{}", t.name);
+        assert_eq!(d.shapes.iter().filter(|s| s.hidden).count(), 1, "the heart");
+        // Undone in one go.
+        run(&ctx, &mut app, &mut time, &["edit.undo"]);
+        assert_eq!(design(&app).shapes.len(), 1);
+        run(&ctx, &mut app, &mut time, &["edit.redo"]);
+        app.settings.cut.tools.cutter = crate::cutter::tools::ToolKind::Punch;
+        run(&ctx, &mut app, &mut time, &["mode.cut", "cut.design"]);
+        let toasts = finish_cutting(&ctx, &mut app, &mut time);
+        assert!(toasts.iter().any(|m| m == "Put the punch tool in tool holder 1."), "{toasts:?}");
+        assert!(toasts.iter().any(|m| m.starts_with("Design cut.")), "{toasts:?}");
     }
 
     #[test]

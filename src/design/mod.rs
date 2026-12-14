@@ -15,6 +15,7 @@ pub mod ops;
 pub mod pattern;
 pub mod print;
 pub mod render;
+pub mod rhinestone;
 pub mod sticker;
 pub mod text;
 pub mod tile;
