@@ -21,7 +21,7 @@ Ticked off as each one is done:
       group, layers
 - [ ] Shapes, and a starter library of them
 - [x] Text in any installed font, with letter and line spacing, and curved text
-- [ ] SVG and DXF import
+- [x] SVG and DXF import
 - [ ] Pictures (PNG and JPG), with background removal and image trace
 - [ ] Weld, slice, unite, subtract, intersect and exclude
 - [ ] Offset

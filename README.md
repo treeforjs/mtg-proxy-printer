@@ -624,6 +624,15 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   move them about on their own; **Into a shape** keeps the outline as it is, so the
   design looks the same on a computer without the font. A font that isn't installed
   is pointed out, and Inter (which comes with MagicCraft) stands in for it.
+- **Import SVG and DXF files** with the import button on the rail, by dropping
+  them on the window, or by opening them with MagicCraft from your file manager. An
+  SVG comes in a shape for each path (and its text as outlines), in its own colours,
+  at its own size, and where its page puts it when that's on the material. A DXF
+  comes in a shape for each layer, in its units (millimetres when it has none), in
+  the middle of the material: lines, polylines with their arcs, circles, arcs,
+  ellipses, splines and blocks. Lines and arcs that meet end to end are joined into
+  whole outlines, so they cut as shapes rather than as loose pieces. Outlines that
+  don't close are cut as lines.
 - **Select** by clicking, Shift-click to add to the selection, or drag a box over
   shapes. Drag to move. Drag a corner to size (hold Shift to stretch freely), a side
   to stretch one way, and the round handle above to turn (Shift turns in steps of
@@ -727,6 +736,9 @@ magiccraft cut PROJECT --sheet N [--dry-run] [--svg OUT.svg]
                                     Cut one printed sheet (sheets count from 1)
 magiccraft cut DESIGN.mcdesign [--dry-run] [--svg OUT.svg]
                                     Cut a design, from the mat's top-left corner
+magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
+                                    Cut a drawing's outlines: an SVG where its
+                                    page puts them, a DXF in the middle of the mat
 magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
                                     Cut one card outline on blank paper, to try
                                     the cutter and blade before printing
@@ -755,6 +767,7 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | --- | --- |
 | Projects | `*.mtgproxy` (JSON). Images beside the project are stored as relative paths |
 | Designs | `*.mcdesign` (JSON, a project with a design in it) |
+| Drawings to import into designs | `*.svg`, `*.dxf` (ASCII) |
 | Settings | `~/.config/magiccraft/settings.json` |
 | Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |
 | Scans made in the app | `~/.local/share/magiccraft/scans/` |

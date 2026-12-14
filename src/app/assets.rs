@@ -38,6 +38,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("file-down", include_bytes!("../../assets/icons/file-down.svg")),
     ("file-output", include_bytes!("../../assets/icons/file-output.svg")),
     ("file-plus", include_bytes!("../../assets/icons/file-plus.svg")),
+    ("file-up", include_bytes!("../../assets/icons/file-up.svg")),
     ("flip-horizontal-2", include_bytes!("../../assets/icons/flip-horizontal-2.svg")),
     ("flip-vertical-2", include_bytes!("../../assets/icons/flip-vertical-2.svg")),
     ("folder-open", include_bytes!("../../assets/icons/folder-open.svg")),

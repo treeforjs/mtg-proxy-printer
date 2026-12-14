@@ -89,6 +89,10 @@ Usage:
                                       Cut one printed sheet (sheets count from 1)
   magiccraft cut DESIGN.mcdesign [--dry-run] [--svg OUT.svg]
                                       Cut a design, from the mat's top-left corner
+  magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg]
+                                      Cut a drawing's outlines: an SVG where its page
+                                      puts them (in the middle when they're off the mat),
+                                      a DXF in the middle of the mat
   magiccraft test-cut [--card mtg|poker|japanese] [--dry-run]
                                       Cut one card outline on blank paper, to try the
                                       cutter and blade before anything is printed
@@ -364,7 +368,17 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         "cut" => {
             let a = Args::parse(&rest, &["--sheet", "--svg"]);
             a.unknown_flags(&["--dry-run"])?;
-            let p = Project::load(Path::new(a.arg(0, "the project")?)).map_err(|e| e.to_string())?;
+            let path = Path::new(a.arg(0, "the project")?);
+            let p = if crate::design::import::can_import(path) {
+                let imported = crate::design::import::file(path)?;
+                let mut p = Project::new_design();
+                if let Some(d) = &mut p.design {
+                    d.import(imported.shapes, imported.keep_place);
+                }
+                p
+            } else {
+                Project::load(path).map_err(|e| e.to_string())?
+            };
             let settings = Settings::load();
             if let Some(design) = &p.design {
                 let job = crate::design::cut::job(design, &settings.cut)?;
@@ -1230,6 +1244,13 @@ mod tests {
         }
         p.save(&file).unwrap();
         assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run"])), 1);
+        // A drawing cuts as it is.
+        let drawing = dir.join("box.svg");
+        std::fs::write(&drawing, r#"<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50"><rect x="5" y="5" width="40" height="40"/></svg>"#).unwrap();
+        assert_eq!(run(&s(&["cut", drawing.to_str().unwrap(), "--dry-run", "--svg", svg.to_str().unwrap()])), 0);
+        assert!(std::fs::read_to_string(&svg).unwrap().contains("<path d=\"M"));
+        std::fs::write(&drawing, "not a drawing").unwrap();
+        assert_eq!(run(&s(&["cut", drawing.to_str().unwrap(), "--dry-run"])), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

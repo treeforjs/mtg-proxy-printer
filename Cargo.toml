@@ -19,6 +19,8 @@ ab_glyph = "0.2"
 # Text in designs: the installed fonts, laid out with their kerning and ligatures.
 fontdb = "0.23"
 rustybuzz = "0.20"
+# Reads SVG files to import into designs (the same reader the icons use), text and all.
+usvg = { version = "0.45", default-features = false, features = ["text"] }
 # Draws designs: on the canvas, and for printing.
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }
 # Checks an update's download against the release's checksums.

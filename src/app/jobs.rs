@@ -28,6 +28,7 @@ pub enum DialogPurpose {
     SaveList { doc: u64, format: crate::export::ListFormat },
     SaveChartPdf,
     OpenScan(super::measure::ScanOf),
+    ImportOutlines { doc: u64 },
 }
 
 #[derive(Debug)]

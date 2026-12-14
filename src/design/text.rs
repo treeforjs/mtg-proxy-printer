@@ -183,7 +183,16 @@ impl Laid {
 
 /// The fonts: those installed, and Inter.
 fn db() -> &'static fontdb::Database {
-    static DB: OnceLock<fontdb::Database> = OnceLock::new();
+    shared()
+}
+
+/// The fonts, to share with the SVG reader.
+pub fn font_db() -> Arc<fontdb::Database> {
+    shared().clone()
+}
+
+fn shared() -> &'static Arc<fontdb::Database> {
+    static DB: OnceLock<Arc<fontdb::Database>> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = fontdb::Database::new();
         // Tests use Inter alone, so they measure the same everywhere.
@@ -193,7 +202,9 @@ fn db() -> &'static fontdb::Database {
         for data in [crate::fonts::INTER, crate::fonts::INTER_MEDIUM, crate::fonts::INTER_SEMIBOLD] {
             db.load_font_data(data.to_vec());
         }
-        db
+        // SVG text falls back to Inter too.
+        db.set_sans_serif_family(FALLBACK);
+        Arc::new(db)
     })
 }
 

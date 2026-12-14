@@ -4,11 +4,12 @@
 use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 use craft_ui::tokens::{space, type_size};
-use craft_ui::{Tip, Tokens, Variant};
+use craft_ui::{Tip, Toast, Tokens, Variant};
 
 use super::super::App;
 use super::super::commands::Mode;
 use super::super::doc::Doc;
+use super::super::jobs::DialogPurpose;
 use crate::cutter::gpgl::Mat;
 use crate::design::text::{self, Text, TextAlign};
 use crate::design::{Align, Arrange, Basic, Design, Kind, MATERIAL_SIZES, MM_PER_INCH, Shape};
@@ -77,7 +78,7 @@ impl App {
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
         let units = design.map_or(0, |d| d.units(sel).len());
         Some(match id {
-            "file.new_design" => true,
+            "file.new_design" | "design.import" => true,
             "edit.delete" if doc.is_none() => return None,
             "edit.delete" => !sel.is_empty(),
             "edit.select_all" => design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked)),
@@ -100,6 +101,22 @@ impl App {
         let now = ctx.input(|i| i.time);
         if id == "file.new_design" {
             self.new_design();
+            return true;
+        }
+        if id == "design.import" {
+            if !self.designing() {
+                self.new_design();
+            }
+            self.home = false;
+            self.mode = Mode::Cards;
+            let Some(doc) = self.doc().map(|d| d.id) else { return true };
+            self.jobs.dialog(ctx, DialogPurpose::ImportOutlines { doc }, || {
+                rfd::FileDialog::new()
+                    .set_title("Import outlines")
+                    .add_filter("SVG and DXF", &crate::design::import::EXTENSIONS)
+                    .pick_files()
+                    .unwrap_or_default()
+            });
             return true;
         }
         let new_kind = match id {
@@ -173,6 +190,25 @@ impl App {
             },
         }
         true
+    }
+
+    /// Bring an SVG or DXF file's outlines into a design, and select them.
+    pub(in crate::app) fn import_outlines(&mut self, doc: u64, path: &std::path::Path, now: f64) {
+        let imported = match crate::design::import::file(path) {
+            Ok(i) => i,
+            Err(e) => {
+                self.toasts.push(Toast::error(e));
+                return;
+            }
+        };
+        let Some(d) = self.doc_by_id(doc).filter(|d| d.project.is_design()) else { return };
+        let mut ids = Vec::new();
+        d.edit_design("", now, |design| ids = design.import(imported.shapes, imported.keep_place));
+        let n = ids.len();
+        d.view.selection = ids;
+        let file = path.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+        let what = if n == 1 { "1 shape".to_owned() } else { format!("{n} shapes") };
+        self.toasts.push(Toast::undo(format!("Imported {what} from {file}")));
     }
 
     /// What cutting the design will do, at the top of the Cut panel.
@@ -282,7 +318,7 @@ fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
         // for several.
         let (w, h) = single.as_ref().map_or((b.w(), b.h()), Shape::size);
         let keep = !doc.view.free_size;
-        let is_line = single.as_ref().is_some_and(|s| !s.is_closed());
+        let is_line = single.as_ref().is_some_and(|s| matches!(s.kind, Kind::Line { .. }));
         row(ui, "Size", t, |ui| {
             let mut changed = None;
             if let Some(nw) = length(ui, w, inches, crate::design::MIN_SIZE_MM) {

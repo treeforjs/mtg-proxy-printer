@@ -102,6 +102,7 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.add_heart", "Add a heart", "Design › Shapes", Some("heart")), "love valentine shape"),
     kw(cmd("design.add_line", "Add a line", "Design › Shapes", Some("minus")), "score fold straight"),
     kw(cmd("design.add_text", "Add text", "Design", Some("type")), "words letters font type write"),
+    kw(cmd("design.import", "Import an SVG or DXF…", "Design", Some("file-up")), "open outline vector cut file inkscape illustrator cad"),
     kw(cmd("design.text_to_letters", "Turn text into letters", "Design › Text", Some("ungroup")), "split separate characters"),
     kw(cmd("design.text_to_shape", "Turn text into a shape", "Design › Text", Some("spline")), "outline convert path"),
     with_key(kw(cmd("design.duplicate", "Duplicate", "Design", Some("copy")), "copy clone again"), Modifiers::COMMAND, Key::D),
@@ -283,6 +284,7 @@ pub const ICONS_USED: &[&str] = &[
     "align-center",
     "align-right",
     "spline",
+    "file-up",
 ];
 
 #[cfg(test)]

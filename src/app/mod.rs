@@ -274,7 +274,19 @@ impl App {
         craft_ui::apply(ctx, &app.settings.theme);
         app.recover();
         for path in open {
-            app.open_project(&path);
+            if crate::design::import::can_import(&path) {
+                // A drawing opens as a new design of its own.
+                app.new_design();
+                if let Some(doc) = app.docs.get_mut(app.active) {
+                    doc.name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+                }
+                if let Some(doc) = app.doc().map(|d| d.id) {
+                    app.import_outlines(doc, &path, 0.0);
+                }
+                app.home = false;
+            } else {
+                app.open_project(&path);
+            }
         }
         if let Ok(m) = std::env::var("MTGPP_MODE") {
             app.mode = match m.as_str() {
@@ -307,7 +319,7 @@ impl App {
         if self.home { None } else { self.docs.get_mut(self.active) }
     }
 
-    fn doc_by_id(&mut self, id: u64) -> Option<&mut Doc> {
+    pub(in crate::app) fn doc_by_id(&mut self, id: u64) -> Option<&mut Doc> {
         self.docs.iter_mut().find(|d| d.id == id)
     }
 
@@ -1803,6 +1815,11 @@ impl App {
         let Some(first) = paths.first().cloned() else { return };
         match purpose {
             DialogPurpose::OpenProject => self.open_project(&first),
+            DialogPurpose::ImportOutlines { doc } => {
+                for p in &paths {
+                    self.import_outlines(doc, p, now);
+                }
+            }
             DialogPurpose::SaveProject { doc, then_close } => {
                 let Some(d) = self.doc_by_id(doc) else { return };
                 let path = if first.extension().is_some() { first } else { first.with_extension(d.project.extension()) };
@@ -1926,6 +1943,20 @@ impl App {
             |p: &PathBuf| p.extension().and_then(|e| e.to_str()).is_some_and(|e| IMAGE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
         for p in dropped.iter().filter(|p| p.extension().is_some_and(|e| e == project::EXTENSION || e == crate::design::EXTENSION)) {
             self.open_project(p);
+        }
+        // Outlines go in a design: a new one when cards are open.
+        let outlines: Vec<&PathBuf> = dropped.iter().filter(|p| crate::design::import::can_import(p)).collect();
+        if !outlines.is_empty() {
+            if !self.designing() {
+                self.new_design();
+            }
+            self.home = false;
+            self.mode = Mode::Cards;
+            if let Some(doc) = self.doc().map(|d| d.id) {
+                for p in outlines {
+                    self.import_outlines(doc, p, now);
+                }
+            }
         }
         let lists: Vec<&PathBuf> = dropped.iter().filter(|p| import::is_list_file(p)).collect();
         // Cards go in a card project: a new one when a design is open.

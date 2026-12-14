@@ -897,6 +897,9 @@ fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, commands: &mut Commands) {
                     }
                 }
             });
+            if craft_ui::icon_button(ui, "file-up", &Tip::new("Import an SVG or DXF"), false).clicked() {
+                commands.push("design.import".into());
+            }
             ui.add_space(space::MD);
             if craft_ui::icon_button(ui, "zoom-in", &Tip::new("Zoom in"), false).clicked() {
                 commands.push("view.zoom_in".into());
@@ -1069,6 +1072,30 @@ mod tests {
         assert!(!app.command_enabled("design.text_to_letters"));
         run(&ctx, &mut app, size, &mut time, &["edit.undo", "edit.select_all", "design.text_to_shape"]);
         assert!(matches!(design(&app).shapes.as_slice(), [Shape { kind: Kind::Path { .. }, .. }]));
+    }
+
+    #[test]
+    fn outlines_import_into_the_design_selected() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["file.new_design"]);
+        let dir = std::env::temp_dir().join(format!("design-import-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("tag.dxf");
+        std::fs::write(&file, "0\nSECTION\n2\nENTITIES\n0\nCIRCLE\n10\n0\n20\n0\n40\n20\n0\nCIRCLE\n10\n0\n20\n0\n40\n3\n0\nENDSEC\n0\nEOF\n")
+            .unwrap();
+        let doc = app.doc().unwrap().id;
+        app.import_outlines(doc, &file, 0.0);
+        frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+        assert_eq!(design(&app).shapes.len(), 1);
+        assert_eq!(design(&app).shapes[0].name, "tag");
+        assert_eq!(app.doc().unwrap().view.selection.len(), 1);
+        std::fs::write(&file, "nothing").unwrap();
+        app.import_outlines(doc, &file, 0.0);
+        assert_eq!(design(&app).shapes.len(), 1, "a file that can't be read adds nothing");
+        assert!(app.command_enabled("design.import"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

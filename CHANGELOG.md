@@ -21,6 +21,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   round a circle, up or down. It keeps the font's kerning and ligatures. Text can be
   turned into a shape for each letter, or into one shape that no longer needs the
   font.
+- **Import SVG and DXF files** into a design, from the rail, by dropping them on
+  the window, or by opening them with MagicCraft. SVGs keep their size, colours and
+  place on the page, text included; DXFs keep their units and layers, and loose
+  lines and arcs that meet are joined into whole outlines. `cut DRAWING.svg` (or
+  `.dxf`) cuts one straight from the command line.
 - **Cut the design** from its Cut step. The mat shows each cut in the order it's
   made, numbered, with the moves between them dashed. Cuts inside a shape go before
   the shape itself, so a piece never comes loose before its holes are cut; then the

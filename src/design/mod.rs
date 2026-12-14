@@ -4,6 +4,7 @@
 
 pub mod cut;
 pub mod geom;
+pub mod import;
 pub mod render;
 pub mod text;
 
@@ -350,9 +351,25 @@ impl Shape {
         geom::inside(&polys, p) || geom::distance_to(&polys, p) <= slop
     }
 
-    /// Whether the outline has an inside to fill.
+    /// Whether the outline has an inside to fill: not a line, nor an outline (such as one
+    /// imported) that doesn't come back to where it started.
     pub fn is_closed(&self) -> bool {
-        !matches!(self.kind, Kind::Line { .. })
+        match &self.kind {
+            Kind::Line { .. } => false,
+            Kind::Path { d } => {
+                let mut open = false;
+                for e in d {
+                    match e {
+                        El::Move(_) if open => return false,
+                        El::Move(_) => open = true,
+                        El::Close => open = false,
+                        _ => {}
+                    }
+                }
+                !open
+            }
+            _ => true,
+        }
     }
 }
 
@@ -796,6 +813,27 @@ impl Design {
         out
     }
 
+    /// Add imported shapes, grouped. They stay where the file put them if that's on the
+    /// material; otherwise they go in its middle. Returns their ids.
+    pub fn import(&mut self, mut shapes: Vec<Shape>, keep_place: bool) -> Vec<u64> {
+        let Some(b) = geom::union_all(shapes.iter().filter_map(Shape::bounds)) else { return Vec::new() };
+        let on_material = Bounds::new(0.0, 0.0, self.material.w, self.material.h).expand(0.01).contains_bounds(&b);
+        if !(keep_place && on_material) {
+            let ((mx, my), (cx, cy)) = (self.middle(), b.center());
+            for s in &mut shapes {
+                s.x += mx - cx;
+                s.y += my - cy;
+            }
+        }
+        if shapes.len() > 1 {
+            // Any number does: pasting gives the group an id of its own.
+            for s in &mut shapes {
+                s.group = Some(1);
+            }
+        }
+        self.paste(shapes, 0.0)
+    }
+
     /// Turn the shapes clockwise by `degrees` about `centre`.
     pub fn rotate_about(&mut self, ids: &[u64], centre: Point, degrees: f64) {
         let m = Affine::translate(-centre.0, -centre.1).then(&Affine::rotate(degrees)).then(&Affine::translate(centre.0, centre.1));
@@ -1058,6 +1096,24 @@ mod tests {
         assert!(d.shapes.first().is_some_and(|s| s.id == below) && d.shapes.last().is_some_and(|s| s.id == above));
         let pieces: Vec<Poly> = letters.iter().flat_map(|l| d.get(*l).unwrap().polys()).collect();
         assert!(same(&pieces, &world), "each letter stays where it was");
+    }
+
+    #[test]
+    fn imports_stay_where_they_are_on_the_material_or_go_in_the_middle() {
+        let mut d = Design::default();
+        let file = br#"<svg xmlns="http://www.w3.org/2000/svg" width="200mm" height="200mm" viewBox="0 0 200 200">
+            <rect x="10" y="10" width="20" height="20"/><path d="M50 50 L80 80" stroke="black"/></svg>"#;
+        let shapes = import::svg(file, "x").unwrap();
+        let ids = d.import(shapes.clone(), true);
+        assert_eq!(d.units(&ids).len(), 1, "grouped");
+        let b = d.bounds(&ids).unwrap();
+        assert!(near(b.x0, 10.0) && near(b.y0, 10.0), "{b:?}");
+        assert!(d.get(ids[0]).unwrap().is_closed() && !d.get(ids[1]).unwrap().is_closed(), "the path is open, so it's a line");
+        let again = d.import(shapes, false);
+        let (mx, my) = d.middle();
+        let c = d.bounds(&again).unwrap().center();
+        assert!(near(c.0, mx) && near(c.1, my));
+        assert_ne!(d.get(again[0]).unwrap().group, d.get(ids[0]).unwrap().group);
     }
 
     #[test]
