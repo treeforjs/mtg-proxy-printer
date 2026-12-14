@@ -1586,6 +1586,8 @@ impl App {
         let mut tile = None;
         // A design that printed is cut like a sheet: found by its marks.
         let mut printed = false;
+        // A sticker sheet's cut right through, after its kiss cut.
+        let mut more: Vec<CutJob> = Vec::new();
         let (doc, sheet, job): (u64, Option<usize>, Build) = match kind {
             CutKind::Calibration | CutKind::Test => {
                 let l = match self.calibration_layout() {
@@ -1621,11 +1623,14 @@ impl App {
                     Err(e) => return self.toasts.push(Toast::error(e)),
                 }
             }
-            CutKind::Design => match self.design_job() {
-                Some(Ok((d, j, t))) => {
+            CutKind::Design => match self.design_jobs() {
+                Some(Ok((d, jobs, t))) => {
                     tile = t;
-                    printed = j.marks.is_some();
-                    (d, None, ready(j))
+                    let mut jobs = jobs.into_iter();
+                    let Some(first) = jobs.next() else { return };
+                    printed = first.marks.is_some();
+                    more = jobs.collect();
+                    (d, None, ready(first))
                 }
                 Some(Err(e)) => return self.toasts.push(Toast::error(e)),
                 None => return,
@@ -1684,13 +1689,15 @@ impl App {
             };
             let cancel = r.cancel.clone();
             let go_on = go_on.as_deref();
-            let result = if dry {
-                cutter::run_job_pausing(DryRunTransport::new(), &job, &cancel, go_on, report)
-            } else {
-                let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
-                cutter::run_job_pausing(t, &job, &cancel, go_on, report)
-            };
-            result.map_err(|e| e.to_string())?;
+            for job in std::iter::once(&job).chain(&more) {
+                let result = if dry {
+                    cutter::run_job_pausing(DryRunTransport::new(), job, &cancel, go_on, &report)
+                } else {
+                    let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
+                    cutter::run_job_pausing(t, job, &cancel, go_on, &report)
+                };
+                result.map_err(|e| e.to_string())?;
+            }
             r.send(match kind {
                 CutKind::Test => Msg::TestCut,
                 CutKind::Texture if foil == crate::texture::Foil::Sticker => {

@@ -14,6 +14,7 @@ pub mod offset;
 pub mod pattern;
 pub mod print;
 pub mod render;
+pub mod sticker;
 pub mod text;
 pub mod tile;
 pub mod trace;
@@ -525,6 +526,9 @@ pub struct Design {
     /// pressed on face down. A design that prints is cut mirrored with it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mirror_print: bool,
+    /// Made into a sticker sheet: its printed shapes bordered and kiss-cut.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stickers: Option<sticker::Stickers>,
 }
 
 impl Default for Design {
@@ -541,6 +545,7 @@ impl Default for Design {
             weeding: weed::Weeding::default(),
             mirror_cut: false,
             mirror_print: false,
+            stickers: None,
         }
     }
 }

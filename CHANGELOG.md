@@ -87,6 +87,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   from the back, and in the Print step for sublimation and transfer paper, which are
   pressed on face down. A printed design is cut mirrored with its print. A design
   with words in it, or named for a shirt or iron-on, gets a reminder in the Cut step.
+- **Sticker sheets**: each printed shape gets a border, printed with it, and is
+  kiss-cut round it with lighter blade settings of its own. Then the sheet can be cut
+  out round them all with the Cut step's settings, or each sticker cut right out
+  instead. **Fill the page** lays copies of a sticker out in rows, clear of the
+  registration marks.
 
 ### Cards
 

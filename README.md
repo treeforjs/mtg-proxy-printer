@@ -807,6 +807,20 @@ it's off. Sublimation and transfer paper are pressed on face down, so turn on
 mirrored, the registration marks stay where the cutter looks for them, and the cut
 follows the print. The command line uses the design's settings.
 
+**Sticker sheets.** For sticker paper, turn on **Make it a sticker sheet** in the
+Print step. Each printed shape gets a border round it (3 mm unless you change it, in
+white or a colour you choose), printed under it, and the cutter kiss-cuts round the
+border: through the sticker but not its backing, so it peels off the sheet. The kiss
+cut has its own force, speed, depth and passes, lighter than the cut right through;
+try them on a spare sheet first. Under **Cut**, choose to leave the sheet whole, to
+cut the sheet out round the stickers afterwards (the cutter finds the marks again and
+cuts with the Cut step's blade settings, a margin out from the stickers), or to cut
+each sticker right out instead. To make many of one sticker, select it and choose
+**Fill the page**: copies go in rows, the gap you set apart, filling the page inside
+the marks and clear of them. The Cut step's mat shows every cut in order, the sheet
+last. Overlapping stickers each get their own border; flatten them first to make
+one sticker of them.
+
 ## Command line
 
 The app's jobs can also run from a terminal. They share the app's blade, printer and

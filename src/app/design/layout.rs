@@ -100,8 +100,8 @@ pub(super) fn tile_grid(ui: &Ui, painter: &Painter, doc: &Doc, design: &Design, 
 /// the design is cut in tiles.
 pub(super) fn cut_preview(ui: &Ui, doc: &Doc, design: &Design) -> (Vec<Piece>, Point) {
     if !design.tiling.on {
-        // As the blade cuts it: mirrored for iron-on.
-        return (cut::plan(&crate::design::mirror::as_cut(design)), (0.0, 0.0));
+        // As the blade cuts it: mirrored for iron-on, a sticker round its border.
+        return (cut::plan(&crate::design::sticker::as_cut(design, &doc.project.layout)), (0.0, 0.0));
     }
     tile_preview(&cached(ui, doc, design), doc.view.tile)
 }
@@ -159,26 +159,28 @@ pub(super) fn tiling_rows(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64,
 /// The tile being cut and how many tiles there are, when a design is cut in tiles.
 type TileOf = Option<(usize, usize)>;
 
-/// The cut job for the design: the tile to cut next when it's cut in tiles, with that tile's
-/// number and how many tiles there are.
-fn design_job(doc: &Doc, settings: &CutSettings) -> Result<(CutJob, TileOf), String> {
+/// A design's cut jobs, with the document's id and the tile being cut.
+type DesignJobs = (u64, Vec<CutJob>, TileOf);
+
+/// The design's cut jobs, in order: one, or a sticker sheet's kiss cut and then its cut right
+/// through. Found by the marks when some of it printed.
+fn design_jobs(doc: &Doc, settings: &CutSettings) -> Result<(Vec<CutJob>, TileOf), String> {
     let design = doc.design().ok_or_else(|| "There's no design open.".to_owned())?;
     if !design.tiling.on {
-        // Found by its marks when some of it printed.
-        return crate::design::print::job(design, &doc.project.layout, settings).map(|j| (j, None));
+        return crate::design::sticker::jobs(design, &doc.project.layout, settings).map(|j| (j, None));
     }
     tile::check(design)?;
     let l = tile::layout(design);
     let n = current_tile(&l, doc.view.tile).ok_or_else(|| "There's nothing to cut on any tile.".to_owned())?;
-    Ok((tile::job(design, settings, n)?, Some((n, l.tiles.len()))))
+    Ok((vec![tile::job(design, settings, n)?], Some((n, l.tiles.len()))))
 }
 
 impl App {
-    /// The active design's cut job, with the tile's number and the count of tiles when it's
+    /// The active design's cut jobs, with the tile's number and the count of tiles when it's
     /// cut in tiles.
-    pub(in crate::app) fn design_job(&self) -> Option<Result<(u64, CutJob, TileOf), String>> {
+    pub(in crate::app) fn design_jobs(&self) -> Option<Result<DesignJobs, String>> {
         let d = self.doc().filter(|d| d.design().is_some())?;
-        Some(design_job(d, &self.settings.cut).map(|(j, tile)| (d.id, j, tile)))
+        Some(design_jobs(d, &self.settings.cut).map(|(j, tile)| (d.id, j, tile)))
     }
 
     /// The Cut step's main button: the tile to cut next, when the design is cut in tiles.
@@ -581,7 +583,8 @@ mod tests {
         let plan = cut::plan(design(&app));
         assert!(plan.len() > plain + 2, "{} cuts, {plain} without weeding", plan.len());
         assert!(plan.last().is_some_and(|p| p.shape == 0 && p.poly.closed), "the box last");
-        let Some(Ok((_, job, None))) = app.design_job() else { panic!("no job") };
+        let Some(Ok((_, jobs, None))) = app.design_jobs() else { panic!("no job") };
+        let job = &jobs[0];
         assert_eq!(job.paths.len(), plan.len());
         run(&ctx, &mut app, &mut time, &["cut.design"]);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);

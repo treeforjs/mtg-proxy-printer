@@ -17,6 +17,7 @@ use crate::design::mirror;
 use crate::design::pattern::{self, Pattern, SIZES, Style};
 use crate::design::print::{self, Page};
 use crate::design::render::Placement;
+use crate::design::sticker::{self, Sheet, Stickers};
 use crate::design::{Design, Shape};
 use crate::printing::{self, Quality};
 use crate::project::Project;
@@ -172,6 +173,59 @@ fn pattern_rows(ui: &mut Ui, doc: &mut Doc, design: &Design, ids: &[u64], now: f
     });
 }
 
+/// A sticker sheet's settings: the border, what's cut and how hard, and filling the page.
+fn sticker_settings(ui: &mut Ui, stickers: &mut Option<Stickers>, run: &mut Vec<&str>, t: &Tokens) {
+    let mut on = stickers.is_some();
+    if ui
+        .checkbox(&mut on, "Make it a sticker sheet")
+        .on_hover_text("Each printed shape gets a border, printed with it, and is kiss-cut round it: through the sticker, not its backing.")
+        .changed()
+    {
+        *stickers = on.then(Stickers::default);
+    }
+    let Some(st) = stickers else {
+        note(ui, "For sticker paper: each printed shape bordered and kiss-cut, so it peels off the sheet.", t);
+        return;
+    };
+    row(ui, "Border", t, |ui| {
+        ui.add(mm(&mut st.border, 0.0..=sticker::MAX_BORDER, 0.05))
+            .on_hover_text("How far the border reaches past the shape. Nothing cuts on its edge.");
+        egui::color_picker::color_edit_button_srgb(ui, &mut st.border_colour)
+            .on_hover_text("The border's colour. White prints nothing on white paper.");
+    });
+    row(ui, "Cut", t, |ui| {
+        egui::ComboBox::from_id_salt("design_sticker_cut").selected_text(st.sheet.label()).width(190.0).show_ui(ui, |ui| {
+            for sheet in Sheet::ALL {
+                ui.selectable_value(&mut st.sheet, sheet, sheet.label());
+            }
+        });
+    });
+    if st.sheet == Sheet::Around {
+        row(ui, "Margin", t, |ui| ui.add(mm(&mut st.margin, 0.0..=30.0, 0.1))).on_hover_text("Room left round the stickers.");
+    }
+    if st.sheet != Sheet::Through {
+        let k = &mut st.kiss;
+        row(ui, "Kiss force", t, |ui| ui.add(egui::DragValue::new(&mut k.force).range(1..=33).speed(0.1)));
+        row(ui, "Kiss speed", t, |ui| ui.add(egui::DragValue::new(&mut k.speed).range(1..=30).speed(0.1)));
+        row(ui, "Kiss depth", t, |ui| ui.add(egui::DragValue::new(&mut k.depth).range(0..=10).speed(0.05)));
+        row(ui, "Kiss passes", t, |ui| ui.add(egui::DragValue::new(&mut k.passes).range(1..=5).speed(0.05)));
+        note(
+            ui,
+            "The kiss cut goes through the sticker, not its backing: try it on a spare sheet first. Cutting right through uses the blade settings in the Cut step.",
+            t,
+        );
+    }
+    row(ui, "Copies", t, |ui| {
+        ui.add(mm(&mut st.gap, 0.0..=20.0, 0.05)).on_hover_text("Room between copies, borders and all");
+        if craft_ui::button_with_icon(ui, Some("layout-grid"), "Fill the page", Variant::Secondary)
+            .on_hover_text("Copies of the selection in rows, filling the page inside the marks")
+            .clicked()
+        {
+            run.push("design.fill_sheet");
+        }
+    });
+}
+
 /// The marks round the page, a dashed line round the area inside them, and the rest of the
 /// page shaded: what's there can't be cut where it printed. Only for designs that print.
 pub(super) fn overlay(painter: &egui::Painter, project: &Project, design: &Design, m: Mapping) {
@@ -191,6 +245,15 @@ pub(super) fn overlay(painter: &egui::Painter, project: &Project, design: &Desig
     painter.extend(egui::Shape::dashed_line(&corners, Stroke::new(1.0, DASH), 6.0, 4.0));
     for r in page.marks.rects() {
         painter.rect_filled(screen_rect(m, r.x, r.y, r.x2(), r.y2()), 0.0, Color32::BLACK);
+    }
+    // Each sticker's border: where it's kiss-cut.
+    if let Some(st) = sticker::active(design) {
+        for s in print::printed(design) {
+            for p in sticker::border(s, st.border) {
+                let pts: Vec<egui::Pos2> = p.cut_points().iter().map(|&q| m.pos(q)).collect();
+                painter.add(egui::Shape::line(pts, Stroke::new(1.0, DASH)));
+            }
+        }
     }
 }
 
@@ -233,7 +296,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
         painter.image(tex.id(), draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
     // Where the blade goes, thin, over the print.
-    for piece in crate::design::cut::pieces(&mirror::as_cut(&design)) {
+    for piece in crate::design::cut::pieces(&sticker::as_cut(&design, &doc.project.layout)) {
         let pts: Vec<egui::Pos2> = piece.poly.cut_points().iter().map(|&q| m.pos(q)).collect();
         painter.add(egui::Shape::line(pts, Stroke::new(1.0, t.accent)));
     }
@@ -297,6 +360,10 @@ impl App {
             "design.toggle_print" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(Shape::is_closed))),
             "design.flatten" => design.is_some_and(|d| flatten::can_flatten(d, sel)),
             "design.pattern_picture" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(Shape::is_closed))),
+            "design.fill_sheet" => {
+                let layout = self.doc().map(|d| &d.project.layout);
+                !sel.is_empty() && design.zip(layout).is_some_and(|(d, l)| print::page(d, l).is_ok())
+            }
             "design.unflatten" => design.is_some_and(|d| flatten::can_unflatten(d, sel)),
             _ => return None,
         })
@@ -338,6 +405,23 @@ impl App {
                 d.edit_design("", now, |design| made = flatten::flatten(design, &sel));
                 match made {
                     Ok(id) => d.view.selection = vec![id],
+                    Err(e) => self.toasts.push(Toast::error(e)),
+                }
+            }
+            "design.fill_sheet" => {
+                let Some(d) = self.doc_mut() else { return true };
+                let (sel, layout) = (d.view.selection.clone(), d.project.layout.clone());
+                let mut made = Err(String::new());
+                d.edit_design("", now, |design| {
+                    let gap = design.stickers.as_ref().map_or(Stickers::default().gap, |s| s.gap);
+                    made = sticker::fill(design, &layout, &sel, gap);
+                });
+                match made {
+                    Ok(ids) => {
+                        let n = ids.len();
+                        d.view.selection = ids;
+                        self.toasts.push(Toast::undo(format!("Filled the page: {n} in all")));
+                    }
                     Err(e) => self.toasts.push(Toast::error(e)),
                 }
             }
@@ -492,6 +576,8 @@ impl App {
                 });
             });
         });
+        let mut stickers = design.stickers.clone();
+        craft_ui::section(ui, "design_stickers", "Sticker sheet", true, |ui| sticker_settings(ui, &mut stickers, &mut run, t));
         craft_ui::section(ui, "design_marks", "Registration marks", false, |ui| {
             note(ui, "The cutter's sensor finds these marks to line its cuts up with the print. Keep the design inside the dashed line.", t);
             row(ui, "Inset", t, |ui| ui.add(mm(&mut layout.reg_inset_mm, 3.0..=30.0, 0.1))).on_hover_text("Distance from the paper edge.");
@@ -569,14 +655,30 @@ impl App {
             if mirrored != design.mirror_print {
                 d.edit_design("", now, |d| d.mirror_print = mirrored);
             }
+            if stickers != design.stickers {
+                d.edit_design("design.stickers", now, |d| d.stickers = stickers);
+            }
         }
         self.pending.extend(run.into_iter().map(Into::into));
     }
 
-    /// The Cut step's Mirror switch: for iron-on, cut from the back. A design that prints is
-    /// cut as it printed, so it follows the print's switch instead.
-    pub(in crate::app) fn design_mirror_cut(&mut self, ui: &mut Ui, design: &Design, t: &Tokens) {
+    /// The Cut step's own settings for a design: what a sticker sheet's cuts are, and the
+    /// Mirror switch: for iron-on, cut from the back. A design that prints is cut as it
+    /// printed, so it follows the print's switch instead.
+    pub(in crate::app) fn design_cut_options(&mut self, ui: &mut Ui, design: &Design, t: &Tokens) {
         let now = ui.input(|i| i.time);
+        if let Some(st) = sticker::active(design) {
+            let n = print::printed(design).count();
+            let stickers = if n == 1 { "1 sticker".to_owned() } else { format!("{n} stickers") };
+            let k = st.kiss;
+            let kiss = format!("Kiss-cuts {stickers} round their borders (force {}, speed {}, depth {})", k.force, k.speed, k.depth);
+            let text = match st.sheet {
+                Sheet::Kiss => format!("{kiss}, leaving the sheet whole."),
+                Sheet::Around => format!("{kiss}, then finds the marks again and cuts the sheet out round them with the blade settings below."),
+                Sheet::Through => format!("Cuts {stickers} right out round their borders, with the blade settings below."),
+            };
+            note(ui, &text, t);
+        }
         let prints = print::prints(design);
         let mut on = mirror::cut_mirrored(design);
         let r = ui
@@ -756,6 +858,34 @@ mod tests {
         run(&ctx, &mut app, size, &mut time, &["mode.print", "mode.cut"]);
         assert_eq!(app.mode, Mode::Cut);
         assert!(mirror::cut_mirrored(app.doc().and_then(Doc::design).unwrap()));
+    }
+
+    #[test]
+    fn a_sticker_sheet_fills_the_page_and_is_cut_twice() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["design.add_star"]);
+        assert!(!app.command_enabled("design.fill_sheet"), "not on printer paper");
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", time, |d| {
+                d.material = Material { w: 215.9, h: 279.4 };
+                d.shapes.iter_mut().for_each(|s| s.print = true);
+                d.stickers = Some(Stickers { sheet: Sheet::Around, ..Stickers::default() });
+            });
+        }
+        assert!(app.command_enabled("design.fill_sheet"));
+        run(&ctx, &mut app, size, &mut time, &["design.fill_sheet"]);
+        let n = app.doc().and_then(Doc::design).unwrap().shapes.len();
+        assert!(n >= 12, "{n} stars");
+        assert_eq!(app.doc().unwrap().view.selection.len(), n, "all selected");
+        assert!(toasts(&app).iter().any(|m| m == &format!("Filled the page: {n} in all")), "{:?}", toasts(&app));
+        run(&ctx, &mut app, size, &mut time, &["mode.print", "view.fit", "mode.cut", "cut.design"]);
+        wait(&ctx, &mut app, size, &mut time, "Cutting");
+        assert!(toasts(&app).iter().any(|m| m.starts_with("Design cut.")), "{:?}", toasts(&app));
+        run(&ctx, &mut app, size, &mut time, &["edit.undo"]);
+        assert_eq!(app.doc().and_then(Doc::design).unwrap().shapes.len(), 1, "undone in one go");
     }
 
     #[test]

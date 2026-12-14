@@ -244,7 +244,7 @@ impl App {
             match crate::design::print::check_cut(&design, &layout) {
                 Err(e) => super::super::inspector::warning(ui, &e, t),
                 Ok(()) => {
-                    let pieces = crate::design::cut::plan(&design);
+                    let pieces = crate::design::cut::plan(&crate::design::sticker::as_cut(&design, &layout));
                     let polys: Vec<_> = pieces.iter().map(|p| p.poly.clone()).collect();
                     let length: f64 = polys.iter().map(crate::design::geom::Poly::length).sum();
                     let cuts = if pieces.len() == 1 { "1 cut".to_owned() } else { format!("{} cuts", pieces.len()) };
@@ -270,7 +270,7 @@ impl App {
                     }
                 }
             }
-            self.design_mirror_cut(ui, &design, t);
+            self.design_cut_options(ui, &design, t);
             ui.add_enabled_ui(!cutting, |ui| {
                 if craft_ui::button_with_icon(ui, Some("scissors"), "Cut the design", Variant::Primary).clicked() {
                     self.pending.push("cut.design".into());

@@ -151,6 +151,7 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.flatten", "Flatten: print as one, cut only round it", "Design", Some("layers")), "merge combine sticker print then cut outline"),
     kw(cmd("design.unflatten", "Unflatten", "Design", Some("ungroup")), "separate split apart flattened"),
     kw(cmd("design.pattern_picture", "Fill with a picture, repeated", "Design", Some("image")), "pattern tile texture print"),
+    kw(cmd("design.fill_sheet", "Fill the page with copies of the selection", "Print", Some("layout-grid")), "sticker sheet grid repeat copies"),
     with_key(cmd("view.fit", "Fit the mat in the window", "View", Some("maximize")), Modifiers::COMMAND, Key::Num0),
     with_key(cmd("view.zoom_in", "Zoom in", "View", Some("zoom-in")), Modifiers::COMMAND, Key::Plus),
     with_key(cmd("view.zoom_out", "Zoom out", "View", Some("zoom-out")), Modifiers::COMMAND, Key::Minus),

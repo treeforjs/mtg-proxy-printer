@@ -9,7 +9,7 @@ use tiny_skia::{BlendMode, Paint, Pixmap, Transform};
 
 use super::geom::{self, Bounds, Point, Poly};
 use super::render::{self, Placement};
-use super::{Design, MM_PER_INCH, Shape, cut, mirror};
+use super::{Design, MM_PER_INCH, Shape, cut, mirror, sticker};
 use crate::cutpaths;
 use crate::cutter::CutJob;
 use crate::cutter::gpgl::CutSettings;
@@ -126,8 +126,9 @@ fn meets(polys: &[Poly], z: &Bounds) -> bool {
 /// it has found them. The page when there's nothing.
 pub fn check(design: &Design, layout: &LayoutSettings) -> Result<Page, String> {
     let page = page(design, layout)?;
-    // Where the ink lands, mirrored or not; the cut follows it.
-    let shown = mirror::as_printed(design);
+    // Where the ink lands (stickers' borders and all), mirrored or not; the cut follows it.
+    let shown = sticker::cut_design(design);
+    let shown = mirror::as_printed(&shown);
     let design = shown.as_ref();
     let area = page.area().expand(1e-6);
     let zones = page.clear_zones();
@@ -170,6 +171,17 @@ pub fn render(design: &Design, page: &Page, width: u32, height: u32, at: &Placem
     let m = at.matrix();
     // Mirrored, the whole picture turns over, patterns and pictures in it too.
     let through = if mirror::print_mirrored(design) { mirror::matrix(design).then(&m) } else { m };
+    // A sticker sheet's borders go under the stickers.
+    if let Some(st) = sticker::active(design).filter(|st| st.border > 0.0) {
+        let mut paint = Paint::default();
+        paint.set_color_rgba8(st.border_colour[0], st.border_colour[1], st.border_colour[2], 255);
+        paint.anti_alias = true;
+        for s in printed(design) {
+            if let Some(path) = render::skia_path(&geom::from_polys(&sticker::border(s, st.border)), &through) {
+                pixmap.fill_path(&path, &paint, tiny_skia::FillRule::EvenOdd, Transform::identity(), None);
+            }
+        }
+    }
     for s in printed(design) {
         render::draw_through(&mut pixmap, s, &through, 1.0);
     }
@@ -194,7 +206,8 @@ pub fn render(design: &Design, page: &Page, width: u32, height: u32, at: &Placem
 /// The printed shapes as a picture for the page, at `dpi`, and the box it covers on the page
 /// (in millimetres, its corner on a whole pixel). None when nothing prints inside the marks.
 pub fn image(design: &Design, page: &Page, dpi: f64) -> Option<(Pixmap, Bounds)> {
-    let b = geom::union_all(printed(&mirror::as_printed(design)).filter_map(Shape::bounds))?;
+    let grow = sticker::active(design).map_or(0.0, |st| st.border.max(0.0));
+    let b = geom::union_all(printed(&mirror::as_printed(design)).filter_map(Shape::bounds))?.expand(grow);
     let a = page.area();
     let b = Bounds::new(b.x0.max(a.x0), b.y0.max(a.y0), b.x1.min(a.x1), b.y1.min(a.y1));
     if b.x0 >= a.x1 || b.y0 >= a.y1 || b.w() <= 0.0 || b.h() <= 0.0 {
