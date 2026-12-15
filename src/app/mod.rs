@@ -1600,6 +1600,8 @@ impl App {
         let mut instructions = Vec::new();
         // The mat being cut, when the design is cut on a mat for each colour.
         let mut mat = None;
+        // The page being cut, when the design printed on several.
+        let mut page = None;
         // A design cut from the roll, with no mat: fed out at the end, to be cut off.
         let roll = kind == CutKind::Design && self.doc().and_then(|d| d.design()).is_some_and(|d| d.mat == crate::cutter::gpgl::Mat::None);
         let (doc, sheet, stages): (u64, Option<usize>, Build) = match kind {
@@ -1647,6 +1649,15 @@ impl App {
                 }
                 Err(e) => return self.toasts.push(Toast::error(e)),
             },
+            CutKind::Design if self.doc().and_then(|d| d.design()).is_some_and(|d| crate::design::pages::count(d) > 1) => match self.page_job() {
+                Ok((d, stages, p)) => {
+                    page = Some(p);
+                    printed = true;
+                    instructions = cutter::tools::instructions(&stages);
+                    (d, None, Box::new(move || Ok(stages)))
+                }
+                Err(e) => return self.toasts.push(Toast::error(e)),
+            },
             CutKind::Design => match self.design_jobs() {
                 Some(Ok((d, stages, t))) => {
                     tile = t;
@@ -1667,9 +1678,10 @@ impl App {
         let dry = self.dry_run;
         let what = match (kind, sheet) {
             (CutKind::Test, _) => "the test card".to_owned(),
-            (CutKind::Design, _) => match (&mat, tile) {
-                (Some(m), _) if m.of > 1 => format!("mat {} of {}", m.mat + 1, m.of),
-                (_, Some((n, total))) => format!("tile {n} of {total}"),
+            (CutKind::Design, _) => match (&mat, tile, &page) {
+                (Some(m), ..) if m.of > 1 => format!("mat {} of {}", m.mat + 1, m.of),
+                (_, Some((n, total)), _) => format!("tile {n} of {total}"),
+                (.., Some(p)) => format!("page {} of {}", p.page + 1, p.of),
                 _ => "the design".to_owned(),
             },
             (CutKind::Reference, _) => "the reference card".to_owned(),
@@ -1679,6 +1691,11 @@ impl App {
             (_, None) => "the calibration sheet".to_owned(),
         };
         let doing = if kind == CutKind::Texture { "Pressing" } else { "Cutting" };
+        // Which printed page to load, when the design printed on several.
+        let load_page = page.as_ref().map(|p| {
+            let n = p.page + 1;
+            (format!("Load the mat with printed page {n}"), format!("Load the mat with printed page {n}: top-left corner against the guide."))
+        });
         // A card beside a mark may be covered while the marks are read.
         self.go_on = Arc::new(AtomicBool::new(false));
         self.marks_found = false;
@@ -1695,6 +1712,7 @@ impl App {
                             "Load the mat with a blank sheet",
                             "Load the mat with blank paper or card stock in the top-left corner, against the guide. Nothing needs to be printed on it.",
                         ),
+                        CutKind::Design if let Some((status, toast)) = &load_page => (status.as_str(), toast.as_str()),
                         CutKind::Design if !printed => match &mat {
                             Some(m) => (m.status.as_str(), m.load.as_str()),
                             None if roll => ("Load the roll", "Load the material from the roll, with no mat: square against the guide."),
@@ -1749,13 +1767,14 @@ impl App {
                 CutKind::FoilCards => Msg::Saved {
                     message: "Foil cards cut. Print the sheet on clear sticker paper, cut it, and stick each card on its foil card.".into(),
                 },
-                CutKind::Design => match (mat, tile) {
-                    (Some(cut), _) => Msg::MatCut { doc, cut: Box::new(cut) },
-                    (None, Some((tile, _))) => Msg::TileCut { doc, tile },
-                    (None, None) if roll => {
+                CutKind::Design => match (mat, tile, page) {
+                    (Some(cut), ..) => Msg::MatCut { doc, cut: Box::new(cut) },
+                    (None, Some((tile, _)), _) => Msg::TileCut { doc, tile },
+                    (None, None, Some(cut)) => Msg::PageCut { doc, cut: Box::new(cut) },
+                    (None, None, None) if roll => {
                         Msg::Saved { message: "Design cut. Cut it off the roll below the cut, and peel the pieces off.".into() }
                     }
-                    (None, None) => Msg::Saved { message: "Design cut. Unload the mat and peel the pieces off.".into() },
+                    (None, None, None) => Msg::Saved { message: "Design cut. Unload the mat and peel the pieces off.".into() },
                 },
                 CutKind::Reference => {
                     Msg::Saved { message: "Reference card cut out. Lay it on the scanner glass with your real cards, a little apart.".into() }
@@ -1910,6 +1929,7 @@ impl App {
                     self.toasts.push(Toast::info("Marks found. Peel off the sticky note, then continue.").with_action("Continue", "cut.go_on"));
                 }
                 Msg::MatCut { doc, cut } => self.mat_cut(doc, *cut),
+                Msg::PageCut { doc, cut } => self.page_cut(doc, *cut),
                 Msg::TestCut => {
                     self.setup_done(now, |s| &mut s.test_cut);
                     self.toasts.push(Toast::success(

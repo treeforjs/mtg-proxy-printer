@@ -57,14 +57,17 @@ Usage:
   magiccraft pdf PROJECT OUT.pdf [--fronts] [--sheets N|N-M]
                                       Write the print sheets, each followed by its
                                       back when card backs are on in the app
-  magiccraft pdf DESIGN.mcdesign OUT.pdf
+  magiccraft pdf DESIGN.mcdesign OUT.pdf [--page N]
                                       Write a design's printed shapes on a page the size
-                                      of its material, with registration marks round them
+                                      of its material, with registration marks round them:
+                                      every page of one printed on several, or page N
   magiccraft print PROJECT [--backs] [--sheets N|N-M]
                                       Print the fronts at 100%, or with --backs the
                                       backs, after turning the printed sheets over.
                                       --sheets 9-15 prints sheets 9 to 15 only
-  magiccraft print DESIGN.mcdesign    Print a design's printed shapes, to cut out after
+  magiccraft print DESIGN.mcdesign [--page N]
+                                      Print a design's printed shapes, to cut out after:
+                                      every page in one go, or page N (pages count from 1)
   magiccraft export DESIGN.mcdesign OUT.svg|.dxf|.pdf|.png [--dpi N]
                                       Export a design for other programs, as the
                                       extension says: an SVG of its shapes in their
@@ -109,6 +112,10 @@ Usage:
                                       printed shapes; one cut in tiles a tile at a time
                                       (the first with something on it, unless --tile
                                       says). It says first what goes in each tool holder
+  magiccraft cut DESIGN.mcdesign --page N [--dry-run] [--svg OUT.svg] [--material NAME]
+                                      Cut one printed page of a design printed over
+                                      several, where it printed (pages count from 1;
+                                      without --page, page 1)
   magiccraft cut DESIGN.mcdesign --mat N [--dry-run] [--svg OUT.svg] [--material NAME]
                                       Cut one mat of a design cut on a mat for each
                                       colour, laid out as the Cut step shows them (mats
@@ -341,24 +348,30 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             export_design(Path::new(a.arg(0, "the design")?), Path::new(a.arg(1, "the file to write")?), a.value("--dpi"))
         }
         "pdf" => {
-            let a = Args::parse(&rest, &["--sheet", "--sheets"]);
+            let a = Args::parse(&rest, &["--sheet", "--sheets", "--page"]);
             a.unknown_flags(&["--fronts"])?;
             let p = Project::load(Path::new(a.arg(0, "the project")?)).map_err(|e| e.to_string())?;
             let out = PathBuf::from(a.arg(1, "the PDF to write")?);
             if p.is_design() {
-                return design_pdf(&p, &title_of(Path::new(a.arg(0, "")?)), &out).map(|_| ());
+                return design_pdf(&p, &title_of(Path::new(a.arg(0, "")?)), &out, a.value("--page")).map(|_| ());
+            }
+            if a.value("--page").is_some() {
+                return Err("--page is for a design's pages. For a card project's sheets, use --sheets.".into());
             }
             let sides = if a.flag("--fronts") { Sides::Fronts } else { Sides::Both };
             let opts = Settings::load().print.sheets_options(sides, sheets_arg(&a)?, p.has_two_sided())?;
             write_pdf(&p, &title_of(Path::new(a.arg(0, "")?)), &opts, &out)
         }
         "print" => {
-            let a = Args::parse(&rest, &["--sheet", "--sheets"]);
+            let a = Args::parse(&rest, &["--sheet", "--sheets", "--page"]);
             a.unknown_flags(&["--backs"])?;
             let path = Path::new(a.arg(0, "the project")?);
             let p = Project::load(path).map_err(|e| e.to_string())?;
             if p.is_design() {
-                return print_design(&p, &title_of(path));
+                return print_design(&p, &title_of(path), a.value("--page"));
+            }
+            if a.value("--page").is_some() {
+                return Err("--page is for a design's pages. For a card project's sheets, use --sheets.".into());
             }
             let sides = if a.flag("--backs") { Sides::Backs } else { Sides::Fronts };
             print(&p, &title_of(path), sides, sheets_arg(&a)?)
@@ -419,7 +432,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             measure_color(chart, a.positional.get(1).map(Path::new), a.flag("--dry-run"), a.flag("--even-any"))
         }
         "cut" => {
-            let a = Args::parse(&rest, &["--sheet", "--svg", "--tile", "--material", "--mat"]);
+            let a = Args::parse(&rest, &["--sheet", "--svg", "--tile", "--material", "--mat", "--page"]);
             a.unknown_flags(&["--dry-run", "--pause"])?;
             let path = Path::new(a.arg(0, "the project")?);
             let drawing = crate::design::import::can_import(path);
@@ -469,6 +482,22 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 if a.value("--mat").is_some() && mat.is_none() {
                     return Err("This design isn't cut on a mat for each colour. Turn that on in the Cut step first.".into());
                 }
+                // A design printed over several pages is cut a page at a time.
+                let pages = crate::design::pages::count(whole);
+                let on_page = if pages > 1 {
+                    let k = page_number(a.value("--page").unwrap_or("1"), pages)?;
+                    if !crate::design::pages::filled(whole).contains(&k) {
+                        return Err(format!("There's nothing on page {} to cut.", k + 1));
+                    }
+                    crate::design::print::check_cut(whole, &p.layout)?;
+                    eprintln!("Page {} of {pages}: put printed page {} on the mat.", k + 1, k + 1);
+                    crate::design::pages::on_page(whole, k)
+                } else {
+                    if let Some(n) = a.value("--page") {
+                        page_number(n, pages)?;
+                    }
+                    None
+                };
                 let on_mat = match &mat {
                     Some((plans, k)) if !plans.is_empty() => {
                         let what = crate::design::mats::material_text(whole, plans, *k, &settings.materials);
@@ -481,7 +510,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                     }
                     _ => None,
                 };
-                let design = on_mat.as_ref().unwrap_or(whole);
+                let design = on_page.as_ref().or(on_mat.as_ref()).unwrap_or(whole);
                 let stages = crate::design::sticker::jobs(design, &p.layout, &settings.cut)?;
                 let marks = stages.first().and_then(|s| s.job.marks);
                 if let Some(svg) = a.value("--svg") {
@@ -1188,19 +1217,38 @@ fn print(p: &Project, title: &str, sides: Sides, sheets: Option<Range<usize>>) -
     Ok(())
 }
 
-/// Write a design's page: what prints, with the registration marks round it. Returns the
-/// paper it's for.
-fn design_pdf(p: &Project, title: &str, out: &Path) -> Result<&'static str, String> {
+/// Write a design's page: what prints, with the registration marks round it. Every page of
+/// one printed on several, or only page `only` (counting from 1) when it's given. Returns
+/// the paper it's for.
+fn design_pdf(p: &Project, title: &str, out: &Path, only: Option<&str>) -> Result<&'static str, String> {
     let design = p.design.as_ref().ok_or("This isn't a design.")?;
-    let bytes = crate::design::print::pdf(design, &p.layout, title)?;
+    let pages = crate::design::pages::count(design);
+    let only = only.map(|n| page_number(n, pages)).transpose()?;
+    let bytes = crate::design::print::pdf_of(design, &p.layout, title, only)?;
     let page = crate::design::print::page(design, &p.layout)?;
     std::fs::write(out, bytes).map_err(|e| format!("Couldn't write {}: {e}", out.display()))?;
     let mirrored = if crate::design::mirror::print_mirrored(design) { ", mirrored" } else { "" };
-    println!(
-        "Wrote {} ({}{mirrored}, with registration marks). Print it at 100% (actual size), put it on the mat in the top-left corner, and cut it.",
-        out.display(),
-        page.label()
-    );
+    let filled = crate::design::pages::filled(design).len();
+    match only {
+        _ if pages <= 1 => println!(
+            "Wrote {} ({}{mirrored}, with registration marks). Print it at 100% (actual size), put it on the mat in the top-left corner, and cut it.",
+            out.display(),
+            page.label()
+        ),
+        Some(k) => println!(
+            "Wrote page {} of {pages} to {} ({}{mirrored}, with registration marks). Print it at 100% (actual size), put it on the mat in the top-left corner, and cut it with: cut DESIGN --page {}",
+            k + 1,
+            out.display(),
+            page.label(),
+            k + 1
+        ),
+        None => println!(
+            "Wrote {} pages to {} ({}{mirrored}, each with registration marks). Print them at 100% (actual size), then cut them a page at a time with: cut DESIGN --page N",
+            filled,
+            out.display(),
+            page.label()
+        ),
+    }
     Ok(page.paper.cups_media)
 }
 
@@ -1229,14 +1277,20 @@ fn export_design(path: &Path, out: &Path, dpi: Option<&str>) -> Result<(), Strin
 }
 
 /// Print a design's page, to cut out afterwards.
-fn print_design(p: &Project, title: &str) -> Result<(), String> {
+fn print_design(p: &Project, title: &str, only: Option<&str>) -> Result<(), String> {
     let settings = Settings::load();
     let dir = std::env::temp_dir().join(format!("magiccraft-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let out = dir.join("design.pdf");
-    let media = design_pdf(p, title, &out)?;
+    let media = design_pdf(p, title, &out, only)?;
     let job = printing::print_pdf(&out, &settings.print, media, title, 1).map_err(|e| e.to_string())?;
-    println!("Sent to the printer as job {job}. When the ink is dry, put the page on the mat and run: cut DESIGN");
+    let paged = p.design.as_ref().is_some_and(|d| crate::design::pages::count(d) > 1);
+    let cut = match only {
+        Some(n) if paged => format!("put the page on the mat and run: cut DESIGN --page {n}"),
+        _ if paged => "put page 1 on the mat and run: cut DESIGN --page 1, and so on for each page".to_owned(),
+        _ => "put the page on the mat and run: cut DESIGN".to_owned(),
+    };
+    println!("Sent to the printer as job {job}. When the ink is dry, {cut}");
     Ok(())
 }
 
@@ -1339,6 +1393,15 @@ fn paper_line(p: &crate::printing::Paper) -> String {
         None => when,
     };
     format!("{} ({}; colour: {}{when})", p.name, p.media_label(), p.color.describe())
+}
+
+/// Page `n` of `count` (counting from 1), as an index from 0.
+fn page_number(n: &str, count: usize) -> Result<usize, String> {
+    match n.parse::<usize>() {
+        Ok(k) if (1..=count.max(1)).contains(&k) => Ok(k - 1),
+        _ if count <= 1 => Err(format!("There's no page {n}: the design prints on one page.")),
+        _ => Err(format!("There's no page {n}: the design prints on pages 1 to {count}.")),
+    }
 }
 
 /// Mat `n` of `count` (counting from 1), as an index from 0.
@@ -1790,6 +1853,64 @@ mod tests {
         p.save(&file).unwrap();
         assert_eq!(run(&s(&["pdf", file.to_str().unwrap(), pdf.to_str().unwrap()])), 1);
         assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run"])), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_design_printed_over_pages_prints_them_all_and_cuts_the_page_asked_for() {
+        let dir = std::env::temp_dir().join(format!("cli-pages-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Project::new_design();
+        if let Some(d) = &mut p.design {
+            d.material = crate::design::Material { w: 215.9, h: 279.4 };
+            d.pages = 2;
+            let along = crate::design::pages::pitch(d);
+            for (kind, at, print) in [
+                (crate::design::Basic::Star.kind(), (100.0, 120.0), true),
+                (crate::design::Basic::Heart.kind(), (along + 60.0, 200.0), true),
+                (crate::design::Basic::Circle.kind(), (along + 150.0, 60.0), false),
+            ] {
+                let id = d.add(crate::design::Shape::new(kind, at));
+                d.get_mut(id).unwrap().print = print;
+            }
+        }
+        let file = dir.join("pages.mcdesign");
+        p.save(&file).unwrap();
+        let f = file.to_str().unwrap();
+        // Both pages in one PDF, each with its own marks; or one of them.
+        let pdf = dir.join("pages.pdf");
+        assert_eq!(run(&s(&["pdf", f, pdf.to_str().unwrap()])), 0);
+        let text = String::from_utf8_lossy(&std::fs::read(&pdf).unwrap()).into_owned();
+        assert!(text.contains("/Count 2") && text.matches("/Subtype /Image").count() == 2, "both pages");
+        assert_eq!(run(&s(&["pdf", f, pdf.to_str().unwrap(), "--page", "2"])), 0);
+        let text = String::from_utf8_lossy(&std::fs::read(&pdf).unwrap()).into_owned();
+        assert!(text.contains("/Count 1") && text.contains("page 2 of 2"));
+        assert_eq!(run(&s(&["pdf", f, pdf.to_str().unwrap(), "--page", "3"])), 1);
+        // Each page cut on its own, by its marks: the heart and circle are page 2's.
+        let svg = dir.join("pages.svg");
+        let passes = Settings::load().cut.passes.max(1) as usize;
+        let paths = |page: &str| {
+            assert_eq!(run(&s(&["cut", f, "--page", page, "--dry-run", "--svg", svg.to_str().unwrap()])), 0, "page {page}");
+            let drawn = std::fs::read_to_string(&svg).unwrap();
+            assert!(drawn.contains("width=\"215.900mm\"") && drawn.contains("fill=\"black\""), "the page and its marks");
+            drawn.matches("<path").count()
+        };
+        assert_eq!((paths("1"), paths("2")), (passes, 2 * passes));
+        assert_eq!(run(&s(&["cut", f, "--dry-run", "--svg", svg.to_str().unwrap()])), 0, "page 1 unless it says");
+        assert_eq!(std::fs::read_to_string(&svg).unwrap().matches("<path").count(), passes);
+        for wrong in ["3", "0", "two"] {
+            assert_eq!(run(&s(&["cut", f, "--page", wrong, "--dry-run"])), 1, "{wrong}");
+        }
+        assert_eq!(page_number("2", 3), Ok(1));
+        assert!(page_number("0", 3).is_err() && page_number("two", 3).is_err() && page_number("2", 1).is_err());
+        // A design on one page is still cut whole; it has no page 2.
+        if let Some(d) = &mut p.design {
+            d.pages = 1;
+            d.shapes.truncate(1);
+        }
+        p.save(&file).unwrap();
+        assert_eq!(run(&s(&["cut", f, "--page", "1", "--dry-run"])), 0);
+        assert_eq!(run(&s(&["cut", f, "--page", "2", "--dry-run"])), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 

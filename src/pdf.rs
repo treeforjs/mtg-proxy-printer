@@ -650,46 +650,45 @@ impl FlatImage {
     }
 }
 
-/// A design's page, to print and then cut: its picture over `place` (millimetres from the
-/// page's top-left corner), the registration marks round it as on card sheets, and a line in
-/// the bottom margin saying how to print it.
-pub fn design_pdf(
-    title: &str,
-    (width, height): (f64, f64),
-    marks: &RegMarks,
-    picture: Option<(&FlatImage, Rect)>,
-    footer: &str,
-    printer_margin: f64,
-) -> Vec<u8> {
+/// One page of a design to print: its picture over a place on the page (millimetres from
+/// its top-left corner), when something prints on it, and the line in its bottom margin
+/// saying how to print it.
+pub type DesignPage<'a> = (Option<(&'a FlatImage, Rect)>, String);
+
+/// A design's pages, to print and then cut, in one document: on each its picture, the
+/// registration marks round it as on card sheets, and its footer.
+pub fn design_pdf(title: &str, (width, height): (f64, f64), marks: &RegMarks, pages: &[DesignPage<'_>], printer_margin: f64) -> Vec<u8> {
     let mut doc = Doc::new(title);
-    let mut cv = Canvas::new(height);
-    let mut used: Vec<(String, Ref)> = Vec::new();
-    if let Some((img, place)) = picture {
-        let id = doc.alloc();
-        let mut x = doc.pdf.image_xobject(id, &img.zlib);
-        x.filter(Filter::FlateDecode);
-        x.width(i32::try_from(img.width).unwrap_or(i32::MAX));
-        x.height(i32::try_from(img.height).unwrap_or(i32::MAX));
-        x.color_space().device_rgb();
-        x.bits_per_component(8);
-        x.finish();
-        cv.image(Name(b"Im0"), place, place, false);
-        used.push(("Im0".to_owned(), id));
-    }
-    cv.fill_rects(&marks.rects(), 0.0);
-    // Below the marks, shrunk rather than run into the bottom-left bracket.
-    let size = 6.0;
-    let baseline = height - printer_margin.max(2.0) - 0.6;
-    let right = width - printer_margin.max(2.0) - 1.0;
-    if baseline - size / K > marks.bottom() + 0.5 {
-        let room = right - (marks.x + marks.length + 4.0);
-        let w = text_width_mm(footer, size);
-        let size = if w > room && w > 0.0 { size * room / w } else { size };
-        if size >= 3.5 {
-            cv.text(right, baseline, size, footer, Align::Right, false);
+    for (picture, footer) in pages {
+        let mut cv = Canvas::new(height);
+        let mut used: Vec<(String, Ref)> = Vec::new();
+        if let Some((img, place)) = picture {
+            let id = doc.alloc();
+            let mut x = doc.pdf.image_xobject(id, &img.zlib);
+            x.filter(Filter::FlateDecode);
+            x.width(i32::try_from(img.width).unwrap_or(i32::MAX));
+            x.height(i32::try_from(img.height).unwrap_or(i32::MAX));
+            x.color_space().device_rgb();
+            x.bits_per_component(8);
+            x.finish();
+            cv.image(Name(b"Im0"), *place, *place, false);
+            used.push(("Im0".to_owned(), id));
         }
+        cv.fill_rects(&marks.rects(), 0.0);
+        // Below the marks, shrunk rather than run into the bottom-left bracket.
+        let size = 6.0;
+        let baseline = height - printer_margin.max(2.0) - 0.6;
+        let right = width - printer_margin.max(2.0) - 1.0;
+        if baseline - size / K > marks.bottom() + 0.5 {
+            let room = right - (marks.x + marks.length + 4.0);
+            let w = text_width_mm(footer, size);
+            let size = if w > room && w > 0.0 { size * room / w } else { size };
+            if size >= 3.5 {
+                cv.text(right, baseline, size, footer, Align::Right, false);
+            }
+        }
+        doc.page(width, height, cv, &used);
     }
-    doc.page(width, height, cv, &used);
     doc.finish()
 }
 

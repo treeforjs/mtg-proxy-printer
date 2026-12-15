@@ -26,6 +26,7 @@ pub mod monogram;
 pub mod nest;
 pub mod offset;
 pub mod ops;
+pub mod pages;
 pub mod pattern;
 pub mod picture;
 pub mod points;
@@ -587,6 +588,9 @@ pub struct Design {
     /// [`bleed`]).
     #[serde(skip_serializing_if = "bleed::is_default")]
     pub bleed: f64,
+    /// How many pages it prints on, side by side along the canvas (see [`pages`]).
+    #[serde(skip_serializing_if = "pages::is_one")]
+    pub pages: usize,
     /// Made into a sticker sheet: its printed shapes bordered and kiss-cut.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stickers: Option<sticker::Stickers>,
@@ -622,6 +626,7 @@ impl Default for Design {
             mirror_cut: false,
             mirror_print: false,
             bleed: bleed::DEFAULT_MM,
+            pages: 1,
             stickers: None,
             cut_material: None,
             mats: Vec::new(),

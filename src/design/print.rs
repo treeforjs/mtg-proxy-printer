@@ -9,7 +9,7 @@ use tiny_skia::{BlendMode, Paint, Pixmap, Transform};
 
 use super::geom::{self, Bounds, Point, Poly};
 use super::render::{self, Placement};
-use super::{Design, Kind, MM_PER_INCH, Shape, bleed, cut, mirror, sticker};
+use super::{Design, Kind, MM_PER_INCH, Shape, bleed, cut, mirror, pages, sticker};
 use crate::cutpaths;
 use crate::cutter::Stage;
 use crate::cutter::gpgl::CutSettings;
@@ -128,8 +128,27 @@ fn meets(polys: &[Poly], z: &Bounds) -> bool {
 
 /// What stops the design printing and then being cut where it printed: the page, a printed
 /// shape outside the marks or over the space they need, or a cut the cutter can't reach once
-/// it has found them. The page when there's nothing.
+/// it has found them; on every page, when it has several. The page when there's nothing.
 pub fn check(design: &Design, layout: &LayoutSettings) -> Result<Page, String> {
+    if pages::count(design) <= 1 {
+        return check_page(design, layout);
+    }
+    let page = page(design, layout)?;
+    for k in pages::filled(design) {
+        let Some(on) = pages::on_page(design, k) else { continue };
+        let n = k + 1;
+        if !prints(&on) {
+            return Err(format!(
+                "Nothing prints on page {n}, so there'd be no marks to cut it by. Move its shapes onto a page that prints, or make one print."
+            ));
+        }
+        check_page(&on, layout).map_err(|e| format!("Page {n}: {e}"))?;
+    }
+    Ok(page)
+}
+
+/// [`check`] for a page of its own.
+fn check_page(design: &Design, layout: &LayoutSettings) -> Result<Page, String> {
     let page = page(design, layout)?;
     // Where the ink lands (stickers' borders and all), mirrored or not; the cut follows it.
     let shown = sticker::cut_design(design);
@@ -161,6 +180,13 @@ pub fn check(design: &Design, layout: &LayoutSettings) -> Result<Page, String> {
 /// What stands in the way of cutting the design: anything that stops a design being cut,
 /// and for one that prints, anything outside the marks.
 pub fn check_cut(design: &Design, layout: &LayoutSettings) -> Result<(), String> {
+    if pages::count(design) > 1 {
+        check(design, layout)?;
+        for on in pages::filled(design).into_iter().filter_map(|k| pages::on_page(design, k)) {
+            cut::check(&mirror::as_cut(&on))?;
+        }
+        return Ok(());
+    }
     cut::check(&mirror::as_cut(design))?;
     if prints(design) {
         check(design, layout)?;
@@ -211,6 +237,23 @@ pub fn render(design: &Design, page: &Page, width: u32, height: u32, at: &Placem
     Some(pixmap)
 }
 
+/// What prints of every page, each drawn as [`render`] draws one, where it is along the
+/// canvas.
+pub fn render_pages(design: &Design, page: &Page, width: u32, height: u32, at: &Placement) -> Option<Pixmap> {
+    if pages::count(design) <= 1 {
+        return render(design, page, width, height, at);
+    }
+    let mut all = Pixmap::new(width.max(1), height.max(1))?;
+    for k in pages::filled(design) {
+        let Some(on) = pages::on_page(design, k) else { continue };
+        let here = Placement { origin: (at.origin.0 + pages::offset(design, k) * at.scale, at.origin.1), ..*at };
+        if let Some(px) = render(&on, page, width, height, &here) {
+            all.draw_pixmap(0, 0, px.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        }
+    }
+    Some(all)
+}
+
 /// The printed shapes as a picture for the page, at `dpi`, and the box it covers on the page
 /// (in millimetres, its corner on a whole pixel), bleed and all. None when nothing prints
 /// inside the marks.
@@ -243,22 +286,53 @@ fn on_white(pixmap: &Pixmap) -> Vec<u8> {
 }
 
 /// The design's page as a PDF: what prints, at [`DPI`], with the registration marks round it.
-/// Print it at 100%.
+/// Every page with something on it, each with its own marks, when it has several. Print it
+/// at 100%.
 pub fn pdf(design: &Design, layout: &LayoutSettings, title: &str) -> Result<Vec<u8>, String> {
+    pdf_of(design, layout, title, None)
+}
+
+/// [`pdf`], of only page `only` (from 0) when it's given.
+pub fn pdf_of(design: &Design, layout: &LayoutSettings, title: &str, only: Option<usize>) -> Result<Vec<u8>, String> {
     if !prints(design) {
         return Err("Nothing in this design prints. Select the shapes to print and turn on Print in the inspector.".into());
     }
     let page = check(design, layout)?;
-    let picture =
-        image(design, &page, DPI).map(|(px, b)| (pdf::FlatImage::rgb(&on_white(&px), px.width(), px.height()), Rect::new(b.x0, b.y0, b.w(), b.h())));
-    let footer = format!("{title} - {} - print at 100% (actual size), then cut it out", page.label());
-    Ok(pdf::design_pdf(title, (page.width, page.height), &page.marks, picture.as_ref().map(|(i, r)| (i, *r)), &footer, page.printer_margin))
+    let n = pages::count(design);
+    let mut sheets = Vec::new();
+    for k in if n > 1 { pages::filled(design) } else { vec![0] } {
+        if only.is_some_and(|o| o != k) {
+            continue;
+        }
+        let Some(on) = pages::on_page(design, k) else { continue };
+        let picture =
+            image(&on, &page, DPI).map(|(px, b)| (pdf::FlatImage::rgb(&on_white(&px), px.width(), px.height()), Rect::new(b.x0, b.y0, b.w(), b.h())));
+        let which = if n > 1 { format!(" - page {} of {n}", k + 1) } else { String::new() };
+        sheets.push((picture, format!("{title}{which} - {} - print at 100% (actual size), then cut it out", page.label())));
+    }
+    if sheets.is_empty() {
+        return Err(match only {
+            Some(k) if k < n => format!("There's nothing on page {}.", k + 1),
+            _ => format!("There's no page {}: the design prints on {}.", only.map_or(0, |k| k + 1), page_count(n)),
+        });
+    }
+    let pages: Vec<pdf::DesignPage<'_>> = sheets.iter().map(|(p, f)| (p.as_ref().map(|(i, r)| (i, *r)), f.clone())).collect();
+    Ok(pdf::design_pdf(title, (page.width, page.height), &page.marks, &pages, page.printer_margin))
+}
+
+/// "1 page", "3 pages".
+pub fn page_count(n: usize) -> String {
+    if n == 1 { "1 page".to_owned() } else { format!("{n} pages") }
 }
 
 /// The job for a design, a stage for each step. One that prints is cut where it printed: the
 /// cutter finds the marks first, and the calibration is applied, as for card sheets. One that
 /// doesn't is cut from the mat's corner.
 pub fn job(design: &Design, layout: &LayoutSettings, settings: &CutSettings) -> Result<Vec<Stage>, String> {
+    let n = pages::count(design);
+    if n > 1 {
+        return Err(format!("This design prints on {}: cut them a page at a time.", page_count(n)));
+    }
     let cut_as = mirror::as_cut(design);
     if !prints(design) {
         return cut::job(&cut_as, settings);
@@ -444,6 +518,91 @@ mod tests {
         let mut plain = d.clone();
         plain.shapes[0].print = false;
         assert!(super::job(&plain, &layout, &settings).unwrap().iter().all(|s| s.job.marks.is_none()));
+    }
+
+    /// The rectangles a PDF fills, in points.
+    fn filled_rects(text: &str) -> Vec<Vec<f64>> {
+        text.lines().filter_map(|l| l.strip_suffix(" re")).map(|l| l.split(' ').filter_map(|n| n.parse().ok()).collect()).collect()
+    }
+
+    #[test]
+    fn every_page_prints_in_one_go_with_its_own_marks_and_only_its_pieces() {
+        let layout = LayoutSettings::default();
+        let mut d = Design { pages: 3, ..letter() };
+        let along = pages::pitch(&d);
+        add(&mut d, square(30.0), (60.0, 60.0), true);
+        // Nothing on the second page; a heart on the third.
+        add(&mut d, Kind::Heart { w: 40.0, h: 40.0 }, (2.0 * along + 150.0, 200.0), true);
+        assert!(check(&d, &layout).is_ok(), "{:?}", check(&d, &layout));
+        let bytes = pdf(&d, &layout, "Two").unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.contains("/Count 2"), "the empty page isn't printed");
+        assert_eq!(text.matches("/Subtype /Image").count(), 2);
+        assert!(text.contains("Two - page 1 of 3 - Letter portrait") && text.contains("Two - page 3 of 3 - Letter portrait"));
+        // Each page's marks, and its picture where its own piece is on it.
+        let rects = filled_rects(&text);
+        assert_eq!(rects.len(), 2 * 6, "on each page, the picture's edge and the five pieces of the marks: {rects:?}");
+        let k = 72.0 / 25.4;
+        let page = page(&d, &layout).unwrap();
+        for (n, (x, y)) in [(0, (60.0, 60.0)), (2, (150.0, 200.0))] {
+            let on = pages::on_page(&d, n).unwrap();
+            assert_eq!(on.shapes.len(), 1);
+            let (_, place) = image(&on, &page, DPI).unwrap();
+            assert!(place.contains((x, y)) && place.w() < 45.0, "page {n}'s piece alone: {place:?}");
+            let picture = [place.x0 * k, (279.4 - place.y1) * k, place.w() * k, place.h() * k];
+            assert!(rects.iter().any(|r| r.len() == 4 && r.iter().zip(picture).all(|(a, b)| (a - b).abs() < 0.01)), "{picture:?} in {rects:?}");
+        }
+        // One page alone, or a page that isn't there.
+        let third = String::from_utf8_lossy(&pdf_of(&d, &layout, "Two", Some(2)).unwrap()).into_owned();
+        assert!(third.contains("/Count 1") && third.contains("page 3 of 3"));
+        assert!(pdf_of(&d, &layout, "Two", Some(1)).unwrap_err().contains("nothing on page 2"));
+        assert!(pdf_of(&d, &layout, "Two", Some(5)).unwrap_err().contains("no page 6"));
+    }
+
+    #[test]
+    fn each_page_is_cut_on_its_own_where_it_printed() {
+        let layout = LayoutSettings::default();
+        let settings = CutSettings { passes: 1, overcut_mm: 0.0, ..CutSettings::default() };
+        let mut d = Design { pages: 2, ..letter() };
+        let along = pages::pitch(&d);
+        add(&mut d, square(20.0), (60.0, 70.0), true);
+        add(&mut d, square(20.0), (along + 150.0, 200.0), true);
+        add(&mut d, Kind::Ellipse { w: 10.0, h: 10.0 }, (along + 100.0, 100.0), false);
+        let err = job(&d, &layout, &settings).unwrap_err();
+        assert!(err.contains("a page at a time"), "{err}");
+        assert!(check_cut(&d, &layout).is_ok());
+        let second = pages::on_page(&d, 1).unwrap();
+        let stages = job(&second, &layout, &settings).unwrap();
+        let paths: Vec<_> = stages.iter().flat_map(|s| s.job.paths.iter()).collect();
+        assert_eq!(paths.len(), 2, "its square and its circle, not the first page's square");
+        assert!(stages.iter().all(|s| s.job.marks == Some(page(&d, &layout).unwrap().marks)), "found by its own marks");
+        assert!(paths.iter().flat_map(|p| p.iter()).all(|q| q.0 > 90.0 && q.0 < 165.0), "where they are on the page: {paths:?}");
+        // Something on the second page past its marks: the page says which.
+        let id = add(&mut d, square(20.0), (along + 5.0, 150.0), true);
+        assert!(check(&d, &layout).unwrap_err().starts_with("Page 2: "));
+        // Something only cut, on a page with nothing printed: no marks to cut it by.
+        d.get_mut(id).unwrap().x = 2.0 * along + 100.0;
+        d.get_mut(id).unwrap().print = false;
+        d.pages = 3;
+        assert!(check(&d, &layout).unwrap_err().contains("Nothing prints on page 3"));
+    }
+
+    #[test]
+    fn a_design_saved_before_pages_prints_and_cuts_as_it_did() {
+        let layout = LayoutSettings::default();
+        let mut d = letter();
+        add(&mut d, square(20.0), (60.0, 70.0), true);
+        let json = serde_json::to_string(&d).unwrap();
+        assert!(!json.contains("\"pages\""), "{json}");
+        let back: Design = serde_json::from_str(&json).unwrap();
+        assert_eq!((back.pages, pages::count(&back)), (1, 1));
+        assert_eq!(serde_json::to_string(&back).unwrap(), json);
+        let text = String::from_utf8_lossy(&pdf(&back, &layout, "Old").unwrap()).into_owned();
+        assert!(text.contains("/Count 1") && text.contains("Old - Letter portrait - print at 100%"));
+        assert_eq!(job(&back, &layout, &CutSettings::default()).unwrap().len(), 1);
+        // Given pages, they save.
+        let paged = Design { pages: 2, ..back };
+        assert!(serde_json::to_string(&paged).unwrap().contains("\"pages\":2"));
     }
 
     #[test]

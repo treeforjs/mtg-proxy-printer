@@ -117,9 +117,8 @@ pub struct Codes {
     /// The barcode's words under it.
     pub words: bool,
     pub finish: Finish,
-    /// How many to print, and which page of them to add (from 0) when they take more than one.
+    /// How many to print, page after page when they take more than one.
     pub copies: u32,
-    pub page: usize,
 }
 
 /// The most of a code printed at once.
@@ -138,7 +137,6 @@ impl Default for Codes {
             words: true,
             finish: Finish::Print,
             copies: 1,
-            page: 0,
         }
     }
 }
@@ -537,8 +535,7 @@ pub fn make(c: &Codes, code: Code) -> Result<Vec<Shape>, String> {
     })
 }
 
-/// As many of the code as asked for, printed, in rows on the sheet: the page of them asked
-/// for.
+/// As many of the code as asked for, printed, in rows on the sheet, page after page.
 pub fn on_sheet(c: &Codes, code: Code, sheet: &Sheet) -> Result<Pages, String> {
     let (made, _) = code.made(c)?;
     let one = made.printed(code.name());
@@ -546,7 +543,7 @@ pub fn on_sheet(c: &Codes, code: Code, sheet: &Sheet) -> Result<Pages, String> {
         Code::Qr => "A QR code",
         Code::Bar => "A barcode",
     };
-    games::lay_out(vec![one; c.copies.clamp(1, MOST_COPIES) as usize], sheet, games::PRINTED_GAP_MM, c.page, what)
+    games::lay_out(vec![one; c.copies.clamp(1, MOST_COPIES) as usize], sheet, games::PRINTED_GAP_MM, what)
 }
 
 /// How big the code's squares, or its narrowest bars, come out; the clear space it needs
@@ -697,9 +694,9 @@ mod tests {
             let t = Templates { which, codes: Codes { copies: 12, ..Codes::default() }, ..Templates::default() };
             assert!(t.prints());
             let pages = t.make_on(&sheet).unwrap();
-            assert_eq!((pages.total, pages.pieces.len()), (12, 12));
+            assert_eq!((pages.total, pages.count(), pages.pages.iter().map(Vec::len).sum::<usize>()), (12, 1, 12));
             let mut d = letter.clone();
-            d.add_printed(pages.pieces, &sheet);
+            d.add_printed(pages.pages, &sheet);
             assert!(print::check(&d, &layout).is_ok(), "{which:?}");
             assert_eq!(cut::pieces(&d).len(), 12, "each cut round once");
             // Cut from vinyl instead, it's the squares or bars to cut, nothing printed.

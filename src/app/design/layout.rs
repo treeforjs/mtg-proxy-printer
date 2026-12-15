@@ -28,9 +28,12 @@ pub const NEST_JOB: &str = "Nesting";
 const TILE_EDGE: Color32 = Color32::from_rgb(0x5C, 0x6B, 0x73);
 const OVERLAP: Color32 = Color32::from_rgba_premultiplied(0x0E, 0x11, 0x12, 0x1C);
 
-/// How far the view reaches: the mat, and every tile when the design is cut in tiles.
+/// How far the view reaches: the mat, every tile when the design is cut in tiles, and every
+/// page's mat when it prints on several.
 pub(super) fn extent(design: &Design) -> (f64, f64) {
     let (w, h) = design.mat_size();
+    let pages = crate::design::pages::count(design);
+    let w = w + crate::design::pages::offset(design, pages.saturating_sub(1));
     tile::tiles(design).iter().fold((w, h), |(w, h), t| (w.max(t.rect.x1), h.max(t.rect.y1)))
 }
 
@@ -99,6 +102,9 @@ pub(super) fn tile_grid(ui: &Ui, painter: &Painter, doc: &Doc, design: &Design, 
 /// What the Cut step shows being cut, and where the blade starts: the tile to cut next, when
 /// the design is cut in tiles.
 pub(super) fn cut_preview(ui: &Ui, doc: &Doc, design: &Design) -> (Vec<Piece>, Point) {
+    if crate::design::pages::count(design) > 1 {
+        return super::pages::cut_preview(doc, design);
+    }
     if !design.tiling.on {
         // As the blade cuts it: mirrored for iron-on, a sticker round its border.
         return (cut::plan(&crate::design::sticker::as_cut(design, &doc.project.layout)), (0.0, 0.0));
@@ -188,6 +194,9 @@ impl App {
         let Some((d, design)) = self.doc().and_then(|d| Some((d, d.design()?))) else { return "Cut the design".into() };
         if crate::design::mats::split(design) {
             return d.cut_label();
+        }
+        if let Some(k) = super::pages::to_cut(d, design) {
+            return format!("Cut page {}", k + 1);
         }
         if !design.tiling.on {
             return "Cut the design".into();
@@ -399,7 +408,9 @@ pub fn nest_section(ui: &mut Ui, doc: &mut Doc, design: &Design, nesting: bool, 
                 doc.edit_design("", now, |d| d.nest.turns = turns);
             }
         });
-        if let Some(u) = nest::used(design) {
+        if crate::design::pages::count(design) > 1 {
+            note(ui, "Each page's shapes are nested on their own page.", t);
+        } else if let Some(u) = nest::used(design) {
             note(ui, &format!("In use: {}.", material_text(design, u)), t);
         }
         let label = if nesting {

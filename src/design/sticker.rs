@@ -211,9 +211,9 @@ fn kissing(mut stages: Vec<Stage>) -> Vec<Stage> {
     stages
 }
 
-/// Fill the page with copies of the shapes (and those grouped with them), in rows, `gap`
-/// apart (borders and all), clear of the marks. The shapes go first, in the top-left.
-/// Returns them and their copies.
+/// Fill the page they're on with copies of the shapes (and those grouped with them), in
+/// rows, `gap` apart (borders and all), clear of the marks. The shapes go first, in the
+/// top-left. Returns them and their copies.
 pub fn fill(design: &mut Design, layout: &LayoutSettings, ids: &[u64], gap: f64) -> Result<Vec<u64>, String> {
     let page = print::page(design, layout)?;
     let unit = design.with_groups(ids);
@@ -241,7 +241,9 @@ pub fn fill(design: &mut Design, layout: &LayoutSettings, ids: &[u64], gap: f64)
         .filter(|&(x, y)| clear(&Bounds::new(x, y, x + b.w(), y + b.h())))
         .collect();
     let Some(&(fx, fy)) = cells.first() else { return Err("There's no room clear of the registration marks. Make it smaller.".into()) };
-    design.move_by(&unit, fx - b.x0, fy - b.y0);
+    // On the page it's on, when there are several.
+    let along = unit.first().map_or(0.0, |id| super::pages::offset(design, super::pages::page_of(design, *id)));
+    design.move_by(&unit, fx + along - b.x0, fy - b.y0);
     let mut out = unit.clone();
     for &(x, y) in cells.iter().skip(1) {
         let copies = design.duplicate(&unit, 0.0);

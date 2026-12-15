@@ -112,7 +112,7 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   by set or by colour, from the project's cards looked up on Scryfall (by set code
   when it can't be reached). A divider labelled with a colour prints in it. They
   print, then cut: each prints its face, tab and label and is cut round its outline,
-  laid out inside the registration marks of a Letter or A4 page, a page at a time
+  laid out inside the registration marks of a Letter or A4 page, page after page
   when they don't all fit.
 - **Counters and tokens**, under Templates: round or rounded-square counters to punch
   out, as many of each as you like, of +1/+1, −1/−1, poison, life, loyalty, energy,
@@ -224,6 +224,16 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   each takes the half of the gap nearer it and neither prints on the other. On a
   sticker sheet it's the border that prints past its kiss cut. The bleed stays inside
   the registration marks, and the cuts stay where they are.
+- **Printed designs over several pages**: a design that prints can have more than
+  one page, side by side on the canvas, each a sheet on a mat of its own. Add a page
+  under Mat or in the Print step, and move pieces onto it by dragging them across or
+  with **Page** in the inspector. Dividers, counters and printed QR codes or barcodes
+  that don't fit one page fill page after page, all added at once. Every page prints in one go, one job or one
+  PDF, each with its own registration marks and only its own pieces. The Cut step
+  cuts a page at a time: **Cut page 1**, then load the next printed page, and each
+  page is ticked off when it's cut. On the command line, `cut DESIGN.mcdesign --page N`
+  cuts one page, and `pdf` or `print` with `--page N` makes just that page. A design
+  saved before has one page and prints and cuts as it did.
 - **Flatten** shapes into one printed piece: they print as they are, and only the
   outline round them all is cut, holes right through included. **Unflatten** puts
   them back as they were, wherever the piece has been moved or turned to.

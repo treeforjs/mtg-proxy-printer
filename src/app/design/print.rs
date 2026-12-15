@@ -228,7 +228,8 @@ fn sticker_settings(ui: &mut Ui, stickers: &mut Option<Stickers>, run: &mut Vec<
 }
 
 /// The marks round the page, a dashed line round the area inside them, and the rest of the
-/// page shaded: what's there can't be cut where it printed. Only for designs that print.
+/// page shaded: what's there can't be cut where it printed. On every page, when it prints on
+/// several. Only for designs that print.
 pub(super) fn overlay(painter: &egui::Painter, project: &Project, design: &Design, m: Mapping) {
     if !print::prints(design) {
         return;
@@ -236,16 +237,18 @@ pub(super) fn overlay(painter: &egui::Painter, project: &Project, design: &Desig
     let Ok(page) = print::page(design, &project.layout) else { return };
     let a = page.area();
     let (w, h) = (page.width, page.height);
-    for (x0, y0, x1, y1) in [(0.0, 0.0, w, a.y0), (0.0, a.y1, w, h), (0.0, a.y0, a.x0, a.y1), (a.x1, a.y0, w, a.y1)] {
-        painter.rect_filled(screen_rect(m, x0, y0, x1, y1), 0.0, SHADE);
-    }
-    for z in page.clear_zones() {
-        painter.rect_filled(screen_rect(m, z.x0, z.y0, z.x1, z.y1), 0.0, SHADE);
-    }
-    let corners = [(a.x0, a.y0), (a.x1, a.y0), (a.x1, a.y1), (a.x0, a.y1), (a.x0, a.y0)].map(|p| m.pos(p));
-    painter.extend(egui::Shape::dashed_line(&corners, Stroke::new(1.0, DASH), 6.0, 4.0));
-    for r in page.marks.rects() {
-        painter.rect_filled(screen_rect(m, r.x, r.y, r.x2(), r.y2()), 0.0, Color32::BLACK);
+    for m in super::pages::mappings(design, m) {
+        for (x0, y0, x1, y1) in [(0.0, 0.0, w, a.y0), (0.0, a.y1, w, h), (0.0, a.y0, a.x0, a.y1), (a.x1, a.y0, w, a.y1)] {
+            painter.rect_filled(screen_rect(m, x0, y0, x1, y1), 0.0, SHADE);
+        }
+        for z in page.clear_zones() {
+            painter.rect_filled(screen_rect(m, z.x0, z.y0, z.x1, z.y1), 0.0, SHADE);
+        }
+        let corners = [(a.x0, a.y0), (a.x1, a.y0), (a.x1, a.y1), (a.x0, a.y1), (a.x0, a.y0)].map(|p| m.pos(p));
+        painter.extend(egui::Shape::dashed_line(&corners, Stroke::new(1.0, DASH), 6.0, 4.0));
+        for r in page.marks.rects() {
+            painter.rect_filled(screen_rect(m, r.x, r.y, r.x2(), r.y2()), 0.0, Color32::BLACK);
+        }
     }
     // Each sticker's border: where it's kiss-cut.
     if let Some(st) = sticker::active(design) {
@@ -276,7 +279,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     let Some(design) = doc.project.design.clone() else { return };
     let (mat_w, mat_h) = design.mat_size();
     if doc.view.zoom <= 0.0 || doc.view.fit_next {
-        super::fit(&mut doc.view, draw, mat_w, mat_h);
+        let (fit_w, fit_h) = super::layout::extent(&design);
+        super::fit(&mut doc.view, draw, fit_w, fit_h);
         doc.view.fit_next = false;
     }
     let resp = ui.interact(draw, ui.id().with(("design_print", doc.id)), Sense::click_and_drag());
@@ -285,10 +289,13 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     doc.view.origin = m.origin;
 
     let painter = ui.painter().with_clip_rect(draw);
-    let mat = Rect::from_min_max(m.pos((0.0, 0.0)), m.pos((mat_w, mat_h)));
-    painter.rect(mat.expand(m.len(MAT_BORDER_MM)), CornerRadius::same(6), MAT, Stroke::new(1.0, MAT_EDGE), StrokeKind::Inside);
-    super::grid(&painter, &design, m, mat);
-    painter.rect_filled(screen_rect(m, 0.0, 0.0, design.material.w.min(mat_w), design.material.h.min(mat_h)), 0.0, MATERIAL);
+    let n = crate::design::pages::count(&design);
+    for pm in super::pages::mappings(&design, m) {
+        let mat = Rect::from_min_max(pm.pos((0.0, 0.0)), pm.pos((mat_w, mat_h)));
+        painter.rect(mat.expand(pm.len(MAT_BORDER_MM)), CornerRadius::same(6), MAT, Stroke::new(1.0, MAT_EDGE), StrokeKind::Inside);
+        super::grid(&painter, &design, pm, mat);
+        painter.rect_filled(screen_rect(pm, 0.0, 0.0, design.material.w.min(mat_w), design.material.h.min(mat_h)), 0.0, MATERIAL);
+    }
 
     let page = print::page(&design, &doc.project.layout);
     if let Ok(page) = &page
@@ -296,14 +303,23 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     {
         painter.image(tex.id(), draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
-    // Where the blade goes, thin, over the print.
-    for piece in crate::design::cut::pieces(&sticker::as_cut(&design, &doc.project.layout)) {
-        let pts: Vec<egui::Pos2> = piece.poly.cut_points().iter().map(|&q| m.pos(q)).collect();
-        painter.add(egui::Shape::line(pts, Stroke::new(1.0, t.accent)));
+    // Where the blade goes, thin, over the print: each page's as it's cut.
+    for (k, pm) in super::pages::mappings(&design, m).into_iter().enumerate() {
+        let Some(on) = crate::design::pages::on_page(&design, k) else { continue };
+        for piece in crate::design::cut::pieces(&sticker::as_cut(&on, &doc.project.layout)) {
+            let pts: Vec<egui::Pos2> = piece.poly.cut_points().iter().map(|&q| pm.pos(q)).collect();
+            painter.add(egui::Shape::line(pts, Stroke::new(1.0, t.accent)));
+        }
     }
     overlay(&painter, &doc.project, &design, m);
+    super::pages::badges(&painter, &design, m, None, t);
     super::rulers(ui, full, draw, m, &design, t);
     let hint = match &page {
+        Ok(p) if n > 1 => format!(
+            "The pages as they print, {} pages of {}: the cutter finds each page's black marks, then cuts along its blue lines.",
+            crate::design::pages::filled(&design).len(),
+            p.label()
+        ),
         Ok(p) => format!("The page as it prints, {}: the cutter finds the black marks, then cuts along the blue lines.", p.label()),
         Err(e) => e.clone(),
     };
@@ -334,7 +350,7 @@ fn preview_texture(ui: &Ui, doc: &Doc, draw: Rect, design: &Design, page: &Page)
         return Some(tex);
     }
     let at = Placement { scale: f64::from(doc.view.zoom * ppp), origin: (f64::from(doc.view.pan.x * ppp), f64::from(doc.view.pan.y * ppp)) };
-    let pixmap = print::render(design, page, size[0] as u32, size[1] as u32, &at)?;
+    let pixmap = print::render_pages(design, page, size[0] as u32, size[1] as u32, &at)?;
     let image = egui::ColorImage::from_rgba_premultiplied(size, pixmap.data());
     let tex = ui.ctx().load_texture("design_print", image, egui::TextureOptions::LINEAR);
     ui.ctx().data_mut(|d| d.insert_temp(id, (key, tex.clone())));
@@ -483,10 +499,16 @@ impl App {
             let path = super::super::temp_pdf(&title, &bytes)?;
             r.progress("Sending to the printer", None);
             let job = printing::print_pdf(&path, &print, page.paper.cups_media, &title, 1).map_err(|e| e.to_string())?;
+            let pages = crate::design::pages::filled(&design).len();
+            let message = if pages > 1 {
+                format!(
+                    "Sent the design's {pages} pages to the printer (job {job}). When the ink is dry, put page 1 on the mat in its top-left corner, and cut the pages out one at a time."
+                )
+            } else {
+                format!("Sent the design to the printer (job {job}). When the ink is dry, put the page on the mat in its top-left corner, and cut it out.")
+            };
             r.send(Msg::Sent {
-                message: format!(
-                    "Sent the design to the printer (job {job}). When the ink is dry, put the page on the mat in its top-left corner, and cut it out."
-                ),
+                message,
                 next: Some(("Cut it out", "mode.cut")),
                 color_test: false,
             });
@@ -535,12 +557,16 @@ impl App {
         let mut material: Option<(f64, f64)> = None;
         let mut mirrored = design.mirror_print;
         let mut bleed = design.bleed;
-        craft_ui::section(ui, "design_print", "The page", true, |ui| {
+        let mut pages = None;
+        let paged = crate::design::pages::count(&design) > 1;
+        craft_ui::section(ui, "design_print", if paged { "The pages" } else { "The page" }, true, |ui| {
             match print::check(&design, &layout) {
                 Ok(page) => {
                     let n = print::printed(&design).count();
                     let shapes = if n == 1 { "1 printed shape".to_owned() } else { format!("{n} printed shapes") };
-                    note(ui, &format!("{shapes} on {}, with the cutter's registration marks round them.", page.label()), t);
+                    let filled = crate::design::pages::filled(&design).len();
+                    let on = if paged { format!("{} of {}", print::page_count(filled), page.label()) } else { page.label() };
+                    note(ui, &format!("{shapes} on {on}, with the cutter's registration marks round them."), t);
                 }
                 Err(e) => {
                     super::super::inspector::warning(ui, &e, t);
@@ -555,12 +581,22 @@ impl App {
                     }
                 }
             }
-            note(
-                ui,
-                "Print it at 100%, on the paper in the printer. When the ink is dry, put the page on the mat in its top-left corner, \
-                 and cut it out in the Cut step: the cutter finds the marks, then cuts each outline where it printed.",
-                t,
-            );
+            if paged {
+                note(
+                    ui,
+                    "Print them at 100%, every page in one go, on the paper in the printer. When the ink is dry, cut them out in the Cut step \
+                     a page at a time, each on the mat in its top-left corner: the cutter finds its marks, then cuts each outline where it printed.",
+                    t,
+                );
+            } else {
+                note(
+                    ui,
+                    "Print it at 100%, on the paper in the printer. When the ink is dry, put the page on the mat in its top-left corner, \
+                     and cut it out in the Cut step: the cutter finds the marks, then cuts each outline where it printed.",
+                    t,
+                );
+            }
+            pages = super::pages::rows(ui, &design, t);
             ui.checkbox(&mut mirrored, "Mirror, for sublimation or transfer paper").on_hover_text(
                 "Print it the other way round, to be pressed on face down. The marks stay where they are, and the cut follows the print.",
             );
@@ -665,6 +701,10 @@ impl App {
             }
             if bleed != design.bleed {
                 d.edit_design("design.bleed", now, |d| d.bleed = bleed);
+            }
+            if let Some(n) = pages {
+                d.edit_design("", now, |d| d.pages = n);
+                d.view.fit_next = true;
             }
             if stickers != design.stickers {
                 d.edit_design("design.stickers", now, |d| d.stickers = stickers);

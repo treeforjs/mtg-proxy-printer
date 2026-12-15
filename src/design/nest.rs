@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::geom::{Affine, Bounds, Point, Poly};
-use super::{Design, Kind};
+use super::{Design, Kind, Shape};
 
 /// The gap left between pieces when nothing else is chosen, in millimetres.
 pub const DEFAULT_SPACING_MM: f64 = 2.0;
@@ -685,6 +685,9 @@ impl Design {
     /// on the material, by the design's own nest settings. Groups move as one; the shapes left
     /// out are kept clear of.
     pub fn nest(&mut self, ids: &[u64]) -> Report {
+        if super::pages::count(self) > 1 {
+            return self.nest_pages(ids);
+        }
         let (units, pieces, fixed) = pieces_of(self, ids);
         let options = Options::new(self.nest.spacing, self.nest.turns);
         let nesting = nest(&pieces, &fixed, (self.material.w, self.material.h), &options);
@@ -697,6 +700,28 @@ impl Design {
             }
         }
         Report { placed, left_out: units.len() - placed, used: used(self) }
+    }
+
+    /// [`Design::nest`] for a design printed over several pages: each page's shapes nested on
+    /// that page.
+    fn nest_pages(&mut self, ids: &[u64]) -> Report {
+        let mut report = Report { placed: 0, left_out: 0, used: None };
+        for k in super::pages::filled(self) {
+            let Some(mut on) = super::pages::on_page(self, k) else { continue };
+            let mine: Vec<u64> = ids.iter().copied().filter(|id| on.get(*id).is_some()).collect();
+            if !ids.is_empty() && mine.is_empty() {
+                continue;
+            }
+            let r = on.nest(&mine);
+            (report.placed, report.left_out) = (report.placed + r.placed, report.left_out + r.left_out);
+            let along = super::pages::offset(self, k);
+            for s in on.shapes {
+                if let Some(t) = self.get_mut(s.id) {
+                    *t = Shape { x: s.x + along, ..s };
+                }
+            }
+        }
+        report
     }
 }
 

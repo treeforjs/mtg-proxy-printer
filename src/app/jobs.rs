@@ -207,6 +207,11 @@ pub enum Msg {
         doc: u64,
         tile: usize,
     },
+    /// A page of a design printed over several is cut.
+    PageCut {
+        doc: u64,
+        cut: Box<super::design::PageCut>,
+    },
 }
 
 #[derive(Clone, Debug)]

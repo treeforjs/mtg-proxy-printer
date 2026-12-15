@@ -303,6 +303,9 @@ impl App {
         if self.doc().and_then(Doc::design).is_some_and(|d| d.tiling.on) {
             return self.tiled_cut_section(ui, t);
         }
+        if self.doc().and_then(Doc::design).is_some_and(|d| crate::design::pages::count(d) > 1) {
+            return self.paged_cut_section(ui, t);
+        }
         let now = ui.input(|i| i.time);
         let Some(doc) = self.doc() else { return };
         let Some(whole) = doc.design().cloned() else { return };
@@ -576,6 +579,7 @@ fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
             }
         });
         super::print::print_row(ui, doc, design, sel, now, t, pending);
+        super::pages::page_row(ui, doc, design, sel, now, t);
     });
 }
 
@@ -952,6 +956,10 @@ fn mat_section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens
             note(ui, "Put the material in the mat's top-left corner, where the cutter starts.", t);
         }
         super::layout::tiling_rows(ui, doc, design, now, t);
+        if let Some(n) = super::pages::rows(ui, design, t) {
+            doc.edit_design("", now, |d| d.pages = n);
+            doc.view.fit_next = true;
+        }
         row(ui, "Units", t, |ui| {
             let mut i = usize::from(design.inches);
             if craft_ui::segmented(ui, &mut i, &["mm", "in"]).changed() {

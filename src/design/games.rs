@@ -2,7 +2,7 @@
 //! dividers with tabs, labelled by set or colour, and counters and tokens to punch out.
 //! Dividers and counters print, then cut: each is a piece made as Flatten makes one, its
 //! face and words printed and only its outline cut, laid out inside the registration marks
-//! of a page a page full at a time.
+//! of a page, page after page.
 
 use std::collections::BTreeSet;
 
@@ -231,20 +231,22 @@ impl Sheet {
 /// Printed pieces laid out a page at a time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pages {
-    /// The pieces of the page asked for, where they go on it.
-    pub pieces: Vec<Shape>,
-    /// Which page that is (from 0), how many fit on a page, how many pages they all take,
-    /// and how many there are in all.
-    pub page: usize,
+    /// The pieces, a page full at a time, each where it goes on its page.
+    pub pages: Vec<Vec<Shape>>,
+    /// How many fit on a page, and how many there are in all.
     pub per_page: usize,
-    pub pages: usize,
     pub total: usize,
 }
 
 impl Pages {
-    /// Each piece a part of its own, as templates are made.
+    /// Each piece a part of its own, page after page, as templates are made.
     pub fn parts(self) -> Vec<Vec<Shape>> {
-        self.pieces.into_iter().map(|s| vec![s]).collect()
+        self.pages.into_iter().flatten().map(|s| vec![s]).collect()
+    }
+
+    /// How many pages they take.
+    pub fn count(&self) -> usize {
+        self.pages.len()
     }
 }
 
@@ -252,9 +254,8 @@ impl Pages {
 pub const PRINTED_GAP_MM: f64 = 4.0;
 
 /// Lay `pieces` out in rows `gap` apart, in the middle of the sheet clear of its marks, a
-/// page full at a time, and keep those of page `page` (from 0; the last when there are fewer
-/// pages). `what` names one, to say when not even one fits.
-pub(super) fn lay_out(pieces: Vec<Shape>, sheet: &Sheet, gap: f64, page: usize, what: &str) -> Result<Pages, String> {
+/// page full at a time. `what` names one, to say when not even one fits.
+pub(super) fn lay_out(pieces: Vec<Shape>, sheet: &Sheet, gap: f64, what: &str) -> Result<Pages, String> {
     let total = pieces.len();
     let (cw, ch) = pieces.iter().filter_map(Shape::bounds).fold((0.0_f64, 0.0_f64), |(w, h), b| (w.max(b.w()), h.max(b.h())));
     let a = sheet.area;
@@ -277,35 +278,44 @@ pub(super) fn lay_out(pieces: Vec<Shape>, sheet: &Sheet, gap: f64, page: usize, 
         return Err(too_big());
     }
     let per_page = cells.len();
-    let pages = total.div_ceil(per_page).max(1);
-    let page = page.min(pages - 1);
-    let pieces = pieces
-        .into_iter()
-        .skip(page * per_page)
-        .zip(&cells)
-        .map(|(mut s, &(x, y))| {
-            if let Some(b) = s.bounds() {
-                s.x += x + (cw - b.w()) / 2.0 - b.x0;
-                s.y += y + (ch - b.h()) / 2.0 - b.y0;
-            }
-            s
-        })
-        .collect();
-    Ok(Pages { pieces, page, per_page, pages, total })
+    let mut pages: Vec<Vec<Shape>> = Vec::new();
+    for (k, mut s) in pieces.into_iter().enumerate() {
+        let Some(&(x, y)) = cells.get(k % per_page) else { continue };
+        if let Some(b) = s.bounds() {
+            s.x += x + (cw - b.w()) / 2.0 - b.x0;
+            s.y += y + (ch - b.h()) / 2.0 - b.y0;
+        }
+        match pages.last_mut() {
+            Some(page) if k % per_page != 0 => page.push(s),
+            _ => pages.push(vec![s]),
+        }
+    }
+    Ok(Pages { pages, per_page, total })
 }
 
 impl Design {
-    /// Add printed pieces where they are on the sheet, the design taking the sheet's page
-    /// and mat so it prints them, in one go. Returns their ids.
-    pub fn add_printed(&mut self, pieces: Vec<Shape>, sheet: &Sheet) -> Vec<u64> {
-        if pieces.is_empty() {
+    /// Add printed pieces where they are on the sheet, page after page, the design taking
+    /// the sheet's page and mat so it prints them, in one go. In a design that prints
+    /// already, they go on the pages after the last with something on it, so they don't
+    /// land on what's there. Returns their ids.
+    pub fn add_printed(&mut self, pages: Vec<Vec<Shape>>, sheet: &Sheet) -> Vec<u64> {
+        if pages.iter().all(Vec::is_empty) {
             return Vec::new();
         }
         if let Some((material, mat)) = sheet.page {
             self.material = material;
             self.mat = mat;
         }
-        pieces.into_iter().map(|s| self.add(s)).collect()
+        let first = if sheet.page.is_some() && print::prints(self) { super::pages::next_free(self) } else { 0 };
+        let mut ids = Vec::new();
+        for (k, page) in pages.into_iter().enumerate() {
+            let along = super::pages::offset(self, first + k);
+            ids.extend(page.into_iter().map(|s| self.add(Shape { x: s.x + along, ..s })));
+            if sheet.page.is_some() {
+                self.pages = self.pages.max(first + k + 1);
+            }
+        }
+        ids
     }
 }
 
@@ -394,15 +404,13 @@ pub struct Dividers {
     pub labels: String,
     /// How many places across the top the tabs step through.
     pub tabs: u32,
-    /// Which page of them to add (from 0), when they take more than one.
-    pub page: usize,
     /// The sets and colours of the deck they were made for, to label them by.
     pub deck: Option<DeckLabels>,
 }
 
 impl Default for Dividers {
     fn default() -> Self {
-        Self { labels: all_colours(), tabs: 3, page: 0, deck: None }
+        Self { labels: all_colours(), tabs: 3, deck: None }
     }
 }
 
@@ -472,7 +480,7 @@ pub fn dividers(deck: &Deck, d: &Dividers, sheet: &Sheet) -> Result<Pages, Strin
     }
     let tabs = d.tabs.clamp(3, 5);
     let pieces = labels.iter().enumerate().map(|(k, l)| divider(l, (w, h), k as u32 % tabs, tabs)).collect();
-    lay_out(pieces, sheet, PRINTED_GAP_MM, d.page, "A divider")
+    lay_out(pieces, sheet, PRINTED_GAP_MM, "A divider")
 }
 
 /// What a deck's cards say about their sets and colours, to label dividers by.
@@ -605,8 +613,6 @@ pub struct Counters {
     /// How big each is across, in millimetres.
     pub size: f64,
     pub shape: CounterShape,
-    /// Which page of them to add (from 0), when they take more than one.
-    pub page: usize,
 }
 
 impl Default for Counters {
@@ -616,7 +622,7 @@ impl Default for Counters {
         if let Some(n) = counts.first_mut() {
             *n = 10;
         }
-        Self { counts, own: String::new(), own_count: 0, size: 18.0, shape: CounterShape::Round, page: 0 }
+        Self { counts, own: String::new(), own_count: 0, size: 18.0, shape: CounterShape::Round }
     }
 }
 
@@ -668,13 +674,12 @@ pub fn counters(c: &Counters, sheet: &Sheet) -> Result<Pages, String> {
     if pieces.is_empty() {
         return Err("Choose how many of each counter to make.".into());
     }
-    lay_out(pieces, sheet, COUNTER_GAP_MM, c.page, "A counter")
+    lay_out(pieces, sheet, COUNTER_GAP_MM, "A counter")
 }
 
 impl Templates {
     /// A printed template (card dividers, counters, or a QR code or barcode to print), laid
-    /// out on the sheet: the page of them asked for. Other templates are made with
-    /// [`Templates::make`].
+    /// out on the sheet, page after page. Other templates are made with [`Templates::make`].
     pub fn make_on(&self, sheet: &Sheet) -> Result<Pages, String> {
         match self.which {
             Which::Dividers => dividers(&self.deck, &self.dividers, sheet),
@@ -785,17 +790,18 @@ mod tests {
         let d = Dividers { labels: "Alpha\nBeta\n\n  Unlimited \nIce Age\nMirage".into(), ..Dividers::default() };
         assert_eq!(d.labels(), ["Alpha", "Beta", "Unlimited", "Ice Age", "Mirage"]);
         let pages = dividers(&Deck::default(), &d, &Sheet::across(1000.0)).unwrap();
-        assert_eq!(pages.pieces.len(), 5);
-        let places: Vec<f64> = pages.pieces.iter().map(|p| tab_place(p, 3.0)).collect();
+        let [pieces] = pages.pages.as_slice() else { panic!("rows across the material are one page: {pages:?}") };
+        assert_eq!(pieces.len(), 5);
+        let places: Vec<f64> = pieces.iter().map(|p| tab_place(p, 3.0)).collect();
         assert_eq!(places, [0.0, 1.0, 2.0, 0.0, 1.0]);
         let five = dividers(&Deck::default(), &Dividers { tabs: 5, ..d.clone() }, &Sheet::across(1000.0)).unwrap();
-        let places: Vec<f64> = five.pieces.iter().map(|p| tab_place(p, 5.0)).collect();
+        let places: Vec<f64> = five.pages[0].iter().map(|p| tab_place(p, 5.0)).collect();
         assert_eq!(places, [0.0, 1.0, 2.0, 3.0, 4.0]);
         // The size of a sleeved card, with the tab above it.
-        let b = pages.pieces[0].bounds().unwrap();
+        let b = pieces[0].bounds().unwrap();
         assert!(near(b.w(), 66.0) && near(b.h(), 91.0 + TAB_MM), "{b:?}");
         let bare = dividers(&Deck { sleeves: Sleeves::None, ..Deck::default() }, &d, &Sheet::across(1000.0)).unwrap();
-        assert!(near(bare.pieces[0].bounds().unwrap().w(), 63.0));
+        assert!(near(bare.pages[0][0].bounds().unwrap().w(), 63.0));
         assert!(dividers(&Deck::default(), &Dividers { labels: " \n".into(), ..d }, &Sheet::across(1000.0)).is_err());
     }
 
@@ -805,7 +811,7 @@ mod tests {
         let mut d = letter();
         let sheet = sheet_of(&d);
         let t = Dividers { labels: "Blue\nmulticolor\nModern Horizons 2".into(), ..Dividers::default() };
-        let ids = d.add_printed(dividers(&Deck::default(), &t, &sheet).unwrap().pieces, &sheet);
+        let ids = d.add_printed(dividers(&Deck::default(), &t, &sheet).unwrap().pages, &sheet);
         assert_eq!(ids.len(), 3);
         assert!(print::prints(&d));
         assert_eq!(print::check(&d, &layout).unwrap().label(), "Letter portrait");
@@ -844,8 +850,9 @@ mod tests {
         assert!(print::page(&roll, &layout).is_err());
         let sheet = sheet_of(&roll);
         assert_eq!(sheet.page, Some((letter_page, Mat::Mat12x12)));
-        roll.add_printed(dividers(&Deck::default(), &Dividers::default(), &sheet).unwrap().pieces, &sheet);
+        roll.add_printed(dividers(&Deck::default(), &Dividers::default(), &sheet).unwrap().pages, &sheet);
         assert!(print::check(&roll, &layout).is_ok() && roll.mat == Mat::Mat12x12);
+        assert_eq!(roll.pages, 2, "seven dividers, four to a page");
         // The paper the layout prints on, and Legal on the longer mat.
         for (paper, material, mat) in
             [("a4", Material { w: 210.0, h: 297.0 }, Mat::Mat12x12), ("legal", Material { w: 215.9, h: 355.6 }, Mat::Mat12x24)]
@@ -867,18 +874,34 @@ mod tests {
         let d = Dividers::default();
         assert_eq!(d.labels().len(), 7, "the colours, to start with");
         let sheet = sheet_of(&letter());
-        let first = dividers(&Deck::default(), &d, &sheet).unwrap();
-        assert_eq!((first.total, first.per_page, first.pages, first.page), (7, 4, 2, 0));
-        for p in &first.pieces {
+        let all = dividers(&Deck::default(), &d, &sheet).unwrap();
+        assert_eq!((all.total, all.per_page, all.count()), (7, 4, 2));
+        for p in all.pages.iter().flatten() {
             let b = p.bounds().unwrap();
             assert!(sheet.area.contains_bounds(&b) && !sheet.zones.iter().any(|z| z.intersects(&b)), "{b:?}");
         }
-        let second = dividers(&Deck::default(), &Dividers { page: 1, ..d.clone() }, &sheet).unwrap();
-        assert_eq!(second.pieces.len(), 3);
-        assert_eq!(second.pieces[0].name, "Green divider");
-        assert_eq!(dividers(&Deck::default(), &Dividers { page: 9, ..d.clone() }, &sheet).unwrap().page, 1, "the last there is");
+        let [first, second] = all.pages.as_slice() else { panic!() };
+        assert_eq!((first.len(), second.len()), (4, 3));
+        assert_eq!(second[0].name, "Green divider");
+        assert_eq!((second[0].x, second[0].y), (first[0].x, first[0].y), "in the same place on its page");
         let err = dividers(&Deck { card: (300.0, 88.0), ..Deck::default() }, &d, &sheet).unwrap_err();
         assert_eq!(err, "A divider doesn't fit on a Letter portrait page inside the registration marks. Make it smaller.");
+        // Added, they fill a page and go on to the next, which prints and cuts on its own.
+        let layout = LayoutSettings::default();
+        let mut design = letter();
+        let ids = design.add_printed(all.pages.clone(), &sheet);
+        assert_eq!((ids.len(), design.pages, crate::design::pages::filled(&design)), (7, 2, vec![0, 1]));
+        assert!(print::check(&design, &layout).is_ok());
+        let on_second = crate::design::pages::on_page(&design, 1).unwrap();
+        assert_eq!(
+            on_second.shapes.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["Green divider", "Multicolour divider", "Colourless divider"]
+        );
+        assert!(print::job(&on_second, &layout, &CutSettings::default()).unwrap().iter().all(|s| s.job.marks.is_some()));
+        // More of them go on after the last page, not over what's there.
+        let more = design.add_printed(all.pages, &sheet);
+        assert_eq!((more.len(), design.pages), (7, 4));
+        assert_eq!(crate::design::pages::page_of(&design, more[0]), 2);
     }
 
     #[test]
@@ -938,7 +961,7 @@ mod tests {
         // Made for the material alone, they're in rows across it.
         assert_eq!(t.make(304.8).unwrap().len(), 7);
         let on = t.make_on(&sheet_of(&letter())).unwrap();
-        assert_eq!(on.pieces.len(), 4);
+        assert_eq!(on.pages.iter().map(Vec::len).collect::<Vec<_>>(), [4, 3]);
         assert!(Templates { which: Which::DeckBox, ..t }.make_on(&sheet_of(&letter())).is_err());
     }
 
@@ -951,11 +974,11 @@ mod tests {
         assert_eq!(c.total(), 8);
         let pages = counters(&c, &Sheet::across(304.8)).unwrap();
         assert_eq!(pages.total, 8);
-        let names: Vec<&str> = pages.pieces.iter().map(|p| p.name.as_str()).collect();
+        let names: Vec<&str> = pages.pages[0].iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["+1/+1", "+1/+1", "+1/+1", "Poison", "Poison", "City\u{2019}s Blessing", "Rad", "Rad"]);
         for shape in CounterShape::ALL {
             let all = Counters { counts: [1; COUNTERS.len()], shape, ..c.clone() };
-            for p in counters(&all, &Sheet::across(304.8)).unwrap().pieces {
+            for p in counters(&all, &Sheet::across(304.8)).unwrap().pages.into_iter().flatten() {
                 let b = p.bounds().unwrap();
                 assert!(near(b.w(), 18.0) && near(b.h(), 18.0), "{}: {b:?}", p.name);
                 let [face, words] = p.parts.as_slice() else { panic!("{}: {:?}", p.name, p.parts) };
@@ -975,7 +998,7 @@ mod tests {
                 assert!(t.size <= 18.0 * 0.3 + 1e-9);
             }
         }
-        let Kind::Text(blessing) = &pages.pieces[5].parts[1].kind else { panic!() };
+        let Kind::Text(blessing) = &pages.pages[0][5].parts[1].kind else { panic!() };
         assert_eq!(blessing.text, "City\u{2019}s\nBlessing");
         // Nothing to make, or too small to cut.
         assert!(counters(&Counters { counts: [0; COUNTERS.len()], ..Counters::default() }, &Sheet::across(304.8)).is_err());
@@ -995,32 +1018,31 @@ mod tests {
         assert_eq!(c.total(), 10 + MOST_OF_EACH);
         c.counts[12] = 95;
         c.counts[13] = 95;
-        let first = counters(&c, &sheet).unwrap();
-        assert_eq!(first.total, 200);
-        assert!(first.pages >= 2 && first.pieces.len() == first.per_page, "{} a page", first.per_page);
+        let all = counters(&c, &sheet).unwrap();
+        assert_eq!(all.total, 200);
+        let per_page = all.per_page;
+        assert!(all.count() >= 2 && all.pages[0].len() == per_page, "{per_page} a page");
         // Every page of them, all on the page clear of the marks, and all of them in the end.
-        let mut all = 0;
-        for page in 0..first.pages {
-            let on = counters(&Counters { page, ..c.clone() }, &sheet).unwrap();
-            assert_eq!(on.page, page);
-            for p in &on.pieces {
-                let b = p.bounds().unwrap();
-                assert!(sheet.area.contains_bounds(&b) && !sheet.zones.iter().any(|z| z.intersects(&b)), "{b:?}");
-            }
-            all += on.pieces.len();
+        for p in all.pages.iter().flatten() {
+            let b = p.bounds().unwrap();
+            assert!(sheet.area.contains_bounds(&b) && !sheet.zones.iter().any(|z| z.intersects(&b)), "{b:?}");
         }
-        assert_eq!(all, 200);
+        assert_eq!(all.pages.iter().map(Vec::len).sum::<usize>(), 200);
         // Rows of them, packed: across the page and down it.
-        let rows: BTreeSet<i64> = first.pieces.iter().map(|p| p.y.round() as i64).collect();
-        let across = first.pieces.iter().filter(|p| (p.y - first.pieces[0].y).abs() < 1e-6).count();
+        let first = &all.pages[0];
+        let rows: BTreeSet<i64> = first.iter().map(|p| p.y.round() as i64).collect();
+        let across = first.iter().filter(|p| (p.y - first[0].y).abs() < 1e-6).count();
         assert!(rows.len() > 5 && across > 5, "{} rows, {across} across", rows.len());
-        // They print, each cut round once.
+        // They print, every page at once, each page cut on its own, each counter round once.
+        let pages = all.count();
         let mut d = letter();
-        let ids = d.add_printed(first.pieces, &sheet);
-        assert_eq!(ids.len(), first.per_page);
+        let ids = d.add_printed(all.pages, &sheet);
+        assert_eq!((ids.len(), d.pages), (200, pages));
         assert!(print::check(&d, &layout).is_ok());
-        assert_eq!(cut::pieces(&d).len(), first.per_page);
-        assert!(print::job(&d, &layout, &CutSettings::default()).unwrap().iter().all(|s| s.job.marks.is_some()));
+        assert!(print::job(&d, &layout, &CutSettings::default()).is_err(), "a page at a time");
+        let first = crate::design::pages::on_page(&d, 0).unwrap();
+        assert_eq!(cut::pieces(&first).len(), per_page);
+        assert!(print::job(&first, &layout, &CutSettings::default()).unwrap().iter().all(|s| s.job.marks.is_some()));
         // A treasure is gold, with dark words; a +1/+1 counter green, with white ones.
         let treasure = d.shapes.iter().find(|s| s.name.starts_with("Treasure")).unwrap();
         assert_eq!((treasure.parts[0].colour, treasure.parts[1].colour), (COUNTERS[12].1, [0x1C, 0x1C, 0x1E]));

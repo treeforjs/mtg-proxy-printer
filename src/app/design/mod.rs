@@ -10,6 +10,7 @@ mod library;
 mod list;
 mod mats;
 mod ops;
+mod pages;
 mod panel;
 mod points;
 pub(super) mod print;
@@ -22,6 +23,7 @@ mod templates;
 mod textpath;
 
 pub use mats::MatCut;
+pub use pages::PageCut;
 
 use egui::{Align2, Color32, CornerRadius, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
@@ -85,6 +87,8 @@ pub struct View {
     repeat_open: bool,
     /// The mats of the Cut step.
     pub mats: mats::MatsView,
+    /// The pages of the Cut step, for a design printed over several.
+    pages: pages::PagesView,
     /// Open the Templates section, and scroll to it, on the next frame.
     pub open_templates: bool,
     /// The shape whose points are being edited.
@@ -316,16 +320,18 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         keys(ui, doc, &design);
     }
 
-    // The mat, its grid and the material on it.
+    // The mat, its grid and the material on it: a mat for each page, when it prints on several.
     let painter = ui.painter().with_clip_rect(draw);
-    let mat = Rect::from_min_max(m.pos((0.0, 0.0)), m.pos((mat_w, mat_h)));
-    // From the roll there's no mat: the material is all there is.
-    let border = if design.mat == crate::cutter::gpgl::Mat::None { 1.0 } else { m.len(MAT_BORDER_MM) };
-    painter.rect(mat.expand(border), CornerRadius::same(6), MAT, Stroke::new(1.0, MAT_EDGE), StrokeKind::Inside);
-    let material = Rect::from_min_max(m.pos((0.0, 0.0)), m.pos((design.material.w.min(mat_w), design.material.h.min(mat_h))));
-    painter.rect_filled(material, 0.0, MATERIAL);
-    layout::tile_material(&painter, &design, m);
-    grid(&painter, &design, m, mat);
+    for pm in pages::mappings(&design, m) {
+        let mat = Rect::from_min_max(pm.pos((0.0, 0.0)), pm.pos((mat_w, mat_h)));
+        // From the roll there's no mat: the material is all there is.
+        let border = if design.mat == crate::cutter::gpgl::Mat::None { 1.0 } else { pm.len(MAT_BORDER_MM) };
+        painter.rect(mat.expand(border), CornerRadius::same(6), MAT, Stroke::new(1.0, MAT_EDGE), StrokeKind::Inside);
+        let material = Rect::from_min_max(pm.pos((0.0, 0.0)), pm.pos((design.material.w.min(mat_w), design.material.h.min(mat_h))));
+        painter.rect_filled(material, 0.0, MATERIAL);
+        layout::tile_material(&painter, &design, pm);
+        grid(&painter, &design, pm, mat);
+    }
 
     // The shapes, drawn as pixels: as the drag would leave them while one is under way.
     let shown = doc.view.preview.clone().unwrap_or_else(|| design.clone());
@@ -336,6 +342,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     }
     layout::tile_grid(ui, &painter, doc, &design, m, cut_step, t);
     print::overlay(&painter, &doc.project, &design, m);
+    pages::badges(&painter, &design, m, if cut_step { pages::to_cut(doc, &design) } else { None }, t);
     if cut_step {
         picture::cut_step_marks(&painter, &design, m, t);
         let (pieces, start) = layout::cut_preview(ui, doc, &design);

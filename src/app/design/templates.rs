@@ -2,9 +2,9 @@
 //! tags, a cake topper, a deck box, card dividers or counters, made to the size typed in and
 //! added to the design. A card project can make a deck box or dividers for its deck, in a
 //! new design. Dividers and counters print: they're laid out on the page the design prints,
-//! a page at a time. A jigsaw puzzle goes over the selected picture, when there's one. A
-//! QR code or barcode prints like them, or is cut from vinyl. A monogram is welded into one
-//! piece, or kept as letters.
+//! page after page, and added all at once. A jigsaw puzzle goes over the selected picture,
+//! when there's one. A QR code or barcode prints like them, or is cut from vinyl. A monogram
+//! is welded into one piece, or kept as letters.
 
 use egui::{Id, Ui};
 
@@ -38,7 +38,7 @@ fn kept(ctx: &egui::Context) -> Templates {
 
 /// The template as the settings make it, made again only when they change: a cake topper
 /// welds its letters, which takes a moment. One that prints is made on the page the design
-/// prints (`sheet`), and `pages` says how many pages it takes (its pieces are in `parts`).
+/// prints (`sheet`), page after page, in `pages` (and all its pieces are in `parts` too).
 #[derive(Clone)]
 struct Made {
     of: Templates,
@@ -58,7 +58,7 @@ fn made(ctx: &egui::Context, settings: &Templates, material_w: f64, sheet: Optio
         None => (settings.make(material_w), None),
         Some(Err(e)) => (Err(e.clone()), None),
         Some(Ok(sheet)) => match settings.make_on(sheet) {
-            Ok(p) => (Ok(p.clone().parts()), Some(Pages { pieces: Vec::new(), ..p })),
+            Ok(p) => (Ok(p.clone().parts()), Some(p)),
             Err(e) => (Err(e), None),
         },
     };
@@ -167,7 +167,6 @@ fn divider_rows(ui: &mut Ui, s: &mut Templates, inches: bool, t: &Tokens) {
     });
     if let Some(labels) = fill {
         d.labels = labels;
-        d.page = 0;
     }
     match &d.deck {
         Some(k) => {
@@ -366,58 +365,60 @@ pub(super) fn open_on(ctx: &egui::Context, doc: &mut Doc, which: Which) {
     doc.view.open_templates = true;
 }
 
-/// The page of a printed template to add, and what one of it is called.
-fn printed_page(s: &mut Templates) -> (&mut usize, (&'static str, &'static str)) {
-    match s.which {
-        Which::Counters => (&mut s.counters.page, ("counter", "counters")),
-        Which::QrCode => (&mut s.codes.page, ("QR code", "QR codes")),
-        Which::Barcode => (&mut s.codes.page, ("barcode", "barcodes")),
-        _ => (&mut s.dividers.page, ("divider", "dividers")),
+/// What one of a printed template is called, and more than one.
+fn printed_noun(which: Which) -> (&'static str, &'static str) {
+    match which {
+        Which::Counters => ("counter", "counters"),
+        Which::QrCode => ("QR code", "QR codes"),
+        Which::Barcode => ("barcode", "barcodes"),
+        _ => ("divider", "dividers"),
     }
 }
 
 /// Add what the template made to the design, as one undo step: a printed one where it is on
-/// its page, the design taking the page to print it, a jigsaw over the picture `over` when
-/// there's one, and the others in the middle of the material. Returns the ids of what was
-/// added, and of the picture under a jigsaw.
+/// its pages, the design taking the page to print them, a jigsaw over the picture `over`
+/// when there's one, and the others in the middle of the material. Returns the ids of what
+/// was added, and of the picture under a jigsaw.
 fn add_made(doc: &mut Doc, m: &Made, over: Option<u64>, now: f64) -> Vec<u64> {
     let Ok(parts) = m.parts.clone() else { return Vec::new() };
     let mut ids = Vec::new();
-    match &m.sheet {
-        Some(Ok(sheet)) => doc.edit_design("", now, |d| ids = d.add_printed(parts.into_iter().flatten().collect(), sheet)),
+    let pages = doc.design().map_or(1, crate::design::pages::count);
+    match (&m.sheet, &m.pages) {
+        (Some(Ok(sheet)), Some(p)) => doc.edit_design("", now, |d| ids = d.add_printed(p.pages.clone(), sheet)),
         _ if m.of.which == Which::Jigsaw => doc.edit_design("", now, |d| {
             let added = d.add_jigsaw(parts.into_iter().flatten().collect(), over);
             ids = d.with_groups(&added);
         }),
         _ => doc.edit_design("", now, |d| ids = d.add_template(parts)),
     }
+    // Pages added along the canvas are brought into view.
+    if doc.design().map_or(1, crate::design::pages::count) != pages {
+        doc.view.fit_next = true;
+    }
     ids
 }
 
-/// What a printed template comes to on its page, the page of it to add when it takes more
-/// than one, and what adding it does to the material.
-fn page_rows(ui: &mut Ui, page: &mut usize, p: &Pages, sheet: &Sheet, design: &Design, (one, many): (&str, &str), t: &Tokens) {
+/// What a printed template comes to on its pages, and what adding it does to the material.
+fn page_rows(ui: &mut Ui, p: &Pages, sheet: &Sheet, design: &Design, (one, many): (&str, &str), t: &Tokens) {
     let n = |k: usize| if k == 1 { format!("1 {one}") } else { format!("{k} {many}") };
-    if p.pages > 1 {
+    if p.count() > 1 {
         note(
             ui,
             &format!(
-                "{} fit on {}, so all {} take {} pages. Add a page, print it and cut it out, then come back for the next.",
+                "{} fit on {}, so all {} take {}, side by side. They're added together, print in one go, and are cut a page at a time.",
                 n(p.per_page),
                 sheet.label,
                 p.total,
-                p.pages
+                crate::design::print::page_count(p.count())
             ),
             t,
         );
-        row(ui, "Page", t, |ui| {
-            let mut shown = p.page + 1;
-            if ui.add(egui::DragValue::new(&mut shown).range(1..=p.pages).speed(0.05).suffix(format!(" of {}", p.pages))).changed() {
-                *page = shown.saturating_sub(1);
-            }
-        });
     } else {
         note(ui, &format!("{} on {}, printed and then cut out.", n(p.total), sheet.label), t);
+    }
+    if crate::design::print::prints(design) && !design.shapes.is_empty() {
+        let next = crate::design::pages::next_free(design) + 1;
+        note(ui, &format!("They go on after what's in the design already, from page {next}."), t);
     }
     if let Some((material, mat)) = sheet.page
         && (material != design.material || mat != design.mat)
@@ -557,9 +558,8 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             (Err(e), _, _) => super::super::inspector::warning(ui, e, t),
             (Ok(_), Some(Ok(sheet)), Some(p)) => {
                 let what = named(s.which);
-                let (page, noun) = printed_page(&mut s);
-                page_rows(ui, page, p, sheet, design, noun, t);
-                let label = if p.pages > 1 { format!("Add page {} of the {what}", p.page + 1) } else { format!("Add the {what}") };
+                page_rows(ui, p, sheet, design, printed_noun(s.which), t);
+                let label = if p.count() > 1 { format!("Add the {what}, {} pages", p.count()) } else { format!("Add the {what}") };
                 add = craft_ui::button(ui, &label, Variant::Primary).clicked();
             }
             (Ok(parts), _, _) => {
@@ -688,7 +688,6 @@ impl App {
         if !lines.is_empty() {
             s.dividers.labels = lines.join("\n");
         }
-        s.dividers.page = 0;
         let unlabelled = labels.sets.is_empty() && labels.colours.is_empty();
         s.dividers.deck = Some(labels);
         ctx.data_mut(|d| d.insert_temp(settings_id(), s.clone()));
@@ -697,13 +696,15 @@ impl App {
         let mut said = Vec::new();
         match made {
             Some(Ok((pages, sheet))) => {
+                let (per_page, total, count) = (pages.per_page, pages.total, pages.count());
                 doc.edit_design("", now, |d| {
-                    d.add_printed(pages.pieces, &sheet);
+                    d.add_printed(pages.pages, &sheet);
                 });
-                if pages.pages > 1 {
+                if count > 1 {
+                    doc.view.fit_next = true;
                     said.push(Toast::info(format!(
-                        "{} of the {} dividers fit on {}. The rest are on the next pages, under Templates.",
-                        pages.per_page, pages.total, sheet.label
+                        "{per_page} of the {total} dividers fit on {}, so they're on {count} pages, side by side. They print in one go.",
+                        sheet.label
                     )));
                 }
             }
@@ -866,7 +867,7 @@ mod tests {
         assert_eq!(app.modes(), [Mode::Cards, Mode::Print, Mode::Cut]);
         // Made with the Templates section as it shows them.
         let m = ctx.data(|d| d.get_temp::<Made>(Id::new("design_template_made"))).unwrap();
-        assert_eq!(m.pages.as_ref().map(|p| (p.total, p.pages)), Some((2, 1)));
+        assert_eq!(m.pages.as_ref().map(|p| (p.total, p.count())), Some((2, 1)));
         // All in one undo step, the page and all.
         let doc = app.doc_mut().unwrap();
         assert!(doc.undo());
@@ -930,7 +931,7 @@ mod tests {
         ctx.data_mut(|d| d.insert_temp(settings_id(), Templates { which: Which::Counters, counters, ..Templates::default() }));
         frame(&ctx, &mut app, &mut time);
         let m = ctx.data(|d| d.get_temp::<Made>(Id::new("design_template_made"))).unwrap();
-        assert_eq!(m.pages.as_ref().map(|p| (p.total, p.pages)), Some((15, 1)));
+        assert_eq!(m.pages.as_ref().map(|p| (p.total, p.count())), Some((15, 1)));
         let Some(Ok(sheet)) = &m.sheet else { panic!("{:?}", m.sheet.as_ref().map(|s| s.as_ref().err())) };
         assert_eq!(sheet.label, "a Letter portrait page", "the 12 in material isn't paper");
         // Added as the button adds them: on a Letter page, to print.
@@ -945,6 +946,21 @@ mod tests {
         assert!(doc.undo());
         assert!(doc.design().unwrap().shapes.is_empty() && doc.design().unwrap().material == Material::default());
         assert!(!doc.can_undo());
+        // More than fit on a page: every page of them is added at once.
+        let mut many = Counters::default();
+        many.counts[2] = MOST_OF_EACH;
+        many.counts[3] = MOST_OF_EACH;
+        ctx.data_mut(|d| d.insert_temp(settings_id(), Templates { which: Which::Counters, counters: many, ..Templates::default() }));
+        frame(&ctx, &mut app, &mut time);
+        let m = ctx.data(|d| d.get_temp::<Made>(Id::new("design_template_made"))).unwrap();
+        let pages = m.pages.as_ref().map_or(0, Pages::count);
+        assert!(pages >= 2, "{pages}");
+        let doc = app.doc_mut().unwrap();
+        assert_eq!(add_made(doc, &m, None, 2.0).len(), 10 + 2 * MOST_OF_EACH as usize);
+        let design = doc.design().unwrap();
+        assert_eq!((design.pages, crate::design::pages::filled(design).len()), (pages, pages));
+        assert!(print::check(design, &doc.project.layout).is_ok());
+        assert!(doc.view.fit_next, "the pages are brought into view");
     }
 
     #[test]

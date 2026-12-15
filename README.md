@@ -720,7 +720,7 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     and its label, and is cut round its outline. They're laid out in rows inside the
     registration marks of the page the design prints on (the project's Letter or A4
     paper, on a mat, when the material isn't paper already), and when they don't all
-    fit, **Page** picks the page of them to add.
+    fit they fill page after page, all added at once (see **Several pages** below).
   - **counters and tokens** to punch out and put on cards, round or rounded squares
     18 mm across to start with (8 mm at the least): +1/+1, −1/−1, poison, life,
     loyalty, energy, experience, charge, shield, stun, oil and lore counters;
@@ -729,7 +729,7 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     each, up to 99. Each prints in a plain colour with its name in words, as big as
     fits inside it (on two lines when that's bigger), and is cut round its edge:
     words and colours only, no game's artwork or symbols. Like dividers, they're laid
-    out in rows inside the registration marks of the page, a page at a time.
+    out in rows inside the registration marks of the page, page after page.
   - a **jigsaw puzzle**, as many pieces across and down as you like (each at least
     10 mm each way), with round tabs that go in or out. **Tabs** sets how far they
     reach into the next piece, **Varied** how much their size, place and neck differ
@@ -1122,6 +1122,23 @@ border, so the border prints past it instead (a white border prints nothing on w
 paper). The bleed never prints outside the registration marks or in the space round
 them, and the cuts don't move.
 
+**Several pages.** When the printed pieces don't fit one page, give the design
+another: **Add a page** under Mat, or in the Print step. The pages sit side by side on
+the canvas, each a sheet on a mat of its own, and a shape is on the page the middle of
+it is over, so you move a piece to another page by dragging it across, or by choosing
+its **Page** in the inspector (**A new page** adds one). Dividers, counters and
+printed QR codes or barcodes from the templates that don't fit one page fill page
+after page and are added all at once. A page with nothing on it is left out, and
+**Take the last away** removes an empty last page. Every page prints in one go, one
+print job or one PDF, each page with its own registration marks and only its own
+pieces. The Cut step then cuts a page at a time: it shows the page to cut next, with
+arrows to choose another, and a list of the pages that ticks each one off when it's
+cut. Put printed page 1 on the mat and choose **Cut page 1**; when it's done, unload,
+put the next printed page on the mat the same way and cut that. Nesting fits each
+page's shapes on their own page. On the command line, `cut DESIGN.mcdesign --page N`
+cuts page N, and `pdf` or `print` with `--page N` makes just that page, for reprinting
+one.
+
 **Flatten** (in the inspector, under Print) makes the selected shapes one piece, for
 a picture built from several shapes, text on a badge, or a line drawn across a shape:
 they print as they are, and the cutter cuts only the outline round them all (and any
@@ -1250,14 +1267,18 @@ magiccraft export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
 magiccraft pdf PROJECT OUT.pdf [--fronts] [--sheets N|N-M]
                                     Write the print sheets, each followed by its
                                     back when card backs are on
-magiccraft pdf DESIGN.mcdesign OUT.pdf
+magiccraft pdf DESIGN.mcdesign OUT.pdf [--page N]
                                     Write a design's printed shapes on a page the
-                                    size of its material, with registration marks
+                                    size of its material, with registration marks:
+                                    every page of one printed on several, or page N
 magiccraft print PROJECT [--backs] [--sheets N|N-M]
                                     Print the fronts at 100%, or with --backs the
                                     backs, after turning the printed sheets over.
                                     --sheets 9-15 prints sheets 9 to 15 only
-magiccraft print DESIGN.mcdesign    Print a design's printed shapes, to cut out after
+magiccraft print DESIGN.mcdesign [--page N]
+                                    Print a design's printed shapes, to cut out
+                                    after: every page in one go, or page N (pages
+                                    count from 1)
 magiccraft export DESIGN.mcdesign OUT.svg|.dxf|.pdf|.png [--dpi N]
                                     Export a design for other programs, as the
                                     extension says: an SVG of its shapes in their
@@ -1299,6 +1320,11 @@ magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
                                     at a time (the first with something on it,
                                     unless --tile says). It says first what goes
                                     in each tool holder
+magiccraft cut DESIGN.mcdesign --page N [--dry-run] [--svg OUT.svg]
+                  [--material NAME]
+                                    Cut one printed page of a design printed over
+                                    several, where it printed (pages count from
+                                    1; without --page, page 1)
 magiccraft cut DESIGN.mcdesign --mat N [--dry-run] [--svg OUT.svg]
                   [--material NAME]
                                     Cut one mat of a design cut on a mat for
