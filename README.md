@@ -46,6 +46,8 @@ out with rounded corners. No Silhouette Studio, no Windows.
 - **Stock**: keep count of each material and paper, as sheets or a roll. Each cut or
   print takes off what it used, Home lists what's running low, and a job that needs
   more than is left says so before it starts.
+- **Cut history**: every cut and print, with its material, settings and how long it
+  took, a note on how it went, its settings to use again, and an export to CSV.
 - **Measure colour with a scanner.** Print a colour chart, with proxies of cards you
   own, and scan it next to the real cards. The app measures how the printer prints on
   that paper and corrects each colour channel to match. Every reading is taken
@@ -656,6 +658,26 @@ the Material section says so under the material, its name in the list says how m
 is left, and Home lists everything running low. Before a cut or a print, the app says
 when the job needs more than is left, and goes ahead anyway, in case you have more
 than you counted. **Stop counting it** (the ×) forgets the count.
+
+**Cut history.** Every real cut is kept once it ends: when it started, the project or
+design and its file, what was cut (a mat, tile, page or sheet, or the test card), the
+material, each tool's holder, force, speed, depth and passes, how long it took from
+choosing it to its end, and whether it finished, was stopped or failed (and why).
+Prints are kept too, with the paper. Dry runs aren't. **Cut history** at the bottom
+of the Cut panel shows this project's last three cuts, and **All cuts…** (or **Cut
+history** under Recent cuts and prints on Home, or in the command palette) opens
+them all, newest first, with **Only** this project to narrow them down. For each one:
+
+- Type a note on how it went, such as *too shallow, try depth 8*. It's saved as you
+  type.
+- **Use these settings again** sets the blade and the other tools as they were for that
+  cut, and puts them back into the material it was cut from. With another material
+  chosen now, only that material gets them: choose it under Material to cut with them.
+  The calibration and the mat stay as they are.
+- **Open** opens the project or design at its Cut step, to cut it again.
+
+**Export CSV…** saves every job as a spreadsheet, a row each, with the local date and
+time. The history keeps the newest 1000 jobs.
 
 ### 4. Calibrate (once per printer)
 
@@ -1531,6 +1553,7 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | Scans made in the app | `~/.local/share/magiccraft/scans/` |
 | Playtest card images | `~/.local/share/magiccraft/playtest/` |
 | Copies of projects with unsaved changes | `~/.local/share/magiccraft/recovery/` |
+| The cut history | `~/.local/share/magiccraft/history.json` (the newest 1000 cuts and prints) |
 
 While a project has unsaved changes, the app keeps a copy of it every few seconds. If
 the app or the computer stops without closing properly, the next start opens those

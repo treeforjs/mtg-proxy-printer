@@ -32,6 +32,7 @@ pub enum DialogPurpose {
     PatternPicture { doc: u64 },
     ExportDesign { doc: u64, how: crate::design::export::Export },
     DesignList { doc: u64 },
+    SaveHistory,
 }
 
 #[derive(Debug)]
@@ -211,6 +212,11 @@ pub enum Msg {
     PageCut {
         doc: u64,
         cut: Box<super::design::PageCut>,
+    },
+    /// What each tool of cut `job` does, for the cut history.
+    CutSteps {
+        job: u64,
+        steps: Vec<crate::history::Step>,
     },
 }
 

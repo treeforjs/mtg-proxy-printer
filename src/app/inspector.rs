@@ -1282,6 +1282,7 @@ impl App {
             self.texture_section(ui, t);
             self.sheets_section(ui, t, false);
         }
+        self.history_section(ui, t);
     }
 
     /// Textured foil: grooves pressed into foil over the print by a stylus, before the cut.

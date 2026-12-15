@@ -3,7 +3,8 @@
 //! `tests/fixtures/<version>` has files each version saved with its own code: a project, its
 //! settings and, from 0.2.0, a collection and a copy kept in case of a crash. `0.3.0-dev` was
 //! saved while 0.3.0 was being made, before the format had its minor version, and `0.3.0` is the
-//! same files as this version saves them. docs/file-format.md describes them all.
+//! same files as this version saves them, and the cut history, new in 0.3.0.
+//! docs/file-format.md describes them all.
 #![cfg(test)]
 
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use magiccraft::collection::Collection;
 use magiccraft::cutter::gpgl::Mat;
 use magiccraft::design::guides::RulerGuide;
 use magiccraft::design::{Kind as ShapeKind, Op};
+use magiccraft::history::{Ended, History, JobKind};
 use magiccraft::layout::Orientation;
 use magiccraft::pdf::{Flip, ProxyMark};
 use magiccraft::project::{Project, SheetMarks};
@@ -277,6 +279,41 @@ fn files_are_saved_as_this_version_saves_them() {
     recovery::write(&dir, 2, &r).unwrap();
     let mine = dir.join(format!("{}-2.json", std::process::id()));
     assert_eq!(std::fs::read_to_string(mine).unwrap(), text("recovery/51877-2.json"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_cut_history_saved_by_0_3_0_opens() {
+    let path = fixtures("0.3.0").join("history.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let h = History::from_text(&text).unwrap();
+    assert_eq!(h.jobs.len(), 4);
+    let first = &h.jobs[0];
+    assert_eq!((first.id, first.kind, first.what.as_str(), first.took, first.ended), (1, JobKind::Cut, "Mat 1 of 2", 252, Ended::Finished));
+    assert_eq!(first.file.as_deref(), Some(Path::new("/home/player/Designs/Birthday.mcdesign")));
+    assert_eq!(first.material.as_ref().map(|m| m.id.as_str()), Some("card-stock"));
+    assert_eq!(
+        first.steps.iter().map(|s| (s.doing.as_str(), s.force, s.depth)).collect::<Vec<_>>(),
+        [("Scoring the folds", 10, Some(1)), ("Cutting", 27, Some(7))]
+    );
+    assert_eq!(first.blade.as_ref().map(|b| (b.force, b.depth, b.passes)), Some((27, 7, 2)));
+    assert!(first.note.starts_with("Clean"));
+    assert_eq!(h.jobs[1].ended, Ended::Stopped);
+    assert_eq!((h.jobs[2].ended, h.jobs[2].name.as_str(), h.jobs[2].file.is_none()), (Ended::Failed, "", true));
+    assert!(h.jobs[2].problem.starts_with("No Silhouette cutter found"));
+    let print = &h.jobs[3];
+    assert_eq!(
+        (print.kind, print.paper.as_deref(), print.steps.is_empty(), print.blade.is_none()),
+        (JobKind::Print, Some("Matte card stock"), true, true)
+    );
+    // This version saves it as it is, and saving it again over itself keeps no copy.
+    assert_eq!(h.to_text().unwrap(), text);
+    let dir = scratch("history");
+    let copy = dir.join("history.json");
+    std::fs::copy(&path, &copy).unwrap();
+    h.save_to(&copy).unwrap();
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), text);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
 

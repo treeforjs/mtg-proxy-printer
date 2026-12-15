@@ -497,6 +497,10 @@ impl App {
         if let Err(e) = print::check(&design, &project.layout) {
             return self.toasts.push(Toast::error(e));
         }
+        let logged = match crate::design::pages::filled(&design).len() {
+            1 => "the page".to_owned(),
+            n => format!("{n} pages"),
+        };
         // A sheet of the paper in the printer for each page.
         let takes = match print::page(&design, &project.layout) {
             Ok(page) => {
@@ -528,6 +532,7 @@ impl App {
             Ok(())
         });
         self.track(job, takes.clone(), &takes);
+        self.log_print(job, &logged);
     }
 
     /// Save the design's page as a PDF, chosen in the save dialog.

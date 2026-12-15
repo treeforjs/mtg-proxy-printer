@@ -319,6 +319,7 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("cut.go_on", "Continue cutting after the marks", "Cut", Some("check")), "sticky note pause resume"),
     kw(cmd("cut.test", "Test cut on blank paper", "Cut", Some("scissors")), "cameo silhouette try blade force check"),
     kw(cmd("cut.refresh", "Look for the cutter again", "Cut", Some("rotate-cw")), "usb cameo connect"),
+    kw(cmd("cut.history", "Cut history", "Cut", Some("list")), "past jobs log notes settings again csv export prints done"),
     kw(cmd("cut.calibration_pdf", "Save calibration sheet as PDF", "Cut › Calibration", Some("ruler")), "offset alignment"),
     kw(cmd("cut.calibration_print", "Print calibration sheet", "Cut › Calibration", Some("printer")), "offset alignment"),
     kw(cmd("cut.calibration_cut", "Cut calibration sheet", "Cut › Calibration", Some("scissors")), "offset alignment"),

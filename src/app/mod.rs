@@ -9,6 +9,7 @@ mod design;
 mod dialogs;
 mod doc;
 mod grooves;
+mod history;
 mod inspector;
 mod jobs;
 mod keyboard;
@@ -151,6 +152,8 @@ pub struct App {
     pending: Vec<String>,
     /// Jobs under way that take from stock once they're done.
     tracked: Vec<stock::Tracked>,
+    /// The cut history, and the jobs under way to add to it.
+    log: history::Log,
     screenshot: Option<Screenshot>,
     title: String,
 }
@@ -293,6 +296,7 @@ impl App {
             ink_asked: HashSet::new(),
             pending: Vec::new(),
             tracked: Vec::new(),
+            log: history::Log::new(),
             screenshot: std::env::var_os("MTGPP_SCREENSHOT").map(|p| Screenshot { path: p.into(), frame: 0, requested: false }),
             title: String::new(),
         };
@@ -947,6 +951,7 @@ impl App {
             }
             "cut.calibration_cut" => self.cut(ctx, CutKind::Calibration),
             "cut.test" => self.cut(ctx, CutKind::Test),
+            "cut.history" => self.log.open = true,
             "cards.add_tokens" => self.add_tokens(ctx, false),
             "cards.check_deck" => self.check_deck(ctx),
             "app.check_updates" => self.check_for_updates(ctx),
@@ -1463,6 +1468,14 @@ impl App {
         let (print, media) = (self.settings.print.clone(), layout.paper.cups_media);
         // Every sheet is just every sheet.
         let sheets = sheets.filter(|r| *r != (0..count));
+        let logged = {
+            let which = sheets.as_ref().map_or_else(|| project::sheets_label(&(0..count)), project::sheets_label);
+            match sides {
+                Sides::Fronts => format!("fronts of {which}"),
+                Sides::Backs => format!("backs of {which}"),
+                Sides::Both => format!("{which}, both sides"),
+            }
+        };
         // A front takes a fresh sheet of the paper; its back goes on the same one.
         let takes = match sides {
             Sides::Backs => Vec::new(),
@@ -1509,6 +1522,7 @@ impl App {
             Ok(())
         });
         self.track(job, takes.clone(), &takes);
+        self.log_print(job, &logged);
     }
 
     /// Print one card at several colour settings around the current ones, to choose from.
@@ -1711,6 +1725,7 @@ impl App {
             (_, None) => "the calibration sheet".to_owned(),
         };
         let doing = if kind == CutKind::Texture { "Pressing" } else { "Cutting" };
+        let logged = what.clone();
         // Which printed page to load, when the design printed on several.
         let load_page = page.as_ref().map(|p| {
             let n = p.page + 1;
@@ -1728,6 +1743,7 @@ impl App {
         };
         let job = self.jobs.spawn(ctx, "Cutting", true, move |r| {
             let stages = stages()?;
+            r.send(Msg::CutSteps { job: r.job, steps: crate::history::steps(&stages) });
             // What the stage under way does, when a job has more than one.
             let mut under_way = None;
             let report = |p: Progress| match p {
@@ -1809,8 +1825,10 @@ impl App {
             });
             Ok(())
         });
+        // A dry run isn't real: it takes nothing, and isn't kept in the history.
         if !dry {
             self.track(job, takes, &needs);
+            self.log_cut(job, &logged);
         }
     }
 
@@ -1822,10 +1840,12 @@ impl App {
                 Msg::Finished { job } => {
                     self.search.adding.remove(&job);
                     self.job_ended(job, true, now);
+                    self.log_end(job, true, None);
                 }
                 Msg::Failed { job, message } => {
                     self.search.adding.remove(&job);
                     self.job_ended(job, false, now);
+                    self.log_end(job, false, Some(&message));
                     self.toasts.push(Toast::error(message));
                 }
                 Msg::SearchResults { generation, page, more } => self.search.receive(generation, page, more),
@@ -1953,6 +1973,7 @@ impl App {
                 }
                 Msg::Nested { doc, before, after, report } => self.nested(doc, *before, *after, &report),
                 Msg::TileCut { doc, tile } => self.tile_cut(doc, tile),
+                Msg::CutSteps { job, steps } => self.log_steps(job, steps),
                 Msg::CutterConnected(info) => self.cutter_info = Some(info),
                 Msg::LoadMedia(text) => self.toasts.push(Toast::info(text)),
                 Msg::MarksFound => {
@@ -2090,6 +2111,7 @@ impl App {
                 }
             }
             DialogPurpose::SaveChartPdf => self.save_chart_to(ctx, first),
+            DialogPurpose::SaveHistory => self.export_history_to(first),
             DialogPurpose::OpenScan(of) => self.scanned(ctx, of, first),
             DialogPurpose::PlaytestArt => self.playtest_art_chosen(first),
             DialogPurpose::BackImage => {
@@ -2595,6 +2617,7 @@ impl App {
             self.run(&ctx, &cmd);
         }
         self.save_settings_if_due(now);
+        self.save_history_if_due(now);
         self.autosave(&ctx, now);
         if let Some(due) = self.printer_info_due {
             if now >= due {

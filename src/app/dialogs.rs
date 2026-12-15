@@ -157,6 +157,7 @@ impl App {
                     ui.add_space(space::XL);
                 }
                 self.running_low(ui, t);
+                self.recent_jobs(ui, t);
                 ui.columns(2, |cols| {
                     if let [left, right] = cols {
                         left.label(RichText::new("Recent").font(craft_ui::fonts::semibold(left.ctx(), type_size::TITLE)).color(t.text));
@@ -285,6 +286,7 @@ impl App {
     }
 
     pub(super) fn dialogs(&mut self, ctx: &egui::Context, t: &Tokens) {
+        self.history_window(ctx, t);
         self.add_cards_dialog(ctx, t);
         self.export_dialog(ctx, t);
         self.export_design_dialog(ctx, t);

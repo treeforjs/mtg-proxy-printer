@@ -353,6 +353,16 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   in the list, and Home lists everything running low; a cut or a print that needs
   more than there is says so before it starts. Kept with the settings, which are now
   format 1.1.
+- **Cut history**: each real cut and print is kept once it ends, with the date and
+  time, the project or design and its file, the mat, tile, page or sheet, the
+  material or paper, each tool's holder, force, speed, depth and passes, how long it
+  took, and whether it finished, was stopped or failed. Dry runs aren't kept. The Cut
+  panel shows the project's last three cuts, Home the last three jobs, and **Cut
+  history** (from either, or the command palette) all of them, newest first, or only
+  the project's. Note how each went ("too shallow, try depth 8"), **Use these settings
+  again** to put the blade and the material back as they were for it, **Open** its
+  file at the Cut step, and **Export CSV…** for a spreadsheet. Saved as
+  `history.json` in the data folder, the newest 1000 jobs.
 
 ### Cards
 

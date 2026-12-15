@@ -15,6 +15,7 @@ pub mod design;
 pub mod export;
 pub mod fileformat;
 pub mod fonts;
+pub mod history;
 pub mod host;
 pub mod images;
 pub mod import;

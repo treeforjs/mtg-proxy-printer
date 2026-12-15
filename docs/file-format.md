@@ -12,6 +12,7 @@ opens files saved by every release (kept in `tests/fixtures`) to hold it to that
 | [Settings](#settings) | `~/.config/magiccraft/settings.json` | 1.1 |
 | [Collection](#collection) | `~/.local/share/magiccraft/collection.json` | 1.0 |
 | [Crash copies](#crash-copies) | `~/.local/share/magiccraft/recovery/PID-N.json` | 1.0 |
+| [Cut history](#cut-history) | `~/.local/share/magiccraft/history.json` | 1.0 |
 
 `~/.config` and `~/.local/share` are `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when those
 are set (inside the Flatpak, the sandbox's own). The cache (`~/.cache/magiccraft`) holds
@@ -38,7 +39,7 @@ Every file starts with its version, as two numbers:
 
 `format` is the major version and `format_minor` the minor one. A file without them is
 1.0: nothing saved before 0.3.0 had `format_minor`, and settings, the collection and
-crash copies had no version at all.
+crash copies had no version at all. The cut history is new in 0.3.0, and always has them.
 
 When MagicCraft opens a file:
 
@@ -83,6 +84,7 @@ change the version in `Kind::current`, describe the change here and in
 | Settings 1.1 | 0.3.0 | Added `stock`, and each paper's `stock`. |
 | Collection 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0. |
 | Crash copy 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0; the project inside has its own version. |
+| Cut history 1 | 0.3.0 | The first. |
 
 0.1.0 and 0.2.0 refuse a project or design of format 2 (*was made by a newer version of
 the app*); the file they saved is kept beside it the first time 0.3.0 saves over it.
@@ -102,8 +104,8 @@ beside it first, as it was: `Deck.mtgproxy` saved over a format 1 file keeps it 
 `Deck.format-1-backup.mtgproxy`, and a format 2.3 one as
 `Deck.format-2.3-backup.mtgproxy`. That happens once, as the file is then in this
 version's format; a copy already there isn't replaced, and the next is
-`Deck.format-1-backup-2.mtgproxy`. Projects, designs, settings and the collection are kept
-this way. A file there that isn't one of the app's (not JSON) is saved over as before.
+`Deck.format-1-backup-2.mtgproxy`. Projects, designs, settings, the collection and the cut
+history are kept this way. A file there that isn't one of the app's (not JSON) is saved over as before.
 
 ## Projects and designs
 
@@ -441,6 +443,35 @@ the app's process and the project's tab: `PID-N.json`.
 The next start opens the copies left by an app that isn't running any more, and deletes
 them; one it can't read, such as a newer version's, is left where it is.
 
+## Cut history
+
+Each real cut and print, kept once it ends, oldest first: dry runs aren't kept. The newest
+1000 are kept, the oldest going as new ones come, and a note is at most 1000 characters,
+so the file stays under a megabyte or so. Saved on one line.
+
+```json
+{"format": 1, "format_minor": 0, "jobs": [{"id": 1, "kind": "cut", "at": 1796000000, ...}]}
+```
+
+Each job:
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `id` | number | 0 | Its own number, never given to another job. |
+| `kind` | `"cut"` or `"print"` | `"cut"` | |
+| `at` | number | 0 | When it started, in seconds since 1970. |
+| `took` | number | 0 | How long it took, in seconds, from choosing it to its end, loading the mat included. |
+| `name` | text | `""` | The project or design's name, as its tab had it; empty for a test cut with nothing open. |
+| `file` | path | none, *left out when* none | Its file, if it had been saved. |
+| `what` | text | `""` | What was cut or printed, in words: `Mat 2 of 3`, `Tile 1 of 4`, `Page 2 of 2`, `Sheet 3`, `The test card`, `Fronts of sheets 1 to 3`. |
+| `material` | `{"id", "name"}` | none, *left out when* none | The [material](#materials) it was cut from, and its name then. |
+| `paper` | text | none, *left out when* none | The paper a print went on, by name. |
+| `steps` | list of `{"doing", "tool", "holder", "force", "speed", "depth", "passes"}` | `[]`, *left out when* empty | Each tool's part, in the order they went: what it did (`Cutting`, `Scoring the folds`), the tool (as in [cut settings](#cut-settings)' `tools`), its holder, force, speed and passes, and the AutoBlade's `depth` (*left out when* the tool set none). |
+| `blade` | [cut settings](#cut-settings) | none, *left out when* none | The cut settings it was cut with. Using them again takes all but the calibration and the mat. |
+| `ended` | `"finished"`, `"stopped"` or `"failed"` | `"finished"` | Finished (a print sent to the printer), stopped part way by you, or failed. |
+| `problem` | text | `""`, *left out when* empty | What went wrong, when it failed. |
+| `note` | text | `""`, *left out when* empty | Your note on how it went. |
+
 ## The tests
 
 `tests/fixtures` has files saved by each release with its own code:
@@ -449,10 +480,11 @@ them; one it can't read, such as a newer version's, is left where it is.
   copy, each made by the tagged release.
 - `0.3.0-dev`: the same while 0.3.0 was being made, before files had a minor version,
   with a design and a textured-foil project.
-- `0.3.0`: those files as this version saves them, format 2.
+- `0.3.0`: those files as this version saves them, format 2, and a cut history.
 
 `tests/file_format.rs` opens each one and checks what's in it, checks that it reads the
 same as before files had versions, saves it again and checks the older file is kept, and
-checks that this version saves the `0.3.0-dev` files exactly as `0.3.0` has them. A change
+checks that this version saves the `0.3.0-dev` files exactly as `0.3.0` has them, and the
+cut history as it is. A change
 that breaks that last test is a change to the format: describe it here, and give it a new
 version if an older version would misread it.

@@ -1,5 +1,5 @@
 //! The files the app saves, and how they're read and written: projects and designs, the
-//! settings, the collection and the copies kept in case of a crash. `docs/file-format.md`
+//! settings, the collection, the copies kept in case of a crash and the cut history. `docs/file-format.md`
 //! describes each of them.
 //!
 //! Every file says which version of its format it's in, as two numbers: `format`, the major
@@ -41,6 +41,8 @@ pub enum Kind {
     Collection,
     /// A copy of a project with unsaved changes, kept in case of a crash.
     Recovery,
+    /// `history.json`, the cuts and prints done.
+    History,
 }
 
 impl Kind {
@@ -49,7 +51,7 @@ impl Kind {
         match self {
             Kind::Project => Version { major: 2, minor: 0 },
             Kind::Settings => Version { major: 1, minor: 1 },
-            Kind::Collection | Kind::Recovery => Version { major: 1, minor: 0 },
+            Kind::Collection | Kind::Recovery | Kind::History => Version { major: 1, minor: 0 },
         }
     }
 }

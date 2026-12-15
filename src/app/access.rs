@@ -134,6 +134,9 @@ pub(super) mod tests {
         ctx.enable_accesskit();
         let mut app = App::new(&ctx, vec![project]);
         app.settings_changed_at = None;
+        // A cut done, for Home, the Cut panel and the Cut history to show.
+        app.log_cut(1, "the design");
+        app.log_end(1, true, None);
         let mut views: Vec<(String, Vec<String>)> = Vec::new();
         let mut check = |app: &mut App, what: &str, commands: &[&str]| {
             let found = unnamed_after(&ctx, app, commands);
@@ -149,13 +152,14 @@ pub(super) mod tests {
             }
             check(&mut app, mode.label(), &[mode.command()]);
         }
-        for dialog in ["cards.add_deck", "cards.export_list", "app.settings", "help.workflow", "cards.make_card"] {
+        for dialog in ["cards.add_deck", "cards.export_list", "app.settings", "help.workflow", "cards.make_card", "cut.history"] {
             check(&mut app, dialog, &["mode.cards", dialog]);
             app.add_dialog = None;
             app.export_open = false;
             app.settings_open = false;
             app.help_open = false;
             app.make_card = None;
+            app.log.open = false;
         }
         check(&mut app, "a design", &["file.new_design", "design.add_square", "design.add_text"]);
         check(&mut app, "making one for each line", &["design.from_list"]);
