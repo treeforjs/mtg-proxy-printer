@@ -762,6 +762,25 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   than an open line is pointed out, and the letters past its end carry on straight.
   **Off the path** makes it straight text again, where it is, and **Into letters** and
   **Into a shape** keep the letters where they are along it.
+- **Make one for each line…**: for place cards, name tags or jar labels, select the
+  design (a text, or a tag with its words grouped on it) and press **Make one for each
+  line…** in the inspector. Paste or type a list into the box, or **Load a file** (a
+  text file, or a spreadsheet saved as CSV), and you get a copy for each line that
+  isn't blank. How a line fills in the words is said in the box: with one text, the
+  whole line takes the place of its words; with several, the line is split at tabs,
+  or else at commas, and the parts fill the texts in turn, top to bottom and left to
+  right. For more say, put `{1}`, `{2}` and so on in the words for the line's first,
+  second and later parts, or `{name}` for the part under the heading "name" in the
+  list's first line (which then makes no copy); a text with none of these stays as it
+  is. A text left with no words is left out of that copy. Each line's words sit on
+  the same baseline, lined up as the text is. The copies go in rows from the top-left
+  corner of the material, **Gap** apart, clear of any other shapes, each one grouped,
+  in place of what you selected, as one step to undo. When there are more than fit,
+  the box says how many do: from the roll it's made longer to fit them all, and with
+  a mat for each colour the rest go on more mats when they're cut (untick the box to
+  leave the last lines out instead); on a single mat the last lines are left out.
+  Words that run past the shape they're on are pointed out by line, or, with **Make
+  words smaller where they'd run past their shape**, made smaller to fit it.
 - **Edit points**: double-click a shape, or press **Edit points** in the inspector,
   to change its outline point by point. Its points show on the mat, and the selected
   ones show the handles that bend the curves either side of them. Drag a point to

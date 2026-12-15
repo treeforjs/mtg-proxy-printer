@@ -94,6 +94,9 @@ impl App {
         if let Some(on) = self.guides_command_enabled(id) {
             return Some(on);
         }
+        if let Some(on) = self.list_command_enabled(id) {
+            return Some(on);
+        }
         let doc = self.doc().filter(|d| d.project.is_design());
         let design = doc.and_then(Doc::design);
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
@@ -213,7 +216,7 @@ impl App {
         if self.run_repeat(ctx, id) || self.run_export(ctx, id) {
             return true;
         }
-        if self.run_text_path(ctx, id) || self.run_guides(ctx, id) {
+        if self.run_text_path(ctx, id) || self.run_guides(ctx, id) || self.run_list(ctx, id) {
             return true;
         }
         let Some(d) = self.doc_mut() else { return false };
@@ -548,6 +551,7 @@ fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
         } else {
             super::textpath::put_button(ui, design, sel, pending);
         }
+        super::list::button(ui, design, sel, pending);
         // A picture prints as it is: no action, and colours of its own.
         if single.as_ref().is_some_and(|s| matches!(s.kind, Kind::Image(_))) {
             return;

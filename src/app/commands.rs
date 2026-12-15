@@ -131,6 +131,10 @@ pub const COMMANDS: &[Command] = &[
     ),
     kw(cmd("design.text_off_path", "Take the text off the path", "Design › Text", Some("type")), "straight along follow outline"),
     kw(
+        cmd("design.from_list", "Make one for each line…", "Design › Text", Some("list")),
+        "list names csv spreadsheet merge mail place cards labels tags copies batch variable data",
+    ),
+    kw(
         cmd("design.edit_points", "Edit points", "Design", Some("spline-pointer")),
         "nodes vertex vertices anchor bezier curve handles path reshape node editing cricut silhouette",
     ),
@@ -390,6 +394,7 @@ pub const ICONS_USED: &[&str] = &[
     "signature",
     "route",
     "eraser",
+    "list",
 ];
 
 #[cfg(test)]

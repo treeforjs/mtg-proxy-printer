@@ -31,6 +31,7 @@ pub enum DialogPurpose {
     ImportOutlines { doc: u64 },
     PatternPicture { doc: u64 },
     ExportDesign { doc: u64, how: crate::design::export::Export },
+    DesignList { doc: u64 },
 }
 
 #[derive(Debug)]

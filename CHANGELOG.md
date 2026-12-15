@@ -52,6 +52,16 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   pen snap to them. Drag one to move it, or back onto its ruler to take it away; show
   or hide them, lock them, or clear them all under Mat. They're saved with the design
   and never cut, printed or exported.
+- **Make one for each line…**: select a design with text in it, paste or type a list
+  (or load a text or CSV file), and get a copy for each line, the words filled in from
+  it: a name on each place card, a label for each jar. With one text the line takes
+  the place of its words; with several, the line's parts (split at tabs or commas)
+  fill them in turn; and `{1}`, `{2}` or `{name}` in the words take a part by its
+  place or by its heading in the list's first line. The copies go in rows on the
+  material, each one grouped, as one step to undo. When they don't all fit, the box
+  says how many do, and makes the roll longer or puts the rest on more mats (with a
+  mat for each colour), or leaves the last lines out. Words that run past their shape
+  are pointed out, or made smaller to fit.
 - **Import SVG and DXF files** into a design, from the rail, by dropping them on
   the window, or by opening them with MagicCraft. SVGs keep their size, colours and
   place on the page, text included; DXFs keep their units and layers, and loose
