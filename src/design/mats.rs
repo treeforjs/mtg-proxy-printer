@@ -348,16 +348,40 @@ pub fn layout(design: &Design) -> Vec<MatPlan> {
 /// they're on.
 pub fn on_mat(design: &Design, mats: &[MatPlan], k: usize) -> Option<Design> {
     let plan = mats.get(k)?;
-    let mut moves: Vec<(u64, f64, f64)> = Vec::new();
-    for p in &plan.pieces {
-        let Some(b) = design.bounds(&p.shapes) else { continue };
-        moves.extend(p.shapes.iter().map(|&id| (id, p.x - b.x0, p.y - b.y0)));
+    // Each piece's box, the design's shapes gone through once rather than once for each
+    // piece: the Cut step asks on every frame, and a mat can hold thousands.
+    let mut pieces_of: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (i, p) in plan.pieces.iter().enumerate() {
+        for &id in &p.shapes {
+            let of = pieces_of.entry(id).or_default();
+            if of.last() != Some(&i) {
+                of.push(i);
+            }
+        }
+    }
+    let mut boxes: Vec<Option<Bounds>> = vec![None; plan.pieces.len()];
+    for s in &design.shapes {
+        let Some(of) = pieces_of.get(&s.id) else { continue };
+        let Some(b) = s.bounds() else { continue };
+        for &i in of {
+            if let Some(piece) = boxes.get_mut(i) {
+                *piece = Some(piece.map_or(b, |p| p.union(&b)));
+            }
+        }
+    }
+    // Where each shape goes: as the first piece holding it puts it.
+    let mut moves: HashMap<u64, (f64, f64)> = HashMap::new();
+    for (p, b) in plan.pieces.iter().zip(&boxes) {
+        let Some(b) = b else { continue };
+        for &id in &p.shapes {
+            moves.entry(id).or_insert((p.x - b.x0, p.y - b.y0));
+        }
     }
     let shapes = design
         .shapes
         .iter()
         .filter_map(|s| {
-            let &(_, dx, dy) = moves.iter().find(|(id, ..)| *id == s.id)?;
+            let &(dx, dy) = moves.get(&s.id)?;
             Some(Shape { x: s.x + dx, y: s.y + dy, ..s.clone() })
         })
         .collect();
@@ -882,6 +906,56 @@ mod tests {
                 assert_eq!(found, one_by_one(&d, &piece, &claimed), "seed {seed}: {piece:?} with {claimed:?} claimed");
             }
         }
+    }
+
+    #[test]
+    fn a_mat_of_many_pieces_is_as_a_piece_by_piece_look_finds_it() {
+        // Each piece against every shape, and each shape against every move, as first written.
+        let one_by_one = |design: &Design, mats: &[MatPlan], k: usize| {
+            let plan = mats.get(k)?;
+            let mut moves: Vec<(u64, f64, f64)> = Vec::new();
+            for p in &plan.pieces {
+                let Some(b) = design.bounds(&p.shapes) else { continue };
+                moves.extend(p.shapes.iter().map(|&id| (id, p.x - b.x0, p.y - b.y0)));
+            }
+            let shapes: Vec<Shape> = design
+                .shapes
+                .iter()
+                .filter_map(|s| {
+                    let &(_, dx, dy) = moves.iter().find(|(id, ..)| *id == s.id)?;
+                    Some(Shape { x: s.x + dx, y: s.y + dy, ..s.clone() })
+                })
+                .collect();
+            Some(shapes)
+        };
+        let mut d = Design { material: Material { w: 304.8, h: 304.8 }, ..Design::default() };
+        let mut n = numbers(11);
+        for i in 0..300 {
+            let (x, y) = (5.0 + n(290) as f64, 5.0 + n(290) as f64);
+            let colour = [RED, BLUE][i % 2];
+            if i % 3 == 0 {
+                circle(&mut d, x, y, 3.0 + n(8) as f64, colour)
+            } else {
+                square(&mut d, x, y, 3.0 + n(8) as f64, colour)
+            };
+        }
+        // A twin with the same id as another shape.
+        let twin = Shape { x: d.shapes[4].x + 20.0, ..d.shapes[4].clone() };
+        d.shapes.push(twin);
+        let mut mats = layout(&d);
+        // Pieces in more than one place, ids twice in a piece, ids of no shape, and a piece of none.
+        let ids: Vec<u64> = d.shapes.iter().map(|s| s.id).collect();
+        mats[0].pieces.push(Placed { shapes: vec![ids[1], ids[1], 99_999], x: 40.0, y: 50.0, colour: RED });
+        mats[0].pieces.push(Placed { shapes: vec![ids[7], ids[4]], x: 3.0, y: 9.0, colour: RED });
+        mats[0].pieces.push(Placed { shapes: vec![99_998], x: 1.0, y: 1.0, colour: RED });
+        mats[1].pieces.push(Placed { shapes: Vec::new(), x: 0.0, y: 0.0, colour: BLUE });
+        let mut on = 0;
+        for k in 0..=mats.len() {
+            let now = on_mat(&d, &mats, k);
+            assert_eq!(now.as_ref().map(|d| d.shapes.clone()), one_by_one(&d, &mats, k), "mat {k}");
+            on += now.map_or(0, |d| d.shapes.len());
+        }
+        assert!(on > 300, "{on} shapes on the mats");
     }
 
     #[test]
