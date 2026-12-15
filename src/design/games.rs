@@ -137,18 +137,29 @@ impl Deck {
             DeckStyle::Lid => BoxSize { w: w + ROOM_MM, d: h + ROOM_MM, h: stack },
         }
     }
+
+    /// How deep a box with a lid's lid is: half as deep as the box, to lift off easily.
+    pub fn lid(&self) -> f64 {
+        (self.inside().h / 2.0).max(10.0)
+    }
+
+    /// Whether a box can be made for it: it has cards, of a size a box can be.
+    pub fn check(&self) -> Result<(), String> {
+        if self.cards == 0 {
+            return Err("A deck box needs at least one card in it.".into());
+        }
+        let (w, h) = self.card;
+        if w.is_nan() || h.is_nan() || w < 20.0 || h < 20.0 {
+            return Err("A card needs to be at least 20 mm each way.".into());
+        }
+        Ok(())
+    }
 }
 
 /// A box for the deck, as a tuck box or a box with a lid, turned or with the lid below the
 /// box when that fits `material_w` and side by side doesn't.
 pub fn deck_box(deck: &Deck, material_w: f64) -> Result<Vec<Vec<Shape>>, String> {
-    if deck.cards == 0 {
-        return Err("A deck box needs at least one card in it.".into());
-    }
-    let (w, h) = deck.card;
-    if w.is_nan() || h.is_nan() || w < 20.0 || h < 20.0 {
-        return Err("A card needs to be at least 20 mm each way.".into());
-    }
+    deck.check()?;
     let inside = deck.inside();
     let wide = |parts: &[Vec<Shape>]| template::bounds(parts).is_some_and(|b| b.w() > material_w + 1e-6);
     match deck.style {
@@ -160,8 +171,7 @@ pub fn deck_box(deck: &Deck, material_w: f64) -> Result<Vec<Vec<Shape>>, String>
             Ok(if wide(&parts) && !wide(&turned) { turned } else { parts })
         }
         DeckStyle::Lid => {
-            // Half as deep as the box, to lift off easily.
-            let mut parts = template::lid_box(&inside, (inside.h / 2.0).max(10.0))?;
+            let mut parts = template::lid_box(&inside, deck.lid())?;
             if wide(&parts)
                 && let (Some(b), Some(l)) =
                     (template::bounds(parts.get(..1).unwrap_or_default()), template::bounds(parts.get(1..).unwrap_or_default()))
@@ -231,17 +241,33 @@ impl Sheet {
 /// Printed pieces laid out a page at a time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pages {
-    /// The pieces, a page full at a time, each where it goes on its page.
+    /// The pieces, a page full at a time, each where it goes on its page. Shapes with the
+    /// same group go together, as a part (a piece and its folds), and are grouped when
+    /// they're added.
     pub pages: Vec<Vec<Shape>>,
     /// How many fit on a page, and how many there are in all.
     pub per_page: usize,
     pub total: usize,
+    /// What's to know about how they went on the pages, if anything: a box made in two
+    /// pieces to fit, say.
+    pub note: Option<String>,
 }
 
 impl Pages {
-    /// Each piece a part of its own, page after page, as templates are made.
+    /// Each piece a part of its own (with what's grouped with it), page after page, as
+    /// templates are made.
     pub fn parts(self) -> Vec<Vec<Shape>> {
-        self.pages.into_iter().flatten().map(|s| vec![s]).collect()
+        let mut parts: Vec<(Option<u64>, Vec<Shape>)> = Vec::new();
+        for page in self.pages {
+            let first = parts.len();
+            for s in page {
+                match parts.iter_mut().skip(first).find(|(g, _)| g.is_some() && *g == s.group) {
+                    Some((_, part)) => part.push(Shape { group: None, ..s }),
+                    None => parts.push((s.group, vec![Shape { group: None, ..s }])),
+                }
+            }
+        }
+        parts.into_iter().map(|(_, part)| part).collect()
     }
 
     /// How many pages they take.
@@ -290,14 +316,15 @@ pub(super) fn lay_out(pieces: Vec<Shape>, sheet: &Sheet, gap: f64, what: &str) -
             _ => pages.push(vec![s]),
         }
     }
-    Ok(Pages { pages, per_page, total })
+    Ok(Pages { pages, per_page, total, note: None })
 }
 
 impl Design {
     /// Add printed pieces where they are on the sheet, page after page, the design taking
     /// the sheet's page and mat so it prints them, in one go. In a design that prints
     /// already, they go on the pages after the last with something on it, so they don't
-    /// land on what's there. Returns their ids.
+    /// land on what's there. Shapes on a page with the same group are grouped, in a group
+    /// of their own. Returns their ids.
     pub fn add_printed(&mut self, pages: Vec<Vec<Shape>>, sheet: &Sheet) -> Vec<u64> {
         if pages.iter().all(Vec::is_empty) {
             return Vec::new();
@@ -310,7 +337,20 @@ impl Design {
         let mut ids = Vec::new();
         for (k, page) in pages.into_iter().enumerate() {
             let along = super::pages::offset(self, first + k);
-            ids.extend(page.into_iter().map(|s| self.add(Shape { x: s.x + along, ..s })));
+            let mut parts: Vec<(u64, Vec<u64>)> = Vec::new();
+            for s in page {
+                let part = s.group;
+                let id = self.add(Shape { x: s.x + along, group: None, ..s });
+                ids.push(id);
+                match (part, part.and_then(|g| parts.iter_mut().find(|(p, _)| *p == g))) {
+                    (_, Some((_, with))) => with.push(id),
+                    (Some(g), None) => parts.push((g, vec![id])),
+                    (None, None) => {}
+                }
+            }
+            for (_, part) in parts {
+                self.group(&part);
+            }
             if sheet.page.is_some() {
                 self.pages = self.pages.max(first + k + 1);
             }
@@ -322,7 +362,7 @@ impl Design {
 /// The label laid out in a bold face, its lines centred, on one line or (when it's two
 /// words or more) on two, whichever comes out bigger: as big as `scale` lets it be (the most
 /// a box `w` × `h` can be scaled by to fit), and no bigger than `max_em` (a font size).
-fn fitted(label: &str, max_em: f64, scale: impl Fn(f64, f64) -> f64) -> Option<Text> {
+pub(super) fn fitted(label: &str, max_em: f64, scale: impl Fn(f64, f64) -> f64) -> Option<Text> {
     let one = label.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.is_empty() {
         return None;
@@ -351,7 +391,7 @@ fn fitted(label: &str, max_em: f64, scale: impl Fn(f64, f64) -> f64) -> Option<T
 }
 
 /// Black or white, whichever reads better on `ink`.
-fn lettering(ink: [u8; 3]) -> [u8; 3] {
+pub(super) fn lettering(ink: [u8; 3]) -> [u8; 3] {
     let luma = 0.299 * f64::from(ink[0]) + 0.587 * f64::from(ink[1]) + 0.114 * f64::from(ink[2]);
     if luma > 150.0 { [0x1C, 0x1C, 0x1E] } else { [0xFF, 0xFF, 0xFF] }
 }
@@ -678,12 +718,14 @@ pub fn counters(c: &Counters, sheet: &Sheet) -> Result<Pages, String> {
 }
 
 impl Templates {
-    /// A printed template (card dividers, counters, or a QR code or barcode to print), laid
-    /// out on the sheet, page after page. Other templates are made with [`Templates::make`].
+    /// A printed template (card dividers, counters, a deck box printed on the outside, or a
+    /// QR code or barcode to print), laid out on the sheet, page after page. Other templates
+    /// are made with [`Templates::make`].
     pub fn make_on(&self, sheet: &Sheet) -> Result<Pages, String> {
         match self.which {
             Which::Dividers => dividers(&self.deck, &self.dividers, sheet),
             Which::Counters => counters(&self.counters, sheet),
+            Which::DeckBox if self.face.print => super::deck_box::printed(&self.deck, &self.face, sheet),
             Which::QrCode => super::codes::on_sheet(&self.codes, super::codes::Code::Qr, sheet),
             Which::Barcode => super::codes::on_sheet(&self.codes, super::codes::Code::Bar, sheet),
             _ => Err("This template isn't printed.".into()),

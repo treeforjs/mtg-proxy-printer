@@ -16,6 +16,7 @@ use super::super::jobs::Msg;
 use super::super::{App, plural};
 use super::panel::{font_picker, length, note, row};
 use crate::design::codes::{self, Code, Codes, Correction, Finish, Symbology};
+use crate::design::deck_box::{self, CardArt, Crop, DeckFace, NameAlso};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
 use crate::design::jigsaw::{self, Jigsaw};
 use crate::design::monogram::{self, Frame as MonogramFrame, Monogram, Style};
@@ -142,6 +143,81 @@ fn deck_rows(ui: &mut Ui, deck: &mut Deck, inches: bool, t: &Tokens) {
     row(ui, "How many", t, |ui| ui.add(egui::DragValue::new(&mut deck.cards).range(1..=1000).speed(0.25)));
     sleeve_row(ui, deck, t);
     row(ui, "Style", t, |ui| choice(ui, &mut deck.style, &DeckStyle::ALL, DeckStyle::label));
+}
+
+/// Why the art chosen for a deck box couldn't be read, while it can't.
+fn art_error_id() -> Id {
+    Id::new("design_template_art_error")
+}
+
+/// What a deck box prints on its outside: the deck's name and a card's art on the front,
+/// the name on the spine or the top too, and the colour of the whole box.
+fn face_rows(ui: &mut Ui, deck: &Deck, face: &mut DeckFace, t: &Tokens) {
+    row(ui, "", t, |ui| {
+        ui.checkbox(&mut face.print, "Print the front")
+            .on_hover_text("Print the deck's name and a card's art on the box, then cut it out where it printed")
+    });
+    if !face.print {
+        return;
+    }
+    row(ui, "Name", t, |ui| ui.add(egui::TextEdit::singleline(&mut face.name).hint_text("The deck's name").desired_width(f32::INFINITY)));
+    // A card chosen, or none; or the same card cropped another way.
+    let mut pick: Option<Option<(String, std::path::PathBuf)>> = None;
+    let current = face.art.as_ref().map_or_else(|| "None".to_owned(), |a| a.name.clone());
+    row(ui, "Art", t, |ui| {
+        ui.add_enabled_ui(!face.cards.is_empty(), |ui| {
+            egui::ComboBox::from_id_salt("design_template_art").selected_text(current).width(ui.available_width()).show_ui(ui, |ui| {
+                if ui.selectable_label(face.art.is_none(), "None").clicked() {
+                    pick = Some(None);
+                }
+                for (name, path) in &face.cards {
+                    if ui.selectable_label(face.art.as_ref().is_some_and(|a| a.path == *path), name).clicked() {
+                        pick = Some(Some((name.clone(), path.clone())));
+                    }
+                }
+            });
+        });
+    });
+    let mut crop = face.art.as_ref().map_or_else(Crop::default, |a| a.crop);
+    if face.art.is_some() {
+        row(ui, "", t, |ui| choice(ui, &mut crop, &Crop::ALL, Crop::label));
+    }
+    let wanted = match pick {
+        Some(p) => Some(p),
+        None => face.art.as_ref().filter(|a| a.crop != crop).map(|a| Some((a.name.clone(), a.path.clone()))),
+    };
+    match wanted {
+        Some(None) => {
+            face.art = None;
+            ui.data_mut(|d| d.remove_temp::<String>(art_error_id()));
+        }
+        Some(Some((name, path))) => match CardArt::read(&name, &path, crop, deck.card) {
+            Ok(art) => {
+                face.art = Some(art);
+                ui.data_mut(|d| d.remove_temp::<String>(art_error_id()));
+            }
+            Err(e) => {
+                ui.data_mut(|d| d.insert_temp(art_error_id(), format!("Couldn't take the art from {name}: {e}")));
+            }
+        },
+        None => {}
+    }
+    if let Some(e) = ui.data(|d| d.get_temp::<String>(art_error_id())) {
+        super::super::inspector::warning(ui, &e, t);
+    }
+    if face.cards.is_empty() {
+        note(ui, "The art comes from a deck's cards: choose Make a deck box for this deck in its project.", t);
+    }
+    if !NameAlso::of(deck.style).contains(&face.also) {
+        face.also = NameAlso::Spine;
+    }
+    row(ui, "Name too", t, |ui| choice(ui, &mut face.also, NameAlso::of(deck.style), NameAlso::label));
+    row(ui, "Colour", t, |ui| egui::color_picker::color_edit_button_srgb(ui, &mut face.colour));
+    note(
+        ui,
+        "It prints, then cuts: the colour over the whole box and a little past its outline, the name and the art on the front. The folds are still scored: fold it with the print outwards.",
+        t,
+    );
 }
 
 /// Card dividers: the cards they're for, how their tabs step across, and their labels,
@@ -399,9 +475,18 @@ fn add_made(doc: &mut Doc, m: &Made, over: Option<u64>, now: f64) -> Vec<u64> {
 }
 
 /// What a printed template comes to on its pages, and what adding it does to the material.
-fn page_rows(ui: &mut Ui, p: &Pages, sheet: &Sheet, design: &Design, (one, many): (&str, &str), t: &Tokens) {
+fn page_rows(ui: &mut Ui, p: &Pages, sheet: &Sheet, design: &Design, which: Which, t: &Tokens) {
+    let (one, many) = printed_noun(which);
     let n = |k: usize| if k == 1 { format!("1 {one}") } else { format!("{k} {many}") };
-    if p.count() > 1 {
+    let (they, them) = if which == Which::DeckBox { ("It goes", "it") } else { ("They go", "them") };
+    if which == Which::DeckBox {
+        let pages = crate::design::print::page_count(p.count());
+        let on = if p.count() > 1 { format!("{pages}, side by side, each {}", sheet.label) } else { sheet.label.clone() };
+        note(ui, &format!("It prints on {on}, then it's cut out and its folds are scored."), t);
+        if let Some(n) = &p.note {
+            note(ui, n, t);
+        }
+    } else if p.count() > 1 {
         note(
             ui,
             &format!(
@@ -418,12 +503,12 @@ fn page_rows(ui: &mut Ui, p: &Pages, sheet: &Sheet, design: &Design, (one, many)
     }
     if crate::design::print::prints(design) && !design.shapes.is_empty() {
         let next = crate::design::pages::next_free(design) + 1;
-        note(ui, &format!("They go on after what's in the design already, from page {next}."), t);
+        note(ui, &format!("{they} on after what's in the design already, from page {next}."), t);
     }
     if let Some((material, mat)) = sheet.page
         && (material != design.material || mat != design.mat)
     {
-        note(ui, &format!("Adding them makes the material {}, on the {}, to print on.", sheet.label, mat.label()), t);
+        note(ui, &format!("Adding {them} makes the material {}, on the {}, to print on.", sheet.label, mat.label()), t);
     }
 }
 
@@ -538,6 +623,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
             note(ui, &deck_note(&s.deck, inches), t);
+            face_rows(ui, &s.deck, &mut s.face, t);
         }
         // A jigsaw over a picture is the picture's size.
         let over = picture.filter(|_| s.which == Which::Jigsaw);
@@ -558,7 +644,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             (Err(e), _, _) => super::super::inspector::warning(ui, e, t),
             (Ok(_), Some(Ok(sheet)), Some(p)) => {
                 let what = named(s.which);
-                page_rows(ui, p, sheet, design, printed_noun(s.which), t);
+                page_rows(ui, p, sheet, design, s.which, t);
                 let label = if p.count() > 1 { format!("Add the {what}, {} pages", p.count()) } else { format!("Add the {what}") };
                 add = craft_ui::button(ui, &label, Variant::Primary).clicked();
             }
@@ -627,8 +713,9 @@ impl App {
         true
     }
 
-    /// A new design with a deck box in it for the open project's cards, at their size, and
-    /// the Templates section open to change it.
+    /// A new design with a deck box in it for the open project's cards, at their size,
+    /// printed with the deck's name and the first card's art (the project's cards offered to
+    /// choose another from), and the Templates section open to change it.
     fn deck_box_for_deck(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         let Some(d) = self.doc().filter(|d| !d.project.is_design() && !d.project.cards.is_empty()) else { return };
@@ -637,14 +724,33 @@ impl App {
         s.which = Which::DeckBox;
         s.deck.cards = u32::try_from(d.project.total_cards()).unwrap_or(u32::MAX);
         s.deck.card = crate::layout::card_size(&layout.card).map_or(Deck::default().card, |c| (c.width, c.height));
-        ctx.data_mut(|d| d.insert_temp(settings_id(), s.clone()));
+        let cards = deck_box::cards_of(&d.project);
+        let crop = s.face.art.as_ref().map_or_else(Crop::default, |a| a.crop);
+        let art = cards.iter().find_map(|(name, path)| CardArt::read(name, path, crop, s.deck.card).ok());
+        s.face = DeckFace { print: true, name: title.clone(), cards, art, ..s.face };
+        ctx.data_mut(|d| {
+            d.insert_temp(settings_id(), s.clone());
+            d.remove_temp::<String>(art_error_id());
+        });
         let Some(doc) = self.design_for_deck(&title, layout, "deck box") else { return };
-        let Some(material_w) = doc.design().map(|d| d.material.w) else { return };
-        match s.make(material_w) {
-            Ok(parts) => doc.edit_design("", now, |d| {
-                d.add_template(parts);
-            }),
-            Err(e) => self.toasts.push(Toast::error(e)),
+        let made = doc.design().map(|design| Sheet::for_design(design, &doc.project.layout).and_then(|sheet| Ok((s.make_on(&sheet)?, sheet))));
+        let mut said = None;
+        match made {
+            Some(Ok((pages, sheet))) => {
+                let count = pages.count();
+                doc.edit_design("", now, |d| {
+                    d.add_printed(pages.pages, &sheet);
+                });
+                if count > 1 {
+                    doc.view.fit_next = true;
+                }
+                said = pages.note.map(Toast::info);
+            }
+            Some(Err(e)) => said = Some(Toast::error(e)),
+            None => {}
+        }
+        if let Some(toast) = said {
+            self.toasts.push(toast);
         }
     }
 
@@ -792,7 +898,12 @@ mod tests {
         let mut app = App::new(&ctx, Vec::new());
         let mut time = 0.0;
         assert!(!app.command_enabled("cards.deck_box"), "no deck");
-        let card = |name: &str, copies| CardEntry { copies, ..CardEntry::from_image(std::path::Path::new(name)) };
+        // The first card's picture can't be read; the second's can.
+        let dir = std::env::temp_dir().join(format!("deck-box-command-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = image::RgbaImage::from_pixel(635, 889, image::Rgba([30, 90, 200, 255]));
+        picture.save(dir.join("brainstorm.png")).unwrap();
+        let card = |name: &str, copies| CardEntry { copies, ..CardEntry::from_image(&dir.join(name)) };
         let mut project = Project { cards: vec![card("island.png", 40), card("brainstorm.png", 20)], ..Project::default() };
         project.layout.card = "poker".into();
         project.layout.paper = "a4".into();
@@ -813,18 +924,41 @@ mod tests {
         let s = kept(&ctx);
         assert_eq!(s.which, Which::DeckBox);
         assert_eq!((s.deck.cards, s.deck.card), (60, (63.5, 88.9)));
-        // The box is in it, folds and all, as one undo step.
+        // Printed with the deck's name, and the art of the first card whose picture reads,
+        // the deck's cards offered to choose another.
+        assert!(s.face.print && s.face.name == "Mono Blue");
+        let names: Vec<&str> = s.face.cards.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["island", "brainstorm"]);
+        assert_eq!(s.face.art.as_ref().map(|a| a.name.as_str()), Some("brainstorm"));
+        // The box is in it, folds and all, on the deck's A4 paper, as one undo step: too
+        // big for the page in one piece, it's in two, each grouped with its folds.
         let design = doc.design().unwrap();
         let inside = s.deck.inside();
-        assert_eq!(design.shapes.len(), 2);
-        let folds = design.shapes.iter().find(|s| s.op == crate::design::Op::Score).unwrap();
-        let tall = folds.polys().iter().filter(|p| ((p.pts[1].1 - p.pts[0].1).abs() - inside.h).abs() < 0.01).count();
+        assert_eq!(design.material, crate::design::Material { w: 210.0, h: 297.0 });
+        assert!(crate::design::print::check_cut(design, &doc.project.layout).is_ok());
+        let pieces: Vec<&crate::design::Shape> = design.shapes.iter().filter(|s| s.print).collect();
+        assert_eq!((design.shapes.len(), pieces.len()), (4, 2));
+        assert!(design.shapes.iter().all(|s| s.group.is_some()));
+        let printed_name = |p: &crate::design::Shape| {
+            p.parts.iter().any(|q| matches!(&q.kind, crate::design::Kind::Text(t) if t.text.replace('\n', " ") == "Mono Blue"))
+        };
+        assert!(pieces.iter().any(|p| printed_name(p) && p.parts.iter().any(|q| matches!(q.kind, crate::design::Kind::Image(_)))));
+        let tall: usize = design
+            .shapes
+            .iter()
+            .filter(|s| s.op == crate::design::Op::Score)
+            .map(|folds| {
+                let back = pieces.iter().find(|p| p.group == folds.group).unwrap().matrix().invert().unwrap();
+                folds.polys().iter().filter(|p| ((back.apply(p.pts[1]).1 - back.apply(p.pts[0]).1).abs() - inside.h).abs() < 0.01).count()
+            })
+            .sum();
         assert_eq!(tall, 4, "the walls are as tall as a sleeved poker card and a little more");
         assert!(inside.h > 88.9 + 3.0 && inside.w > 63.5 + 3.0);
         let doc = app.doc_mut().unwrap();
         assert!(doc.undo());
         assert!(doc.design().unwrap().shapes.is_empty());
         assert!(!doc.can_undo());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

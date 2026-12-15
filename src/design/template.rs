@@ -2,10 +2,10 @@
 //! card, a box for a deck of cards), gift tags and cake toppers, made to the size asked
 //! rather than stretched to it, so flaps and tabs stay the size they work at. Each is an
 //! outline to cut and, where it folds, its folds as a shape of their own set to Score,
-//! grouped with it. Card dividers and counters print, then cut (see [`games`]). A jigsaw
-//! puzzle is cut as lines between its pieces (see [`jigsaw`]). A QR code or barcode prints,
-//! or is cut from vinyl (see [`codes`]). A monogram is letters welded into one piece (see
-//! [`monogram`]).
+//! grouped with it. Card dividers and counters print, then cut (see [`games`]), and so can a
+//! deck box (see [`deck_box`](super::deck_box)). A jigsaw puzzle is cut as lines between its
+//! pieces (see [`jigsaw`]). A QR code or barcode prints, or is cut from vinyl (see
+//! [`codes`]). A monogram is letters welded into one piece (see [`monogram`]).
 
 use std::f64::consts::PI;
 
@@ -234,6 +234,8 @@ pub struct Templates {
     pub stake: f64,
     /// The deck a deck box is for, which card dividers are the size of too.
     pub deck: games::Deck,
+    /// What a deck box prints on its outside, if it prints.
+    pub face: super::deck_box::DeckFace,
     /// Card dividers' labels and tabs.
     pub dividers: games::Dividers,
     /// Counters and tokens: how many of each, and their size.
@@ -267,6 +269,7 @@ impl Default for Templates {
             topper_w: 150.0,
             stake: 80.0,
             deck: games::Deck::default(),
+            face: super::deck_box::DeckFace::default(),
             dividers: games::Dividers::default(),
             counters: games::Counters::default(),
             jigsaw: Jigsaw::default(),
@@ -299,10 +302,13 @@ impl Templates {
         })
     }
 
-    /// Whether the template chosen prints, then cuts, laid out on a page: see
-    /// [`Templates::make_on`].
+    /// Whether the template chosen prints, then cuts, laid out on a page: card dividers and
+    /// counters always do, a deck box does when its front is printed, and a QR code or
+    /// barcode when it's printed rather than cut from vinyl. See [`Templates::make_on`].
     pub fn prints(&self) -> bool {
-        self.which.prints() || matches!(self.which, Which::QrCode | Which::Barcode) && self.codes.finish == Finish::Print
+        self.which.prints()
+            || (self.which == Which::DeckBox && self.face.print)
+            || (matches!(self.which, Which::QrCode | Which::Barcode) && self.codes.finish == Finish::Print)
     }
 }
 
@@ -373,7 +379,7 @@ pub(super) fn cut(name: &str, pts: &[Point]) -> Shape {
 }
 
 /// Fold lines, one shape for all of them, scored.
-fn folds(name: &str, lines: &[(Point, Point)]) -> Shape {
+pub(super) fn folds(name: &str, lines: &[(Point, Point)]) -> Shape {
     let d: Vec<El> = lines.iter().flat_map(|&(a, b)| [El::Move(a), El::Line(b)]).collect();
     Shape { op: Op::Score, ..Shape::from_path(&d, name) }
 }
@@ -400,6 +406,23 @@ fn too_small(what: &str, sizes: &[f64]) -> Result<(), String> {
 /// A reverse tuck end box: four walls in a row with a glue tab down the side, a lid with a
 /// tongue at the top of the back and at the bottom of the front, and dust flaps on the sides.
 pub(super) fn tuck_box(b: &BoxSize) -> Result<Vec<Shape>, String> {
+    let net = tuck_net(b)?;
+    Ok(vec![cut("Tuck box", &net.outline), folds("Tuck box folds", &net.folds)])
+}
+
+/// A tuck box laid flat: the outline round it, its folds, and where its walls are across,
+/// from the glue tab's fold: the front, a side, the back and the other side, the tops of the
+/// walls at 0 and their bottoms at the box's height. The glue tab is `tab` wide, narrowing
+/// by `taper` at each end.
+pub(super) struct TuckNet {
+    pub outline: Vec<Point>,
+    pub folds: Vec<(Point, Point)>,
+    pub walls: [f64; 5],
+    pub tab: f64,
+    pub taper: f64,
+}
+
+pub(super) fn tuck_net(b: &BoxSize) -> Result<TuckNet, String> {
     let BoxSize { w, d, h } = *b;
     too_small("A box", &[w, d, h])?;
     // The glue tab, the dust flaps, the tongue that tucks in, and how much narrower it is
@@ -440,7 +463,7 @@ pub(super) fn tuck_box(b: &BoxSize) -> Result<Vec<Shape>, String> {
         ((x3, h), (x4, h)),
         ((x0 + inset, h + d), (x1 - inset, h + d)),
     ];
-    Ok(vec![cut("Tuck box", &pts), folds("Tuck box folds", &lines)])
+    Ok(TuckNet { outline: pts, folds: lines.to_vec(), walls: [x0, x1, x2, x3, x4], tab, taper })
 }
 
 /// A box with no top: the base, a wall on each side of it, and a glue tab at each end of the

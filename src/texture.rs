@@ -549,7 +549,7 @@ fn box_blur(g: &Grid<f32>, radius: i64) -> Grid<f32> {
 }
 
 /// The art box of a standard card frame, in millimetres on a card `w` × `h`.
-fn art_box(w: f64, h: f64) -> (f64, f64, f64, f64) {
+pub(crate) fn art_box(w: f64, h: f64) -> (f64, f64, f64, f64) {
     let (kx, ky) = (w / 63.0, h / 88.0);
     (5.3 * kx, 10.0 * ky, 57.7 * kx, 48.5 * ky)
 }

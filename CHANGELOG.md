@@ -105,6 +105,18 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   standard or double-sleeved), with a little room to spare. It's a tuck box, or a box
   with a lid that the cards lie flat in, and **Deck box** under Templates makes one
   for any number of cards of any size.
+- **A printed deck box**: turn on **Print the front** for a deck box under Templates
+  and it prints, then cuts. The deck's name goes across the front in a bold face, as
+  big as fits, with a card's art under it, taken from the art box of the card's
+  picture or from the top of the card, title and all. The name can go on the spine or
+  the top flap too, and the whole box prints in a colour you choose, past its outline
+  by the bleed. It's still cut round its outline and its folds scored as before; fold
+  it with the print outwards. It goes on the page the design prints, turned if that's
+  how it fits. A tuck box too big for the page comes in two pieces, the front and the
+  back with a glue tab of its own, and a box with a lid has its lid on a page of its
+  own when they don't fit together. **Make a deck box for this deck** now prints the
+  box with the deck's name and the first card's art, and offers the deck's cards to
+  choose the art from.
 - **Card dividers**, under Templates, or from **Make card dividers for this deck** in
   the command palette while a card project is open: one the size of a sleeved card for
   each label, with a tab on top, the tabs stepping across in three, four or five

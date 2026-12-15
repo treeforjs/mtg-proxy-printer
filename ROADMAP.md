@@ -46,7 +46,7 @@ Ticked off as each one is done:
 - [x] Guides dragged out of the rulers, for shapes to snap to
 - [x] Designs from a list: a copy for each name or line, for name tags, place cards and
       labels
-- [ ] A deck box printed with the deck's name and a card's art
+- [x] A deck box printed with the deck's name and a card's art
 - [x] Jigsaw puzzles from a picture
 - [x] QR codes and barcodes
 - [x] Monograms

@@ -706,7 +706,25 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     up in it, or a box with a lid, the cards lying flat. When it's too wide for the
     material, a tuck box is turned if that fits, and a lid goes below its box. With a
     card project open, **Make a deck box for this deck** in the command palette makes
-    one for its cards, at the project's card size, in a new design.
+    one for its cards, at the project's card size, in a new design, printed with the
+    deck's name and the art of its first card.
+
+    Turn on **Print the front** and the box prints, then cuts. Type the **Name**: it
+    goes across the top of the front in a bold face, as big as fits. Choose a card for
+    the **Art** (the cards of the deck the box was made for are offered) and whether
+    to take the art box of its picture or the top of the card, its name and all; the
+    art goes under the name, as big as fits, and a picture with bleed of its own is
+    allowed for. **Name too** puts the name on the spine as well, reading down it, or
+    on the top flap, to read from the front (a box with a lid has its art and name on
+    the lid). **Colour** is the colour the whole box prints in, past its outline by
+    the bleed; the name prints in black or white, whichever shows on it. The box is
+    cut round its outline and its folds are scored just as before, so fold it with
+    the print outwards. It's laid out on the page the design prints, turned if it
+    only fits that way. A tuck box too big for the page, as one for 60 sleeved cards
+    is on Letter or A4, comes in two pieces: the front with one side, and the back
+    with the other side and a glue tab of its own, to glue inside the free edge of the
+    front's side. A box with a lid has its lid on a page of its own when the two don't
+    fit on one. Every page prints in one go and is cut a page at a time.
   - **card dividers**, to sort cards in a box: one the size of a sleeved card for
     each label you type, a line each, with a tab on top. The tabs step across the top
     in three, four or five places, so they don't hide each other. **By colour** fills
