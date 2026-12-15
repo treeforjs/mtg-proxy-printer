@@ -52,6 +52,9 @@ Ticked off as each one is done:
 - [x] Sewing and quilting: pattern pieces with seam allowance and notches
 - [x] A photo drawn with the pen: hatching, stippling or one continuous line
 - [x] A spin-down life counter: a printed dial on two discs joined with a brad
+- [ ] Gift boxes: pillow, gable and hinged-lid boxes
+- [ ] Mirror symmetry: draw once and it repeats round a centre, for mandalas and
+      snowflakes
 
 ### Tools and line types
 
@@ -86,6 +89,11 @@ Ticked off as each one is done:
 - [x] Registration marks for layered vinyl, so each colour lines up on the one below
 - [x] Material stock: what's left of each roll or pack, taken off after each cut
 - [x] Cut history: past jobs and their settings, to cut one again or note how it went
+
+### Cards
+
+- [ ] A whole set or cube downloaded ahead of time, to add and print its cards with
+      no internet
 
 ## 0.4.0: tried on real hardware
 
