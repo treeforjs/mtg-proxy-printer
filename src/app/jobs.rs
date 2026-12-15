@@ -160,7 +160,10 @@ pub enum Msg {
         doc: u64,
         sheet: Option<usize>,
     },
-    TestCut,
+    /// A test cut is done: a kiss cut's, or one right through.
+    TestCut {
+        kiss: bool,
+    },
     /// A mat of the design in `doc` is cut.
     MatCut {
         doc: u64,

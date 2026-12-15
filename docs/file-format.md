@@ -314,8 +314,11 @@ too (relative points, `H`, `V`, `S`, `T` and arcs) but writes only these.
 | `border_colour` | colour | white | |
 | `sheet` | text | `"kiss"` | After the kiss cuts: nothing (`kiss`), the sheet cut out round them (`around`), or each sticker cut right out instead (`through`). |
 | `margin` | number | 5.0 | Left round the stickers when the sheet's cut out. |
-| `kiss` | `{"force", "speed", "depth", "passes"}` | 10, 5, 2, 1 | The kiss cut's blade settings. |
 | `gap` | number | 2.0 | Between copies when the page is filled. |
+
+The kiss cut's settings are the material's (`kiss` in the [cut settings](#cut-settings)). A
+design saved while 0.3.0 was being made may have its own `kiss` here; it isn't read, and
+isn't saved again.
 
 #### Mat plans
 
@@ -366,6 +369,7 @@ defaults where the file doesn't have it, so settings from any version read in an
 | `offset_x_mm`, `offset_y_mm` | number | 0 | Calibration: moves the cuts right and down. |
 | `stretch` | four numbers | `[0, 0, 0, 0]` | Calibration: stretch and skew, as `cutpaths::Correction` takes them. |
 | `tools` | object | | `cutter` and `other_holder`, what's in the blade's holder and the other one (`blade`, `kraft`, `rotary`, `punch`, `pen`, `stylus` or `heat_pen`; `blade` and `pen`), and the force and speed of each: `score_force` 10 and `score_depth` 1 (folds scored with the blade), `pen_force` 18, `pen_speed` 10, `stylus_force` 20, `stylus_speed` 5, `kraft_force` 33, `kraft_speed` 3, `rotary_force` 25, `rotary_speed` 3, `punch_force` 30, `punch_speed` 3, `heat_pen_force` 10, `heat_pen_speed` 3. |
+| `kiss` | `{"force", "speed", "depth", "passes"}` | 14, 8, 3, 1, *left out when* so | The kiss cut, through a sticker but not its backing, as the chosen material has it: sticker paper's to start. |
 
 ### Print settings
 
@@ -400,8 +404,10 @@ Settings saved before papers were kept apart (before 0.1.0) had a `media_type` a
 
 `id` (a built-in material's own, such as `card-stock`, or `own-1` and on for yours),
 `name`, `tool` (`autoblade`, `ratchet`, `kraft` or `rotary`), `holder`, `depth` (0 to
-10), `force` (1 to 33), `speed` (1 to 30) and `passes`. A built-in material listed here
-is your change to it.
+10), `force` (1 to 33), `speed` (1 to 30), `passes` and `kiss`, its kiss cut, as in the
+[cut settings](#cut-settings) (*left out when* it's as the material starts: a built-in
+material's blade settings as they come, or sticker paper's for one of yours). A built-in
+material listed here is your change to it.
 
 ### Stock
 

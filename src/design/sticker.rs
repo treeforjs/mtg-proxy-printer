@@ -1,8 +1,8 @@
 //! Sticker sheets: each printed shape gets a border round it, printed with it, and is
 //! kiss-cut round the border, through the sticker but not its backing. Then, if you like,
 //! the sheet is cut right out round them all; or each sticker is cut right out instead.
-//! The kiss cut has blade settings of its own, lighter than the cut right through, which
-//! uses the Cut step's.
+//! The kiss cut has blade settings of its own, lighter than the cut right through, kept with
+//! the material as the Cut step's blade settings are (see [`crate::cutter::gpgl::Kiss`]).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -41,24 +41,6 @@ impl Sheet {
     }
 }
 
-/// The kiss cut's blade settings: through the sticker, not its backing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Kiss {
-    pub force: u32,
-    pub speed: u32,
-    /// AutoBlade depth.
-    pub depth: u32,
-    pub passes: u32,
-}
-
-impl Default for Kiss {
-    fn default() -> Self {
-        // Sticker paper's usual: a shallow blade, light and slow, once round.
-        Self { force: 10, speed: 5, depth: 2, passes: 1 }
-    }
-}
-
 /// A design made into a sticker sheet.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -70,14 +52,13 @@ pub struct Stickers {
     pub sheet: Sheet,
     /// Room left round the stickers when the sheet's cut out round them.
     pub margin: f64,
-    pub kiss: Kiss,
     /// Room between copies when the page is filled with them.
     pub gap: f64,
 }
 
 impl Default for Stickers {
     fn default() -> Self {
-        Self { border: 3.0, border_colour: [255, 255, 255], sheet: Sheet::Kiss, margin: 5.0, kiss: Kiss::default(), gap: 2.0 }
+        Self { border: 3.0, border_colour: [255, 255, 255], sheet: Sheet::Kiss, margin: 5.0, gap: 2.0 }
     }
 }
 
@@ -162,22 +143,17 @@ pub fn as_cut(design: &Design, layout: &LayoutSettings) -> Design {
     d
 }
 
-/// The blade settings for the kiss cut: the Cut step's, lighter.
-pub fn kiss_settings(st: &Stickers, full: &CutSettings) -> CutSettings {
-    CutSettings { force: st.kiss.force, speed: st.kiss.speed, depth: st.kiss.depth, passes: st.kiss.passes, ..full.clone() }
-}
-
-/// The job for a design, in stages. A sticker sheet's stickers are kiss-cut with the kiss
-/// settings, then the sheet is cut out round them with the Cut step's (stages of their own:
+/// The job for a design, in stages. A sticker sheet's stickers are kiss-cut with the Cut step's
+/// kiss cut settings, then the sheet is cut out round them with the Cut step's (stages of their own:
 /// the cutter finds the marks again); or each is cut right out.
 pub fn jobs(design: &Design, layout: &LayoutSettings, full: &CutSettings) -> Result<Vec<Stage>, String> {
     let Some(st) = active(design) else { return print::job(design, layout, full) };
     let cut = cut_design(design);
     match st.sheet {
         Sheet::Through => print::job(&cut, layout, full),
-        Sheet::Kiss => Ok(kissing(print::job(&cut, layout, &kiss_settings(st, full))?)),
+        Sheet::Kiss => Ok(kissing(print::job(&cut, layout, &full.kissing())?)),
         Sheet::Around => {
-            let mut stages = kissing(print::job(&cut, layout, &kiss_settings(st, full))?);
+            let mut stages = kissing(print::job(&cut, layout, &full.kissing())?);
             let page = print::page(design, layout)?;
             let outline = sheet_outline(&mirror::as_cut(&cut), &page, st.margin).ok_or("There's no sticker to cut the sheet out round.")?;
             let mut sheet = Design {
@@ -268,7 +244,8 @@ mod tests {
     }
 
     fn settings() -> CutSettings {
-        CutSettings { force: 30, speed: 10, depth: 7, passes: 2, overcut_mm: 0.0, ..CutSettings::default() }
+        let kiss = crate::cutter::gpgl::Kiss { force: 10, speed: 5, depth: 2, passes: 1 };
+        CutSettings { force: 30, speed: 10, depth: 7, passes: 2, overcut_mm: 0.0, kiss, ..CutSettings::default() }
     }
 
     #[test]

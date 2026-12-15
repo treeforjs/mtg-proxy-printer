@@ -105,6 +105,16 @@ pub fn test_cut_paths(width: f64, height: f64, corner_radius: f64, passes: u32, 
     vec![outline; passes.max(1) as usize]
 }
 
+/// The side of a test kiss cut's square, in mm: big enough to peel off and see the backing.
+pub const TEST_KISS_MM: f64 = 25.0;
+
+/// A small rounded square near the top-left corner, `passes` times, for a test kiss cut:
+/// where a test cut's card would be.
+pub fn test_kiss_paths(passes: u32, overcut: f64) -> Vec<Path> {
+    let outline = rounded_rect(Rect::new(TEST_CUT_INSET_MM, TEST_CUT_INSET_MM, TEST_KISS_MM, TEST_KISS_MM), 3.0, overcut);
+    vec![outline; passes.max(1) as usize]
+}
+
 /// Outlines of the given card slots, each repeated `passes` times in a row.
 pub fn sheet_cut_paths(layout: &PageLayout, slots: &[usize], passes: u32, overcut: f64) -> Vec<Path> {
     let mut paths = Vec::new();

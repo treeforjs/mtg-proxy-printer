@@ -538,6 +538,14 @@ pub fn test_cut(job: CutJob, blade: &CutSettings) -> Stage {
     Stage { job: CutJob { settings: tools::cutting_settings(blade, tool), ..job }, doing: String::new(), tool }
 }
 
+/// A test kiss cut's stage: a small square from the corner of a spare piece, with the blade,
+/// kiss-cut as `blade` says.
+pub fn test_kiss_cut(blade: &CutSettings) -> Stage {
+    let settings = blade.kissing();
+    let paths = crate::cutpaths::test_kiss_paths(settings.passes, settings.overcut_mm);
+    Stage { job: CutJob { paths, marks: None, settings }, doing: "Kiss-cutting".to_owned(), tool: tools::ToolKind::Blade }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -762,6 +770,24 @@ mod tests {
             tools::fitted(ToolKind::Kraft, &blade, 2)
                 .starts_with("Tool holder 2 has the kraft blade in it, so the test cut was cut with that, at force 33")
         );
+    }
+
+    #[test]
+    fn a_test_kiss_cut_is_a_small_square_with_the_kiss_settings() {
+        let blade = CutSettings { kiss: gpgl::Kiss { force: 9, speed: 4, depth: 2, passes: 1 }, ..CutSettings::default() };
+        let stage = test_kiss_cut(&blade);
+        assert_eq!((stage.tool, stage.job.marks), (tools::ToolKind::Blade, None));
+        let b = &stage.job.settings;
+        assert_eq!((b.force, b.speed, b.depth, b.passes, b.blade_offset_mm), (9, 4, 2, 1, blade.blade_offset_mm));
+        assert_eq!(stage.job.paths.len(), 1);
+        let (xs, ys): (Vec<f64>, Vec<f64>) = stage.job.paths[0].iter().copied().unzip();
+        let (x0, x1) = (xs.iter().copied().fold(f64::MAX, f64::min), xs.iter().copied().fold(f64::MIN, f64::max));
+        let y0 = ys.iter().copied().fold(f64::MAX, f64::min);
+        assert!((x0 - 10.0).abs() < 0.01 && (y0 - 10.0).abs() < 0.01 && (x1 - 35.0).abs() < 0.01, "{x0} {y0} {x1}");
+        let mut t = DryRunTransport::for_stages(std::slice::from_ref(&stage));
+        run_stages(&mut t, std::slice::from_ref(&stage), &AtomicBool::new(false), |_| {}).unwrap();
+        let sent = String::from_utf8_lossy(&t.sent).into_owned();
+        assert!(sent.contains("FX9,1") && sent.contains("!4,1") && sent.contains("TF2,1"), "{sent:?}");
     }
 
     #[test]

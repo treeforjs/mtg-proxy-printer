@@ -206,14 +206,10 @@ fn sticker_settings(ui: &mut Ui, stickers: &mut Option<Stickers>, run: &mut Vec<
         row(ui, "Margin", t, |ui| ui.add(mm(&mut st.margin, 0.0..=30.0, 0.1))).on_hover_text("Room left round the stickers.");
     }
     if st.sheet != Sheet::Through {
-        let k = &mut st.kiss;
-        row(ui, "Kiss force", t, |ui| ui.add(egui::DragValue::new(&mut k.force).range(1..=33).speed(0.1)));
-        row(ui, "Kiss speed", t, |ui| ui.add(egui::DragValue::new(&mut k.speed).range(1..=30).speed(0.1)));
-        row(ui, "Kiss depth", t, |ui| ui.add(egui::DragValue::new(&mut k.depth).range(0..=10).speed(0.05)));
-        row(ui, "Kiss passes", t, |ui| ui.add(egui::DragValue::new(&mut k.passes).range(1..=5).speed(0.05)));
         note(
             ui,
-            "The kiss cut goes through the sticker, not its backing: try it on a spare sheet first. Cutting right through uses the blade settings in the Cut step.",
+            "The kiss cut goes through the sticker, not its backing, with the Kiss cut settings in the Cut step: they're kept with the \
+             material, and Test kiss cut tries them on a spare piece. Cutting right through uses the blade settings.",
             t,
         );
     }
@@ -740,8 +736,11 @@ impl App {
         if let Some(st) = sticker::active(design) {
             let n = print::printed(design).count();
             let stickers = if n == 1 { "1 sticker".to_owned() } else { format!("{n} stickers") };
-            let k = st.kiss;
-            let kiss = format!("Kiss-cuts {stickers} round their borders (force {}, speed {}, depth {})", k.force, k.speed, k.depth);
+            let k = self.settings.cut.kiss;
+            let kiss = format!(
+                "Kiss-cuts {stickers} round their borders with the kiss cut settings below (force {}, speed {}, depth {})",
+                k.force, k.speed, k.depth
+            );
             let text = match st.sheet {
                 Sheet::Kiss => format!("{kiss}, leaving the sheet whole."),
                 Sheet::Around => format!("{kiss}, then finds the marks again and cuts the sheet out round them with the blade settings below."),

@@ -258,7 +258,8 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   pressed on face down. A printed design is cut mirrored with its print. A design
   with words in it, or named for a shirt or iron-on, gets a reminder in the Cut step.
 - **Sticker sheets**: each printed shape gets a border, printed with it, and is
-  kiss-cut round it with lighter blade settings of its own. Then the sheet can be cut
+  kiss-cut round it with lighter settings, under **Kiss cut** in the Cut step and kept
+  with the material as its blade settings are (sticker paper's own to start). Then the sheet can be cut
   out round them all with the Cut step's settings, or each sticker cut right out
   instead. **Fill the page** lays copies of a sticker out in rows, clear of the
   registration marks.
@@ -403,6 +404,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   cutter says another cutting blade is in that holder, with that one, at its own force
   and speed, saying so, rather than stopping because it isn't the blade. A pen there
   still stops it. `test-cut` on the command line does the same.
+- **Test kiss cut**, under Kiss cut in the Cut step, tries the kiss cut on a spare
+  piece of sticker paper: a 25 mm square from the top-left corner, nothing printed, to
+  peel off and check the backing is whole. On the command line, `test-cut --kiss`.
 
 ### Files
 

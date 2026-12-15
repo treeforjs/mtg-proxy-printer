@@ -577,7 +577,8 @@ it names: choose the material first, and its blade is used (the Kraft blade in h
 2 for chipboard, say). If the cutter says another cutting blade is in that holder,
 such as the Kraft or the rotary blade where the AutoBlade was expected, the test cut
 is cut with that one, at its own force and speed, and the app says so. A pen there
-still stops it before anything moves.
+still stops it before anything moves. For sticker paper, a **Test kiss cut** tries
+the kiss cut instead (see Sticker sheets below).
 
 **Cutting printed sheets.**
 
@@ -1234,8 +1235,14 @@ follows the print. The command line uses the design's settings.
 Print step. Each printed shape gets a border round it (3 mm unless you change it, in
 white or a colour you choose), printed under it, and the cutter kiss-cuts round the
 border: through the sticker but not its backing, so it peels off the sheet. The kiss
-cut has its own force, speed, depth and passes, lighter than the cut right through;
-try them on a spare sheet first. Under **Cut**, choose to leave the sheet whole, to
+cut has its own depth, force, speed and passes, lighter than the cut right through,
+under **Kiss cut** in the Cut step. They're kept with the material, as the blade
+settings are, so choose **Sticker paper** (or your own material) under Material: it
+starts from sticker paper's own settings, and what you change is there for the next
+sheet. Try them first with **Test kiss cut**, under Kiss cut (or `magiccraft
+test-cut --kiss`): it kiss-cuts a 25 mm square 10 mm in from the top-left corner of a
+spare piece, with nothing printed. Peel the square off: it should come away cleanly,
+and the backing under it should be whole. Under **Cut**, choose to leave the sheet whole, to
 cut the sheet out round the stickers afterwards (the cutter finds the marks again and
 cuts with the Cut step's blade settings, a margin out from the stickers), or to cut
 each sticker right out instead. To make many of one sticker, select it and choose
@@ -1523,8 +1530,10 @@ magiccraft foils                    List the foils, how each goes on, and the
                                     stylus and material each is pressed and
                                     cut with
 magiccraft test-cut [--card mtg|poker|japanese] [--dry-run] [--material NAME]
-                                    Cut one card outline on blank paper, to try
-                                    the cutter and blade before printing
+                  [--kiss]          Cut one card outline on blank paper, to try
+                                    the cutter and blade before printing.
+                                    --kiss kiss-cuts a 25 mm square instead,
+                                    with the material's kiss cut
 magiccraft materials                List the materials and how each is cut. A cut
                                     takes its design's material, or the paper's
                                     for cards, unless --material names another

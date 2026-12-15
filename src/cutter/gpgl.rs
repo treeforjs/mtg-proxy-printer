@@ -135,6 +135,9 @@ pub struct CutSettings {
     pub stretch: [f64; 4],
     /// What the other tools do, and scoring.
     pub tools: super::tools::Tools,
+    /// The kiss cut: through a sticker, not its backing.
+    #[serde(skip_serializing_if = "Kiss::is_start")]
+    pub kiss: Kiss,
     /// Where to feed the material out to when the cut is done, in mm down from the origin:
     /// set for a cut from the roll, which ends below the cut rather than going home. Part of
     /// a job, not a setting.
@@ -159,6 +162,7 @@ impl Default for CutSettings {
             offset_y_mm: 0.0,
             stretch: [0.0; 4],
             tools: super::tools::Tools::default(),
+            kiss: Kiss::default(),
             feed_out_mm: None,
         }
     }
@@ -171,6 +175,41 @@ impl CutSettings {
 
     pub fn set_correction(&mut self, c: &crate::cutpaths::Correction) {
         (self.offset_x_mm, self.offset_y_mm, self.stretch) = (c.dx, c.dy, c.stretch);
+    }
+
+    /// The settings for a kiss cut: the kiss cut's depth, force, speed and passes, the rest
+    /// as they are.
+    pub fn kissing(&self) -> CutSettings {
+        let k = self.kiss;
+        CutSettings { depth: k.depth, force: k.force, speed: k.speed, passes: k.passes, ..self.clone() }
+    }
+}
+
+/// A kiss cut's blade settings: through a sticker but not its backing. Kept with the
+/// material, as the blade settings are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Kiss {
+    /// 1–33.
+    pub force: u32,
+    /// 1–30.
+    pub speed: u32,
+    /// AutoBlade depth 0–10.
+    pub depth: u32,
+    pub passes: u32,
+}
+
+impl Default for Kiss {
+    /// Sticker paper's, as it starts: the same numbers as its blade settings in
+    /// `materials::BUILT_IN`.
+    fn default() -> Self {
+        Self { force: 14, speed: 8, depth: 3, passes: 1 }
+    }
+}
+
+impl Kiss {
+    fn is_start(&self) -> bool {
+        *self == Self::default()
     }
 }
 

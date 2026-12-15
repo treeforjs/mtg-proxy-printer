@@ -294,6 +294,40 @@ mod tests {
     }
 
     #[test]
+    fn the_kiss_cut_is_kept_with_the_material_and_tried_on_a_spare_piece() {
+        let ctx = egui::Context::default();
+        let mut app = fresh(&ctx);
+        let mut time = 0.0;
+        app.pending.push("design.add_square".into());
+        frame(&ctx, &mut app, &mut time);
+        app.mode = Mode::Cut;
+        app.choose_material(Some("sticker-paper".into()), 0.0);
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!(app.settings.cut.kiss, crate::cutter::gpgl::Kiss::default(), "sticker paper's own to start");
+        // Changed in the Kiss cut section, it's kept with the sticker paper.
+        app.settings.cut.kiss.force = 12;
+        app.blade_changed();
+        assert_eq!(crate::materials::find(&app.settings.materials, "sticker-paper").map(|m| m.kiss().force), Some(12));
+        app.choose_material(Some("vinyl".into()), 0.0);
+        assert_eq!(app.settings.cut.kiss.force, 8, "vinyl's own");
+        app.choose_material(Some("sticker-paper".into()), 0.0);
+        assert_eq!(app.settings.cut.kiss.force, 12);
+        // Tried on a spare piece: a real one ticks Try a test cut off.
+        app.settings.setup = crate::settings::Setup::default();
+        app.pretend_cutter = true;
+        app.toasts.clear();
+        app.run(&ctx, "cut.test_kiss");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while app.cutting() && std::time::Instant::now() < deadline {
+            frame(&ctx, &mut app, &mut time);
+        }
+        frame(&ctx, &mut app, &mut time);
+        let toasts: Vec<String> = app.toasts.items().iter().map(|t| t.message.clone()).collect();
+        assert!(toasts.iter().any(|m| m.starts_with("Test kiss cut done.")), "{toasts:?}");
+        assert!(app.settings.setup.test_cut);
+    }
+
+    #[test]
     fn own_materials_are_made_from_the_blade_settings() {
         let ctx = egui::Context::default();
         let mut app = fresh(&ctx);

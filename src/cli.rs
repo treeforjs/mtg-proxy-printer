@@ -139,8 +139,11 @@ Usage:
   magiccraft foils                    List the foils, how each goes on, and the stylus
                                       and material each is pressed and cut with
   magiccraft test-cut [--card mtg|poker|japanese] [--dry-run] [--material NAME]
-                                      Cut one card outline on blank paper, to try the
-                                      cutter and blade before anything is printed
+                    [--kiss]          Cut one card outline on blank paper, to try the
+                                      cutter and blade before anything is printed.
+                                      --kiss kiss-cuts a 25 mm square instead, with
+                                      the material's kiss cut, to try it on a spare
+                                      piece of sticker paper
   magiccraft materials                List the materials and how each is cut. A cut
                                       uses its design's material, or the paper's for
                                       cards, unless --material names another
@@ -526,6 +529,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 let what = crate::design::cut::describe(design);
                 if let Some(st) = crate::design::sticker::active(design) {
                     let n = plural(crate::design::print::printed(design).count(), "sticker");
+                    let k = settings.cut.kiss;
+                    let n = match st.sheet {
+                        crate::design::sticker::Sheet::Through => n,
+                        _ => format!("{n} (depth {}, force {}, speed {})", k.depth, k.force, k.speed),
+                    };
                     eprintln!(
                         "{}",
                         match st.sheet {
@@ -658,7 +666,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         "test-cut" => {
             let a = Args::parse(&rest, &["--card", "--material"]);
-            a.unknown_flags(&["--dry-run"])?;
+            a.unknown_flags(&["--dry-run", "--kiss"])?;
             let card = a.value("--card").unwrap_or("mtg");
             if crate::layout::card_size(card).is_none() {
                 return Err(format!("Unknown card size {card}. Use mtg, poker or japanese."));
@@ -667,16 +675,31 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             let mut settings = Settings::load();
             let own = settings.print.paper.material.clone();
             use_material(&mut settings, a.value("--material"), own.as_deref())?;
-            let job = project::test_cut_job(&layout, &settings.cut);
-            eprintln!(
-                "Test cut: one {:.1} × {:.1} mm card, {:.0} mm in from the top-left corner of the paper.",
-                layout.card.width,
-                layout.card.height,
-                cutpaths::TEST_CUT_INSET_MM
-            );
-            // With the cutting tool the settings name, or whichever the cutter has in the holder.
-            let stage = cutter::test_cut(job, &settings.cut);
-            run_on_cutter_fitting(std::slice::from_ref(&stage), a.flag("--dry-run"), None, false, Some(&settings.cut))?;
+            if a.flag("--kiss") {
+                let k = settings.cut.kiss;
+                eprintln!(
+                    "Test kiss cut: a {:.0} mm square, {:.0} mm in from the top-left corner of a spare piece, at depth {}, force {}, speed {}, {}. \
+                     Peel it off: the backing under it should be whole.",
+                    cutpaths::TEST_KISS_MM,
+                    cutpaths::TEST_CUT_INSET_MM,
+                    k.depth,
+                    k.force,
+                    k.speed,
+                    if k.passes == 1 { "1 pass".to_owned() } else { format!("{} passes", k.passes) }
+                );
+                run_on_cutter(&[cutter::test_kiss_cut(&settings.cut)], a.flag("--dry-run"), None, false)?;
+            } else {
+                let job = project::test_cut_job(&layout, &settings.cut);
+                eprintln!(
+                    "Test cut: one {:.1} × {:.1} mm card, {:.0} mm in from the top-left corner of the paper.",
+                    layout.card.width,
+                    layout.card.height,
+                    cutpaths::TEST_CUT_INSET_MM
+                );
+                // With the cutting tool the settings name, or whichever the cutter has in the holder.
+                let stage = cutter::test_cut(job, &settings.cut);
+                run_on_cutter_fitting(std::slice::from_ref(&stage), a.flag("--dry-run"), None, false, Some(&settings.cut))?;
+            }
             if !a.flag("--dry-run") {
                 // Ticks off the step in the app's setup checklist.
                 let mut settings = Settings::load();
@@ -1965,8 +1988,9 @@ mod tests {
         let svg = dir.join("stickers.svg");
         assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run", "--svg", svg.to_str().unwrap()])), 0);
         let drawn = std::fs::read_to_string(&svg).unwrap();
-        let full = Settings::load().cut.passes.max(1) as usize;
-        assert_eq!(drawn.matches("<path").count(), 1 + full, "the heart kiss-cut once, then the sheet round it");
+        let cut = Settings::load().cut;
+        let (kiss, full) = (cut.kiss.passes.max(1) as usize, cut.passes.max(1) as usize);
+        assert_eq!(drawn.matches("<path").count(), kiss + full, "the heart kiss-cut, then the sheet round it");
         let pdf = dir.join("stickers.pdf");
         assert_eq!(run(&s(&["pdf", file.to_str().unwrap(), pdf.to_str().unwrap()])), 0);
         let _ = std::fs::remove_dir_all(dir);
@@ -1988,6 +2012,8 @@ mod tests {
         assert!(use_material(&mut settings, Some("cheese"), None).is_err());
         assert_eq!(run(&s(&["test-cut", "--material", "felt", "--dry-run"])), 0);
         assert_eq!(run(&s(&["test-cut", "--material", "cheese", "--dry-run"])), 1);
+        assert_eq!(run(&s(&["test-cut", "--material", "sticker-paper", "--kiss", "--dry-run"])), 0);
+        assert!(USAGE.contains("[--kiss]"));
     }
 
     #[test]

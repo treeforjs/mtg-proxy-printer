@@ -187,6 +187,8 @@ enum CutKind {
     Calibration,
     /// One card outline on blank paper, with no marks: for trying the cutter and blade.
     Test,
+    /// A small square kiss-cut on a spare piece, with no marks: for trying the kiss cut.
+    TestKiss,
     /// The reference card of the colour chart, found by the chart's registration marks.
     Reference,
     /// The active design, measured from the mat's corner.
@@ -200,13 +202,14 @@ enum CutKind {
 /// Whether a cut, once it's done, ticks something off: Try a test cut on Home, or a sheet, a
 /// mat, a page or a tile.
 fn ticks_off(done: &Msg) -> bool {
-    matches!(done, Msg::TestCut | Msg::SheetCut { sheet: Some(_), .. } | Msg::MatCut { .. } | Msg::TileCut { .. } | Msg::PageCut { .. })
+    matches!(done, Msg::TestCut { .. } | Msg::SheetCut { sheet: Some(_), .. } | Msg::MatCut { .. } | Msg::TileCut { .. } | Msg::PageCut { .. })
 }
 
 /// What to say when a dry run of `what` is done in place of a cut that would tick it off.
 fn dry_run_done(kind: CutKind, what: &str) -> String {
     match kind {
         CutKind::Test => "Dry run of the test cut done. Nothing was sent to a cutter, so Try a test cut isn't ticked off.".to_owned(),
+        CutKind::TestKiss => "Dry run of the test kiss cut done. Nothing was sent to a cutter, so Try a test cut isn't ticked off.".to_owned(),
         _ => format!("Dry run of {what} done. Nothing was sent to a cutter, so it isn't ticked off."),
     }
 }
@@ -676,7 +679,7 @@ impl App {
                     && !self.cutting()
             }
             "cut.design" => self.designing() && !self.cutting(),
-            "cut.test" | "cut.calibration_cut" => !self.cutting(),
+            "cut.test" | "cut.test_kiss" | "cut.calibration_cut" => !self.cutting(),
             "cut.go_on" => self.waiting_after_marks(),
             "cards.add_tokens" => has_cards && !self.jobs.is_running("Finding tokens"),
             "cards.make_card" => has_doc,
@@ -971,6 +974,7 @@ impl App {
             }
             "cut.calibration_cut" => self.cut(ctx, CutKind::Calibration),
             "cut.test" => self.cut(ctx, CutKind::Test),
+            "cut.test_kiss" => self.cut(ctx, CutKind::TestKiss),
             "cut.history" => self.log.open = true,
             "cards.add_tokens" => self.add_tokens(ctx, false),
             "cards.check_deck" => self.check_deck(ctx),
@@ -1674,6 +1678,11 @@ impl App {
                     _ => (doc, None, ready(project::calibration_job(&l, &self.settings.cut))),
                 }
             }
+            // With the blade, from the kiss cut settings.
+            CutKind::TestKiss => {
+                let stage = cutter::test_kiss_cut(&self.settings.cut);
+                (self.doc().map_or(0, |d| d.id), None, Box::new(move || Ok(vec![stage])))
+            }
             CutKind::Reference => match measure::reference_cut(self) {
                 Ok(j) => (self.doc().map_or(0, |d| d.id), None, ready(j)),
                 Err(e) => return self.toasts.push(Toast::error(e)),
@@ -1742,6 +1751,7 @@ impl App {
         let pretend = false;
         let what = match (kind, sheet) {
             (CutKind::Test, _) => "the test card".to_owned(),
+            (CutKind::TestKiss, _) => "the test square".to_owned(),
             (CutKind::Design, _) => match (&mat, tile, &page) {
                 (Some(m), ..) if m.of > 1 => format!("mat {} of {}", m.mat + 1, m.of),
                 (_, Some((n, total)), _) => format!("tile {n} of {total}"),
@@ -1783,6 +1793,11 @@ impl App {
                         CutKind::Test => (
                             "Load the mat with a blank sheet",
                             "Load the mat with blank paper or card stock in the top-left corner, against the guide. Nothing needs to be printed on it.",
+                        ),
+                        CutKind::TestKiss => (
+                            "Load the mat with a spare piece",
+                            "Load the mat with a spare piece of what you're kiss-cutting, such as sticker paper, in the top-left corner against the guide. \
+                             Nothing needs to be printed on it.",
                         ),
                         CutKind::Design if let Some((status, toast)) = &load_page => (status.as_str(), toast.as_str()),
                         CutKind::Design if !printed => match &mat {
@@ -1831,7 +1846,8 @@ impl App {
                 r.send(Msg::Saved { message: cutter::tools::fitted(found, blade, stage.job.settings.tool_holder) });
             }
             let done = match kind {
-                CutKind::Test => Msg::TestCut,
+                CutKind::Test => Msg::TestCut { kiss: false },
+                CutKind::TestKiss => Msg::TestCut { kiss: true },
                 CutKind::Texture if foil == Some(crate::texture::Method::Sticker) => {
                     Msg::Saved { message: "Texture pressed. Leave the mat where it is and cut the foil cards.".into() }
                 }
@@ -2017,11 +2033,13 @@ impl App {
                 }
                 Msg::MatCut { doc, cut } => self.mat_cut(doc, *cut),
                 Msg::PageCut { doc, cut } => self.page_cut(doc, *cut),
-                Msg::TestCut => {
+                Msg::TestCut { kiss } => {
                     self.setup_done(now, |s| &mut s.test_cut);
-                    self.toasts.push(Toast::success(
-                        "Test cut done. Check it cut cleanly through, then lay the card on a real one to compare the size and corners.",
-                    ));
+                    self.toasts.push(Toast::success(if kiss {
+                        "Test kiss cut done. Peel the square off: it should come away cleanly, and the backing under it should be whole."
+                    } else {
+                        "Test cut done. Check it cut cleanly through, then lay the card on a real one to compare the size and corners."
+                    }));
                 }
                 Msg::SheetCut { doc, sheet } => {
                     let mut next = None;

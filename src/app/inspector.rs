@@ -211,6 +211,39 @@ fn readings_table(ui: &mut Ui, id: &str, names: &[&str], readings: &mut [(f64, f
     });
 }
 
+/// The kiss cut's settings, through the top layer and not the backing, and its test: `kept`
+/// says where they're kept. Returns whether they changed, and whether to try them.
+fn kiss_section(ui: &mut Ui, s: &mut crate::cutter::gpgl::CutSettings, kept: &str, cutting: bool, t: &Tokens) -> (bool, bool) {
+    let (mut changed, mut test) = (false, false);
+    craft_ui::section(ui, "kiss", "Kiss cut", true, |ui| {
+        let autoblade = s.autoblade;
+        let k = &mut s.kiss;
+        if autoblade {
+            changed |= row(ui, "Depth", t, |ui| ui.add(egui::DragValue::new(&mut k.depth).range(0..=10).speed(0.05))).changed();
+        }
+        changed |= row(ui, "Force", t, |ui| ui.add(egui::DragValue::new(&mut k.force).range(1..=33).speed(0.1))).changed();
+        changed |= row(ui, "Speed", t, |ui| ui.add(egui::DragValue::new(&mut k.speed).range(1..=30).speed(0.1))).changed();
+        changed |= row(ui, "Passes", t, |ui| ui.add(egui::DragValue::new(&mut k.passes).range(1..=5).speed(0.05))).changed();
+        note(ui, &format!("Through the top layer, not the backing: a sticker sheet's stickers are kiss-cut with these. {kept}"), t);
+        note(
+            ui,
+            &format!(
+                "A test kiss cut cuts a {:.0} mm square {:.0} mm in from the top-left corner of a spare piece. Peel it off: the backing \
+                 under it should be whole.",
+                cutpaths::TEST_KISS_MM,
+                cutpaths::TEST_CUT_INSET_MM
+            ),
+            t,
+        );
+        ui.add_enabled_ui(!cutting, |ui| {
+            test = craft_ui::button_with_icon(ui, Some("scissors"), "Test kiss cut", Variant::Secondary)
+                .on_hover_text("Test kiss cut on a spare piece")
+                .clicked();
+        });
+    });
+    (changed, test)
+}
+
 fn status_line(ui: &mut Ui, icon: &str, colour: egui::Color32, text: &str, t: &Tokens) {
     ui.horizontal_top(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
@@ -1169,6 +1202,15 @@ impl App {
         self.stock_section(ui, t);
         let bleed = self.doc().map(|d| d.project.layout.bleed_mm).unwrap_or_else(|| LayoutSettings::default().bleed_mm);
         let design = self.doc().and_then(|d| d.project.design.clone());
+        // The kiss cut, for a sticker sheet or a material that's kiss-cut.
+        let material = self.settings.cut_material.as_deref().and_then(|id| crate::materials::find(&self.settings.materials, id));
+        let stickers = design.as_ref().and_then(crate::design::sticker::active).is_some_and(|st| st.sheet != crate::design::sticker::Sheet::Through);
+        let kiss = match &material {
+            Some(m) => (stickers || crate::materials::kiss_cut(&m.id) || m.kiss.is_some()).then(|| format!("Kept with {}.", m.name)),
+            None => (stickers || self.settings.cut.kiss != crate::cutter::gpgl::Kiss::default()).then(|| "Kept with the blade settings.".to_owned()),
+        };
+        let cutting = self.cutting();
+        let mut test_kiss = false;
         let s = &mut self.settings.cut;
         craft_ui::section(ui, "blade", "Blade", true, |ui| {
             row(ui, "Blade", t, |ui| {
@@ -1204,6 +1246,11 @@ impl App {
             }
             note(ui, "Test on a spare sheet first. Card stock usually needs more force and two passes.", t);
         });
+        if let Some(kept) = kiss {
+            let (edited, test) = kiss_section(ui, s, &kept, cutting, t);
+            changed |= edited;
+            test_kiss = test;
+        }
         if let Some(design) = &design {
             changed |= super::design::tools_section(ui, design, s, t);
         }
@@ -1278,6 +1325,9 @@ impl App {
         }
         if refresh {
             self.pending.push("cut.refresh".into());
+        }
+        if test_kiss {
+            self.pending.push("cut.test_kiss".into());
         }
         if !designing {
             self.texture_section(ui, t);

@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::cutter::gpgl::CutSettings;
+use crate::cutter::gpgl::{CutSettings, Kiss};
 use crate::cutter::tools::ToolKind;
 
 /// The blade a material is cut with.
@@ -79,6 +79,11 @@ pub struct Material {
     pub speed: u32,
     /// How many times each outline is cut.
     pub passes: u32,
+    /// How it's kiss-cut, through the top layer but not the backing, when that isn't how it
+    /// starts: a built-in material's kiss cut starts as its blade settings do, one of your own
+    /// as sticker paper's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kiss: Option<Kiss>,
 }
 
 impl Default for Material {
@@ -93,6 +98,7 @@ impl Default for Material {
             force: s.force,
             speed: s.speed,
             passes: s.passes,
+            kiss: None,
         }
     }
 }
@@ -151,6 +157,7 @@ impl Starting {
             force: self.force,
             speed: self.speed,
             passes: self.passes,
+            kiss: None,
         }
     }
 }
@@ -159,13 +166,22 @@ impl Starting {
 pub fn tip(id: &str) -> Option<&'static str> {
     Some(match id {
         "iron-on" => "Shiny side down on the mat, and the design flipped across, so it reads the right way once ironed on.",
-        "sticker-paper" | "vinyl" | "printable-vinyl" => "Cut through the top layer only, leaving the backing whole.",
+        "sticker-paper" | "printable-vinyl" => {
+            "Kiss cuts go through the top layer only, leaving the backing whole: try them with Test kiss cut. Cutting right through, \
+             backing and all, takes the blade settings, which start the same: raise them until a test cut goes through."
+        }
+        "vinyl" => "Cut through the top layer only, leaving the backing whole.",
         "card-stock-glitter" | "card-stock-foil" => "Glitter or foil side up.",
         "card-stock-laminated" => "Card stock with a laminate or sticker paper on top, film side up. A sharp blade cuts the film cleanly.",
         "chipboard" | "cardboard" => "Tape it to the mat, and slow down: it takes several passes.",
         "felt" | "fabric-bonded" => "Use a strong-grip mat.",
         _ => return None,
     })
+}
+
+/// Whether a material is usually kiss-cut: printed on and cut into stickers.
+pub fn kiss_cut(id: &str) -> bool {
+    matches!(id, "sticker-paper" | "printable-vinyl")
 }
 
 /// Whether `id` is a built-in material.
@@ -250,6 +266,8 @@ impl Material {
         if let Some((force, speed)) = s.tools.force_speed_mut(self.tool.kind()) {
             (*force, *speed) = (s.force, s.speed);
         }
+        let k = self.kiss();
+        s.kiss = Kiss { force: k.force.clamp(1, 33), speed: k.speed.clamp(1, 30), depth: k.depth.min(10), passes: k.passes.clamp(1, 5) };
     }
 
     /// Take the blade settings into the material, as they've been changed.
@@ -264,6 +282,18 @@ impl Material {
         self.holder = s.tool_holder;
         let (force, speed) = s.tools.force_speed(self.tool.kind()).unwrap_or((s.force, s.speed));
         (self.depth, self.force, self.speed, self.passes) = (s.depth, force, speed, s.passes);
+        self.kiss = Some(s.kiss).filter(|k| *k != self.starting_kiss());
+    }
+
+    /// How it's kiss-cut: through the top layer, not the backing.
+    pub fn kiss(&self) -> Kiss {
+        self.kiss.unwrap_or_else(|| self.starting_kiss())
+    }
+
+    /// The kiss cut as the material starts: a built-in one's blade settings as they come (sticker
+    /// paper's are a kiss cut), or sticker paper's for one of your own.
+    fn starting_kiss(&self) -> Kiss {
+        starting_settings(&self.id).map_or_else(Kiss::default, |s| Kiss { force: s.force, speed: s.speed, depth: s.depth, passes: s.passes })
     }
 
     /// Whether the blade settings are the material's.
@@ -280,8 +310,12 @@ impl Material {
             _ => format!(" depth {}", self.depth),
         };
         let holder = if self.holder == self.tool.holder() { String::new() } else { format!(" in holder {}", self.holder) };
-        let passes = if self.passes == 1 { "1 pass".to_owned() } else { format!("{} passes", self.passes) };
-        format!("{}{depth}{holder}, force {}, speed {}, {passes}", self.tool.label(), self.force, self.speed)
+        let passes = |n: u32| if n == 1 { "1 pass".to_owned() } else { format!("{n} passes") };
+        let kiss = match self.kiss {
+            Some(k) => format!("; kiss cut depth {}, force {}, speed {}, {}", k.depth, k.force, k.speed, passes(k.passes)),
+            None => String::new(),
+        };
+        format!("{}{depth}{holder}, force {}, speed {}, {}{kiss}", self.tool.label(), self.force, self.speed, passes(self.passes))
     }
 }
 
@@ -322,7 +356,45 @@ mod tests {
         let card = find(&[], "card-stock").unwrap();
         let mut s = CutSettings { force: 1, depth: 1, ..CutSettings::default() };
         card.apply_to(&mut s);
-        assert_eq!(s, CutSettings::default());
+        assert_eq!(s, CutSettings { kiss: card.kiss(), ..CutSettings::default() });
+    }
+
+    #[test]
+    fn kiss_cuts_are_kept_with_the_material_and_start_as_it_does() {
+        // Sticker paper's kiss cut starts as its blade settings do: the one set of numbers
+        // there is, which is also the kiss cut with no material.
+        let sticker = find(&[], "sticker-paper").unwrap();
+        assert_eq!(sticker.kiss(), Kiss { force: sticker.force, speed: sticker.speed, depth: sticker.depth, passes: sticker.passes });
+        assert_eq!(sticker.kiss(), Kiss::default());
+        assert!(!serde_json::to_string(&sticker).unwrap().contains("kiss"), "left out until it's changed");
+        let mut own = Vec::new();
+        let mut s = CutSettings::default();
+        sticker.apply_to(&mut s);
+        assert_eq!((s.kissing().force, s.kissing().depth, s.kissing().tool_holder), (14, 3, 1));
+        // Changed by hand, it's kept with the material, apart from the blade settings.
+        (s.kiss.force, s.force) = (11, 25);
+        let mut m = sticker.clone();
+        m.take_from(&s);
+        save(&mut own, m);
+        assert!(changed(&own, "sticker-paper"));
+        let kept = find(&own, "sticker-paper").unwrap();
+        assert_eq!((kept.kiss().force, kept.kiss().depth, kept.force), (11, 3, 25));
+        assert!(kept.summary().ends_with("; kiss cut depth 3, force 11, speed 8, 1 pass"), "{}", kept.summary());
+        // Another material has its own, and going back brings this one's back.
+        find(&own, "printable-vinyl").unwrap().apply_to(&mut s);
+        assert_eq!((s.kiss.force, s.kiss.depth), (10, 2));
+        kept.apply_to(&mut s);
+        assert_eq!(s.kiss.force, 11);
+        // Changed back, it's as it comes again.
+        (s.kiss.force, s.force) = (14, 14);
+        let mut m = kept.clone();
+        m.take_from(&s);
+        save(&mut own, m);
+        assert!(own.is_empty());
+        // A material of your own takes the kiss cut in use.
+        s.kiss.depth = 2;
+        assert_eq!(new_own(&own, &s).kiss().depth, 2);
+        assert!(kiss_cut("sticker-paper") && !kiss_cut("card-stock"));
     }
 
     #[test]
@@ -438,7 +510,7 @@ mod tests {
         assert!(old.materials.is_empty() && old.cut_material.is_none() && old.print.paper.material.is_none());
         // And unchanged settings save as they did.
         let plain = serde_json::to_string(&crate::settings::Settings::default()).unwrap();
-        assert!(!plain.contains("material"), "{plain}");
+        assert!(!plain.contains("material") && !plain.contains("kiss"), "{plain}");
     }
 
     #[test]
