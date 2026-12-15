@@ -8,7 +8,7 @@
 //! [`codes`]). A monogram is letters welded into one piece (see [`monogram`]). Paper dice
 //! are nets worked out from the solid, their numbers printed or drawn (see [`dice`]). A cone
 //! or cylinder is its side unrolled, in pieces when it's too big for the material (see
-//! [`rolled`]).
+//! [`rolled`]). A 3D model is unfolded into pieces to fold and glue (see [`papercraft`]).
 
 use std::f64::consts::PI;
 
@@ -19,6 +19,7 @@ use super::games;
 use super::geom::{self, Bounds, El, Point};
 use super::jigsaw::{self, Jigsaw};
 use super::monogram::{self, Monogram};
+use super::papercraft::{self, Papercraft};
 use super::popup::{self, PopUpCard};
 use super::rolled::{self, Rolled};
 use super::shadow::{self, ShadowBox};
@@ -64,10 +65,11 @@ pub enum Which {
     Cone,
     PopUp,
     ShadowBox,
+    Papercraft,
 }
 
 impl Which {
-    pub const ALL: [Which; 17] = [
+    pub const ALL: [Which; 18] = [
         Which::TuckBox,
         Which::LidBox,
         Which::Envelope,
@@ -85,6 +87,7 @@ impl Which {
         Which::Cone,
         Which::PopUp,
         Which::ShadowBox,
+        Which::Papercraft,
     ];
 
     /// Whether it always prints, then cuts, laid out on a page: see [`Templates::make_on`].
@@ -112,6 +115,7 @@ impl Which {
             Which::Cone => "Cone or cylinder",
             Which::PopUp => "Pop-up card",
             Which::ShadowBox => "Shadow box",
+            Which::Papercraft => "Papercraft from a 3D model",
         }
     }
 
@@ -164,6 +168,9 @@ impl Which {
             }
             Which::ShadowBox => {
                 "The picture selected in layers of card to stack in a box, spacers between them: it's split by how dark it is, the back layer whole and each one in front keeping only what's nearer. Each layer has a frame round it, and what isn't joined to the frame is joined by a bridge, so nothing falls out."
+            }
+            Which::Papercraft => {
+                "An OBJ or STL model unfolded into flat pieces: fold along the scored lines, mountain folds away from you with the print outside and valley folds towards you, and glue each tab under the edge with the same number."
             }
         }
     }
@@ -285,6 +292,8 @@ pub struct Templates {
     pub popup: PopUpCard,
     /// A shadow box: its size, its layers, frames and spacers.
     pub shadow: ShadowBox,
+    /// The model to unfold, how big, and how its numbers go on.
+    pub papercraft: Papercraft,
 }
 
 impl Default for Templates {
@@ -318,6 +327,7 @@ impl Default for Templates {
             rolled: Rolled::default(),
             popup: PopUpCard::default(),
             shadow: ShadowBox::default(),
+            papercraft: Papercraft::default(),
         }
     }
 }
@@ -345,7 +355,7 @@ impl Templates {
             Which::Dice if !self.prints() => dice::on_sheet(&self.dice, &games::Sheet::across(material_w))?.parts(),
             Which::QrCode if !self.prints() => vec![codes::make(&self.codes, Code::Qr)?],
             Which::Barcode if !self.prints() => vec![codes::make(&self.codes, Code::Bar)?],
-            Which::Dividers | Which::Counters | Which::QrCode | Which::Barcode | Which::Dice => {
+            Which::Dividers | Which::Counters | Which::QrCode | Which::Barcode | Which::Dice | Which::Papercraft => {
                 self.make_on(&games::Sheet::across(material_w))?.parts()
             }
         })
@@ -353,13 +363,14 @@ impl Templates {
 
     /// Whether the template chosen prints, then cuts, laid out on a page: card dividers and
     /// counters always do, a deck box does when its front is printed, a QR code or barcode
-    /// when it's printed rather than cut from vinyl, and dice when their numbers are printed.
-    /// See [`Templates::make_on`].
+    /// when it's printed rather than cut from vinyl, and dice or papercraft when their numbers
+    /// are printed. See [`Templates::make_on`].
     pub fn prints(&self) -> bool {
         self.which.prints()
             || (self.which == Which::DeckBox && self.face.print)
             || (matches!(self.which, Which::QrCode | Which::Barcode) && self.codes.finish == Finish::Print)
             || (self.which == Which::Dice && self.dice.numbers == dice::Numbers::Printed)
+            || (self.which == Which::Papercraft && self.papercraft.numbers == papercraft::Numbers::Printed)
     }
 }
 
@@ -383,7 +394,8 @@ fn twice_area(c: &[[f64; 2]]) -> f64 {
 
 impl Design {
     /// Add a template's parts in the middle of the material (from its top-left corner when
-    /// they're bigger), each part grouped, all in one colour. Returns their ids.
+    /// they're bigger), each part grouped, all in one colour but what a pen draws, which keeps
+    /// its ink. Returns their ids.
     pub fn add_template(&mut self, parts: Vec<Vec<Shape>>) -> Vec<u64> {
         let Some(b) = bounds(&parts) else { return Vec::new() };
         let (mx, my) = self.middle();
@@ -396,12 +408,16 @@ impl Design {
             for mut s in part {
                 s.x += dx;
                 s.y += dy;
+                // A line for the pen in an ink of its own keeps it.
+                let inked = s.op == Op::Draw && s.colour != super::COLOURS[0];
                 let id = self.add(s);
                 // The first takes the next colour, and the rest take the same.
                 match colour {
                     None => colour = self.get(id).map(|s| s.colour),
                     Some(c) => {
-                        if let Some(s) = self.get_mut(id) {
+                        if let Some(s) = self.get_mut(id)
+                            && !inked
+                        {
                             s.colour = c;
                         }
                     }

@@ -94,6 +94,8 @@ pub struct View {
     pages: pages::PagesView,
     /// Open the Templates section, and scroll to it, on the next frame.
     pub open_templates: bool,
+    /// A model opened to unfold, for the Templates section to take on the next frame.
+    pub open_model: Option<crate::design::papercraft::Model>,
     /// The shape whose points are being edited.
     pub points: Option<points::Editing>,
     /// The tool a drag on the canvas is for, and what it's drawing.

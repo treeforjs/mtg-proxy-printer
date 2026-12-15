@@ -29,6 +29,7 @@ pub mod nest;
 pub mod offset;
 pub mod ops;
 pub mod pages;
+pub mod papercraft;
 pub mod pattern;
 pub mod pdf_import;
 pub mod pen_drawing;

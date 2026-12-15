@@ -203,6 +203,14 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   spacer frames between the layers, all sized to the box. The pieces are numbered from the
   back, the pen can write the numbers on, and each layer shows in the colour it is in the
   picture, to cut each from its own card.
+- **Papercraft from a 3D model**, under Templates (or **Unfold a 3D model…**, or by
+  opening or dropping the file): an OBJ or STL, text or binary, at the size you choose,
+  its flat-lying triangles joined into faces and unfolded into pieces, a new piece
+  wherever a face would overlap. Every cut edge has a glue tab on one side and the same
+  number on both; folds are scored, with mountain and valley folds told apart; pieces
+  are numbered. The pieces print in a colour of your own, laid out on page after page,
+  then are cut; or the numbers and valley folds are drawn with a pen on plain card.
+  Models of up to 600 faces.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

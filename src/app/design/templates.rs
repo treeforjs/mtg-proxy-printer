@@ -7,7 +7,8 @@
 //! is welded into one piece, or kept as letters. Paper dice print their numbers like
 //! counters, or have them drawn with the pen. A cone or cylinder is split to fit the
 //! design's material. A pop-up card stands up the selected picture or shape, and a shadow
-//! box is made from the selected picture, in layers.
+//! box is made from the selected picture, in layers. Papercraft unfolds a model opened from
+//! a file (or the little house), printed like dividers or cut with its numbers drawn.
 
 use egui::{Id, Ui};
 
@@ -24,6 +25,7 @@ use crate::design::dice::{self, Dice, Die, Numbers, SizeBy};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
 use crate::design::jigsaw::{self, Jigsaw};
 use crate::design::monogram::{self, Frame as MonogramFrame, Monogram, Style};
+use crate::design::papercraft::{self, Papercraft};
 use crate::design::popup::{self, Pop, PopUp, PopUpCard};
 use crate::design::rolled::{self, Form, Join, Rolled};
 use crate::design::shadow::{self, Nearest, ShadowBox};
@@ -63,6 +65,11 @@ fn made(ctx: &egui::Context, settings: &Templates, material_w: f64, sheet: Optio
         return m;
     }
     let (parts, pages) = match &sheet {
+        // Papercraft keeps its pages, to say what it came to.
+        None if settings.which == Which::Papercraft => match settings.make_on(&Sheet::across(material_w)) {
+            Ok(p) => (Ok(p.clone().parts()), Some(p)),
+            Err(e) => (Err(e), None),
+        },
         None => (settings.make(material_w), None),
         Some(Err(e)) => (Err(e.clone()), None),
         Some(Ok(sheet)) => match settings.make_on(sheet) {
@@ -656,6 +663,36 @@ fn shadow_note(ui: &mut Ui, b: &ShadowBox, t: &Tokens) {
     );
 }
 
+/// Papercraft: the model, how big it's made, how deep its tabs are, and how its numbers go
+/// on.
+fn papercraft_rows(ui: &mut Ui, p: &mut Papercraft, inches: bool, t: &Tokens, pending: &mut Vec<String>) {
+    row(ui, "Model", t, |ui| {
+        ui.label(p.name());
+        if craft_ui::button(ui, "Open a model…", Variant::Secondary).on_hover_text("An OBJ or STL file to unfold").clicked() {
+            pending.push("design.open_model".into());
+        }
+    });
+    let (lo, hi) = papercraft::SIZE_RANGE;
+    if let Some(v) = row(ui, "Size", t, |ui| length(ui, p.size, inches, lo)) {
+        p.size = v.clamp(lo, hi);
+    }
+    note(ui, "How long the model's longest side comes out.", t);
+    let (lo, hi) = papercraft::TAB_RANGE;
+    if let Some(v) = row(ui, "Tabs", t, |ui| length(ui, p.tab, inches, lo)) {
+        p.tab = v.clamp(lo, hi);
+    }
+    row(ui, "Numbers", t, |ui| choice(ui, &mut p.numbers, &papercraft::Numbers::ALL, papercraft::Numbers::label));
+    match p.numbers {
+        papercraft::Numbers::Printed => {
+            row(ui, "Colour", t, |ui| egui::color_picker::color_edit_button_srgb(ui, &mut p.colour));
+            note(ui, "Each piece prints in the colour, with its folds and numbers on it, then it's cut out and its folds are scored.", t);
+        }
+        papercraft::Numbers::Pen => {
+            note(ui, "Cut from plain card: the numbers, and the valley folds, are drawn with a pen in the other holder, and the folds are scored.", t)
+        }
+    }
+}
+
 /// Which code a template is, if it's one.
 fn code_of(which: Which) -> Option<Code> {
     match which {
@@ -669,6 +706,7 @@ fn code_of(which: Which) -> Option<Code> {
 fn named(which: Which) -> String {
     match which {
         Which::QrCode => "QR code".into(),
+        Which::Papercraft => "papercraft".into(),
         w => w.label().to_lowercase(),
     }
 }
@@ -688,6 +726,7 @@ fn printed_noun(which: Which) -> (&'static str, &'static str) {
         Which::QrCode => ("QR code", "QR codes"),
         Which::Barcode => ("barcode", "barcodes"),
         Which::Dice => ("die", "dice"),
+        Which::Papercraft => ("piece", "pieces"),
         _ => ("divider", "dividers"),
     }
 }
@@ -746,6 +785,11 @@ fn page_rows(ui: &mut Ui, p: &Pages, sheet: &Sheet, design: &Design, which: Whic
     } else {
         note(ui, &format!("{} on {}, printed and then cut out.", n(p.total), sheet.label), t);
     }
+    if which == Which::Papercraft
+        && let Some(n) = &p.note
+    {
+        note(ui, n, t);
+    }
     if crate::design::print::prints(design) && !design.shapes.is_empty() {
         let next = crate::design::pages::next_free(design) + 1;
         note(ui, &format!("{they} on after what's in the design already, from page {next}."), t);
@@ -790,7 +834,14 @@ fn choice<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, all: &[T], label: imp
 }
 
 /// The Templates section: open when the design is empty, or when asked for.
-pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens) {
+pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens, pending: &mut Vec<String>) {
+    // A model just opened, to unfold.
+    if let Some(model) = doc.view.open_model.take() {
+        let mut s = kept(ui.ctx());
+        s.which = Which::Papercraft;
+        s.papercraft.model = Some(model);
+        ui.data_mut(|d| d.insert_temp(settings_id(), s));
+    }
     let asked = std::mem::take(&mut doc.view.open_templates);
     if asked {
         let id = ui.make_persistent_id(SECTION);
@@ -868,6 +919,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::Cone => rolled_rows(ui, &mut s.rolled, inches, t),
             Which::PopUp => popup_rows(ui, &mut s.popup, inches, t),
             Which::ShadowBox => shadow_rows(ui, &mut s.shadow, inches, t),
+            Which::Papercraft => papercraft_rows(ui, &mut s.papercraft, inches, t, pending),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
@@ -950,6 +1002,9 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
                     } else {
                         note(ui, &format!("It comes out {size}."), t);
                     }
+                }
+                if let Some(n) = m.pages.as_ref().and_then(|p| p.note.as_ref()) {
+                    note(ui, n, t);
                 }
                 if m.loose > 0 {
                     let pieces = if m.loose == 1 { "1 piece isn't".to_owned() } else { format!("{} pieces aren't", m.loose) };
@@ -1472,6 +1527,61 @@ mod tests {
         assert_eq!((ids.len(), design.shapes.len()), (1, 1));
         assert!(!design.shapes[0].print && design.material == Material::default());
         assert!(doc.undo() && !doc.can_undo());
+    }
+
+    #[test]
+    fn a_model_opened_is_unfolded_and_added_in_one_undo_step() {
+        use crate::design::{Kind, Op, print};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        assert!(app.command_enabled("design.open_model"));
+        app.pending.push("file.new_design".into());
+        frame(&ctx, &mut app, &mut time);
+        // A pyramid of four triangles, in an STL file.
+        let dir = std::env::temp_dir().join(format!("papercraft-model-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = ["0 0 0", "1 0 0", "0.5 0.866 0", "0.5 0.289 0.816"];
+        let mut text = String::from("solid pyramid\n");
+        for [a, b, c] in [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]] {
+            text.push_str(&format!("facet normal 0 0 0\nouter loop\nvertex {}\nvertex {}\nvertex {}\nendloop\nendfacet\n", p[a], p[b], p[c]));
+        }
+        text.push_str("endsolid pyramid\n");
+        let path = dir.join("pyramid.stl");
+        std::fs::write(&path, text).unwrap();
+        let doc = app.doc().unwrap().id;
+        app.import_outlines(doc, &path, 0.0);
+        frame(&ctx, &mut app, &mut time);
+        let s = kept(&ctx);
+        assert_eq!((s.which, s.papercraft.name()), (Which::Papercraft, "pyramid".to_owned()));
+        assert_eq!(s.papercraft.solid().faces(), 4);
+        let m = ctx.data(|d| d.get_temp::<Made>(Id::new("design_template_made"))).unwrap();
+        let pages = m.pages.as_ref().unwrap();
+        assert_eq!((pages.total, pages.count()), (1, 1));
+        assert_eq!(pages.note.as_deref(), Some("4 faces, unfolded into 1 piece, with 3 edges to glue."));
+        // Added as the button adds it: one printed piece, grouped with its folds, on a page.
+        let doc = app.doc_mut().unwrap();
+        let ids = add_made(doc, &m, None, 1.0);
+        let design = doc.design().unwrap();
+        assert_eq!(design.units(&ids).len(), 1);
+        let piece = design.shapes.iter().find(|s| s.print).unwrap();
+        assert_eq!(piece.parts.iter().filter(|s| matches!(s.kind, Kind::Text(_))).count(), 3 * 2 + 1);
+        assert!(design.shapes.iter().any(|s| s.op == Op::Score));
+        assert!(print::check(design, &doc.project.layout).is_ok());
+        assert!(doc.undo() && doc.design().unwrap().shapes.is_empty());
+        // Drawn with a pen, it's cut from the material as it is.
+        let mut s = kept(&ctx);
+        s.papercraft.numbers = papercraft::Numbers::Pen;
+        ctx.data_mut(|d| d.insert_temp(settings_id(), s));
+        frame(&ctx, &mut app, &mut time);
+        let m = ctx.data(|d| d.get_temp::<Made>(Id::new("design_template_made"))).unwrap();
+        assert!(m.sheet.is_none() && m.parts.as_ref().is_ok_and(|p| p.len() == 1));
+        // A file that isn't a model says why.
+        let bad = dir.join("broken.stl");
+        std::fs::write(&bad, "solid x\nvertex 1 2\n").unwrap();
+        app.import_outlines(app.doc().unwrap().id, &bad, 2.0);
+        assert!(app.toasts.items().iter().any(|t| t.message.contains("can't be read")));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

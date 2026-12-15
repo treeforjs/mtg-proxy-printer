@@ -144,12 +144,16 @@ pub const COMMANDS: &[Command] = &[
     ),
     kw(
         cmd("design.templates", "Templates…", "Design", Some("package")),
-        "box tuck lid envelope folded card gift tag cake topper net deck sleeves dividers tabs counters tokens punch jigsaw puzzle pieces qr code barcode ean code 128 link monogram initials split letter frame",
+        "box tuck lid envelope folded card gift tag cake topper net deck sleeves dividers tabs counters tokens punch jigsaw puzzle pieces qr code barcode ean code 128 link monogram initials split letter frame papercraft 3d model",
+    ),
+    kw(
+        cmd("design.open_model", "Unfold a 3D model…", "Design", Some("package")),
+        "papercraft obj stl 3d model mesh net unfold low poly fold glue tabs pepakura",
     ),
     with_key(
         kw(
             cmd("design.import", "Import a drawing or picture…", "Design", Some("file-up")),
-            "open outline vector cut file svg dxf pdf eps postscript ghostscript inkscape illustrator affinity coreldraw cad png jpg jpeg photo image picture",
+            "open outline vector cut file svg dxf pdf eps postscript ghostscript inkscape illustrator affinity coreldraw cad png jpg jpeg photo image picture obj stl 3d model",
         ),
         Modifiers::COMMAND,
         Key::I,

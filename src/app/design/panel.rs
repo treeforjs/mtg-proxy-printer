@@ -103,7 +103,7 @@ impl App {
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
         let units = design.map_or(0, |d| d.units(sel).len());
         Some(match id {
-            "file.new_design" | "design.import" | "design.scan_drawing" | "design.shapes" | "design.templates" => true,
+            "file.new_design" | "design.import" | "design.open_model" | "design.scan_drawing" | "design.shapes" | "design.templates" => true,
             "file.export_design" => super::export::can_export(doc),
             "edit.delete" if doc.is_none() => return None,
             "edit.delete" => !sel.is_empty(),
@@ -155,21 +155,30 @@ impl App {
             }
             return true;
         }
-        if id == "design.import" {
+        if id == "design.import" || id == "design.open_model" {
             if !self.designing() {
                 self.new_design();
             }
             self.home = false;
             self.mode = Mode::Cards;
             let Some(doc) = self.doc().map(|d| d.id) else { return true };
-            self.jobs.dialog(ctx, DialogPurpose::ImportOutlines { doc }, || {
-                let all: Vec<&str> = crate::design::import::EXTENSIONS.iter().chain(&crate::design::picture::EXTENSIONS).copied().collect();
+            let models = crate::design::papercraft::EXTENSIONS;
+            if id == "design.open_model" {
+                self.jobs.dialog(ctx, DialogPurpose::ImportOutlines { doc }, move || {
+                    rfd::FileDialog::new().set_title("Unfold a 3D model").add_filter("OBJ and STL models", &models).pick_file().into_iter().collect()
+                });
+                return true;
+            }
+            self.jobs.dialog(ctx, DialogPurpose::ImportOutlines { doc }, move || {
+                let all: Vec<&str> =
+                    crate::design::import::EXTENSIONS.iter().chain(&crate::design::picture::EXTENSIONS).chain(&models).copied().collect();
                 rfd::FileDialog::new()
                     .set_title("Import a drawing or picture")
                     .add_filter("Drawings and pictures", &all)
                     .add_filter("SVG and DXF", &["svg", "dxf"])
                     .add_filter("PDF, Illustrator and EPS", &crate::design::import::PDF_EXTENSIONS)
                     .add_filter("PNG and JPG pictures", &crate::design::picture::EXTENSIONS)
+                    .add_filter("3D models to unfold (OBJ and STL)", &models)
                     .pick_files()
                     .unwrap_or_default()
             });
@@ -291,8 +300,22 @@ impl App {
     }
 
     /// Bring an SVG or DXF file's outlines (or a picture, or a PDF's first page) into a
-    /// design, and select them.
+    /// design, and select them. A 3D model goes to the Templates section instead, to
+    /// unfold.
     pub(in crate::app) fn import_outlines(&mut self, doc: u64, path: &std::path::Path, now: f64) {
+        if crate::design::papercraft::is_model(path) {
+            match crate::design::papercraft::read(path) {
+                Ok(model) => {
+                    if let Some(d) = self.doc_by_id(doc).filter(|d| d.project.is_design()) {
+                        d.view.open_model = Some(model);
+                        d.view.open_templates = true;
+                        d.view.selection.clear();
+                    }
+                }
+                Err(e) => self.toasts.push(Toast::error(e)),
+            }
+            return;
+        }
         let imported = match crate::design::import::file(path) {
             Ok(i) => i,
             Err(e) => {
@@ -471,7 +494,7 @@ impl App {
             arrange_section(ui, &design, &sel, t, &mut self.pending);
             super::ops::rhinestone_section(ui, doc, &design, &sel, now, t);
         }
-        super::templates::section(ui, doc, &design, now, t);
+        super::templates::section(ui, doc, &design, now, t, &mut self.pending);
         if !design.shapes.is_empty() {
             super::layout::nest_section(ui, doc, &design, nesting, now, t, &mut self.pending);
         }

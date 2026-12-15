@@ -40,6 +40,8 @@
     <mediatype>image/x-eps</mediatype>
     <mediatype>image/png</mediatype>
     <mediatype>image/jpeg</mediatype>
+    <mediatype>model/obj</mediatype>
+    <mediatype>model/stl</mediatype>
   </provides>
   <categories>
     <category>Graphics</category>

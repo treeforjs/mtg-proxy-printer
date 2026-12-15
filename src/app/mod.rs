@@ -331,8 +331,8 @@ impl App {
         }
         app.recover();
         for path in open {
-            if crate::design::import::can_import(&path) {
-                // A drawing opens as a new design of its own.
+            if crate::design::import::can_import(&path) || crate::design::papercraft::is_model(&path) {
+                // A drawing (or a model to unfold) opens as a new design of its own.
                 app.new_design();
                 if let Some(doc) = app.docs.get_mut(app.active) {
                     doc.name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
@@ -2269,8 +2269,13 @@ impl App {
         // that's open, and are cards otherwise.
         let designing = self.designing();
         let picture = |p: &PathBuf| designing && crate::design::picture::is_picture(p);
-        let outlines: Vec<&PathBuf> =
-            dropped.iter().filter(|p| crate::design::import::can_import(p) && (picture(p) || !crate::design::picture::is_picture(p))).collect();
+        let outlines: Vec<&PathBuf> = dropped
+            .iter()
+            .filter(|p| {
+                (crate::design::import::can_import(p) && (picture(p) || !crate::design::picture::is_picture(p)))
+                    || crate::design::papercraft::is_model(p)
+            })
+            .collect();
         if !outlines.is_empty() {
             if !self.designing() {
                 self.new_design();

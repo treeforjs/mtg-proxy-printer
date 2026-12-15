@@ -949,12 +949,38 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     in the Cut step to cut each from a card of its own (the spacers go together).
     Adding them hides the picture, so it doesn't print; show it again to make them
     again.
+  - **papercraft from a 3D model**: an OBJ or STL file (text or binary STL) unfolded
+    into flat pieces to cut, fold and glue. **Open a model…** in the section, or
+    **Unfold a 3D model…** in the command palette, opens one; so do the import button
+    on the rail, dropping it on the window and opening it with MagicCraft. Until you
+    open one, it's a little house. **Size** is how long the model's longest side comes
+    out. Triangles that lie flat together are joined into one face, and the faces are
+    unfolded into as few pieces as they go without overlapping: each piece grows face
+    by face across its longest edges, and a face that would land on another starts a
+    piece of its own. Every edge is either a fold or a cut edge with a glue **Tab** on
+    one side (as deep as you set, smaller where there's no room, none where even that
+    won't fit), and the same number on both sides, to glue the tab under the edge
+    numbered like it. A number that reads as another upside down has a dot after it
+    (6. and 9.). Each piece has its number in the middle of its biggest face. A model
+    of more than 600 faces, even with its flat parts joined, is turned away, with a
+    word to make a simpler version of it. The section says how many faces and pieces
+    there are and how many edges to glue.
+
+    **Numbers** printed: each piece prints in the **Colour**, its tabs a shade darker,
+    its mountain folds dash-dotted and its valley folds dashed, with the numbers on;
+    then it's cut round where it printed and its folds are scored. The pieces are laid
+    out in rows inside the registration marks of the page, page after page, each
+    turned square to its edges, or the way it fits. **Drawn with a pen**: for plain
+    card, the pieces are laid out across the material, their numbers and valley folds
+    drawn with the pen (in Hershey Sans), then cut, every fold scored. Fold mountain
+    folds away from you, with the outside of the model (the print) outside, and
+    valley folds towards you.
 
   The section says how big it comes out and warns when that's bigger than the
-  material. **Add** puts it in the middle of the material in one colour, each piece
-  grouped with its folds, which are scored; folds show on the mat as dashed lines a
-  shade darker than the piece. Once added it's shapes like any other: to change the
-  size, add it again.
+  material. **Add** puts it in the middle of the material in one colour (the lines the
+  pen draws on papercraft keep the pen's ink), each piece grouped with its folds,
+  which are scored; folds show on the mat as dashed lines a shade darker than the
+  piece. Once added it's shapes like any other: to change the size, add it again.
 - **Add text** with the T on the rail (or the T key), and type straight away. Any font installed
   on your computer can be used (search for it by name), in bold or italic where the
   font has them, with its own kerning and ligatures. Set the font size, the space
@@ -1756,6 +1782,7 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | Projects | `*.mtgproxy` (JSON). Images beside the project are stored as relative paths |
 | Designs | `*.mcdesign` (JSON, a project with a design in it, pictures kept inside it) |
 | Drawings and pictures to import into designs | `*.svg`, `*.dxf` (ASCII), `*.pdf`, `*.ai`, `*.eps`, `*.png`, `*.jpg` |
+| 3D models to unfold into papercraft | `*.obj`, `*.stl` (text or binary) |
 | Settings | `~/.config/magiccraft/settings.json` |
 | Your collection | `~/.local/share/magiccraft/collection.json` |
 | Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |

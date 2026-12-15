@@ -8,5 +8,5 @@ Icon=magiccraft
 Terminal=false
 Categories=Graphics;Utility;
 Keywords=print;cut;silhouette;cameo;cards;proxy;vinyl;cricut;design;shapes;
-MimeType=application/x-mtgproxy;application/x-mcdesign;image/svg+xml;image/vnd.dxf;application/pdf;application/illustrator;image/x-eps;image/png;image/jpeg;
+MimeType=application/x-mtgproxy;application/x-mcdesign;image/svg+xml;image/vnd.dxf;application/pdf;application/illustrator;image/x-eps;image/png;image/jpeg;model/obj;model/stl;
 StartupWMClass=magiccraft
