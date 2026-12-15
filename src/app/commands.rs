@@ -149,7 +149,7 @@ pub const COMMANDS: &[Command] = &[
     with_key(
         kw(
             cmd("design.import", "Import a drawing or picture…", "Design", Some("file-up")),
-            "open outline vector cut file svg dxf inkscape illustrator cad png jpg jpeg photo image picture",
+            "open outline vector cut file svg dxf pdf eps postscript ghostscript inkscape illustrator affinity coreldraw cad png jpg jpeg photo image picture",
         ),
         Modifiers::COMMAND,
         Key::I,

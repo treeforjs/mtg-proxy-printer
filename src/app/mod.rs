@@ -338,7 +338,7 @@ impl App {
                     doc.name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
                 }
                 if let Some(doc) = app.doc().map(|d| d.id) {
-                    app.import_outlines(doc, &path, 0.0);
+                    app.import_file(ctx, doc, &path, 0.0);
                 }
                 app.home = false;
             } else {
@@ -2100,6 +2100,8 @@ impl App {
                 }
                 Msg::Scanned { of, path } => self.scanned(ctx, of, path),
                 Msg::DrawingScanned(scanned) => self.drawing_scanned(ctx, *scanned),
+                Msg::PdfPages { doc, path, pdf } => self.pdf_pages_read(ctx, doc, path, *pdf),
+                Msg::PdfPage { doc, path, number, pages, imported } => self.pdf_page_read(doc, &path, (number, pages), *imported, now),
                 Msg::LampCalibrated { paper, map, report } => self.lamp_calibrated(&paper, *map, report, now),
                 Msg::Measured(m) => self.measured(*m),
                 Msg::InkMeasured(found) => {
@@ -2128,7 +2130,7 @@ impl App {
             DialogPurpose::DesignList { doc } => self.list_file_chosen(ctx, doc, first),
             DialogPurpose::ImportOutlines { doc } => {
                 for p in &paths {
-                    self.import_outlines(doc, p, now);
+                    self.import_file(ctx, doc, p, now);
                 }
             }
             DialogPurpose::SaveProject { doc, then_close } => {
@@ -2277,7 +2279,7 @@ impl App {
             self.mode = Mode::Cards;
             if let Some(doc) = self.doc().map(|d| d.id) {
                 for p in outlines {
-                    self.import_outlines(doc, p, now);
+                    self.import_file(ctx, doc, p, now);
                 }
             }
         }

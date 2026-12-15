@@ -115,6 +115,8 @@ glossy or laminated paper, which can confuse the cutter's optical sensor.
   driver, Epson Scan 2 (`epsonscan2`, with its network plugin to scan over Wi-Fi).
   Many other network scanners work with `sane-airscan`. `scanimage -L` should list
   the scanner. Without SANE you can still open scans made another way.
+- Optional, to import EPS files and PDF text that isn't outlined: Ghostscript
+  (`ghostscript` on Debian, Ubuntu, Fedora and Arch).
 
 ### 2. Download a release
 
@@ -152,9 +154,9 @@ has these downloads for 64-bit PCs:
   flatpak run io.github.treeforjs.MagicCraft
   ```
 
-  It runs on the Freedesktop runtime from Flathub, and prints and scans with the
-  system's CUPS and SANE, which it runs outside its sandbox (install `cups` and `sane`
-  as for the others). A Flatpak can't install the udev rule, so install that by hand
+  It runs on the Freedesktop runtime from Flathub, and prints, scans and reads
+  PostScript with the system's CUPS, SANE and Ghostscript, which it runs outside its
+  sandbox (install `cups`, `sane` and `ghostscript` as for the others). A Flatpak can't install the udev rule, so install that by hand
   (see below) to use the cutter. Its settings and images are kept under
   `~/.var/app/io.github.treeforjs.MagicCraft/`.
 
@@ -1006,6 +1008,23 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   ellipses, splines and blocks. Lines and arcs that meet end to end are joined into
   whole outlines, so they cut as shapes rather than as loose pieces. Outlines that
   don't close are cut as lines.
+- **Import PDF, Illustrator and EPS files** the same ways. A PDF page comes in at
+  its true size, where the page puts it: a shape for each path, in its fill colour
+  (or its line's, when it's only a line), through every move, turn and scale the
+  page makes, and pictures on the page (JPEG, or plain pixels) as pictures to print,
+  where they are. When the file has more than one page, a box shows each page with
+  what's on it, to choose the one to import. Illustrator files (`.ai`) are read the
+  same way when they're saved with **Create PDF Compatible File** ticked, as
+  Illustrator saves them unless it's unticked. EPS files, and Illustrator files from
+  before Illustrator saved PDFs, are PostScript, which MagicCraft reads through
+  Ghostscript (`ghostscript` on Debian, Ubuntu, Fedora and Arch); without it, it
+  says so, and you can save the file as PDF or SVG instead. Text that isn't outlined
+  is only letters in a font, so there's no outline to cut until something draws it:
+  Ghostscript draws it into outlines when it's installed, and otherwise it's left
+  out, and the import says so. To be sure of it, outline the text before saving
+  (**Create Outlines** in Illustrator, **Object to Path** in Inkscape). Pictures of
+  other kinds (JPEG 2000, fax and JBIG2) are left out, and the import says how many.
+  A file that needs a password to open has to be saved without one first.
 - **Add pictures**, PNG or JPG, the same ways: the import button, dropping them on
   the window while designing, or opening them with MagicCraft. A picture comes in at
   the size its pixels per inch give it (150 to the inch when it doesn't say), made
@@ -1628,9 +1647,15 @@ magiccraft cut DESIGN.mcdesign --mat N [--dry-run] [--svg OUT.svg]
                                     each colour, laid out as the Cut step shows
                                     them (mats count from 1, and so do rolls
                                     when it's cut from the roll)
-magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg] [--material NAME]
-                                    Cut a drawing's outlines: an SVG where its
-                                    page puts them, a DXF in the middle of the mat
+magiccraft cut DRAWING.svg|.dxf|.pdf|.ai|.eps [--page N] [--dry-run]
+                  [--svg OUT.svg] [--material NAME]
+                                    Cut a drawing's outlines: an SVG, PDF,
+                                    Illustrator or EPS file where its page puts
+                                    them (in the middle when they're off the
+                                    mat), a DXF in the middle of the mat.
+                                    --page chooses a PDF's page (from 1; without
+                                    it, page 1). EPS files, and text that isn't
+                                    outlined, are read through Ghostscript
 magiccraft texture PROJECT --sheet N [--look gold|foil|off] [--foil FOIL]
                   [--cut-foil] [--test-press] [--dry-run] [--pause] [--svg OUT.svg]
                                     Press textured foil's grooves with the
@@ -1681,7 +1706,7 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | --- | --- |
 | Projects | `*.mtgproxy` (JSON). Images beside the project are stored as relative paths |
 | Designs | `*.mcdesign` (JSON, a project with a design in it, pictures kept inside it) |
-| Drawings and pictures to import into designs | `*.svg`, `*.dxf` (ASCII), `*.png`, `*.jpg` |
+| Drawings and pictures to import into designs | `*.svg`, `*.dxf` (ASCII), `*.pdf`, `*.ai`, `*.eps`, `*.png`, `*.jpg` |
 | Settings | `~/.config/magiccraft/settings.json` |
 | Your collection | `~/.local/share/magiccraft/collection.json` |
 | Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |

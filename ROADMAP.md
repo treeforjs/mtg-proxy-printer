@@ -43,7 +43,7 @@ Ticked off as each one is done:
 - [x] QR codes and barcodes
 - [x] Monograms
 - [x] Scan to cut: a drawing scanned on the printer's scanner, traced into a design
-- [ ] PDF, EPS and AI import
+- [x] PDF, EPS and Illustrator import
 - [x] Paper dice: d4 to d20 nets with glue tabs and printed numbers
 - [x] Cones and cylinders unrolled: lampshades, party hats and cup sleeves
 - [x] Pop-up cards: V-folds, parallel folds and a pop-up from a picture

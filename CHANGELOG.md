@@ -67,6 +67,15 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   place on the page, text included; DXFs keep their units and layers, and loose
   lines and arcs that meet are joined into whole outlines. `cut DRAWING.svg` (or
   `.dxf`) cuts one straight from the command line.
+- **Import PDF, Illustrator and EPS files** the same ways. A PDF page's paths come in
+  at their true size, where the page puts them, in their fill colours (or their
+  lines'), through every move, turn and scale; pictures on it come in as pictures to
+  print. A file of several pages opens a box showing each, to choose one. Illustrator
+  files saved PDF-compatible (as they are unless that's unticked) read the same way.
+  EPS files, and Illustrator files from before it saved PDFs, are read through
+  Ghostscript when it's installed, and say so when it isn't. Text that isn't
+  outlined is drawn into outlines by Ghostscript too, or left out with a note saying
+  so. `cut DRAWING.pdf --page N` cuts a page from the command line.
 - **Pictures**, PNG and JPG, come into a design the same ways, at the size their
   pixels per inch give them (smaller if they wouldn't fit on the material), and are
   kept inside the design file. Their background can be taken out, either the colour
@@ -221,8 +230,8 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   printed shapes filled, text as outlines and pictures inside it; a DXF has the
   outlines as lines in millimetres, on a layer for each colour; a PDF is a page the
   size of the material with the design as it looks; a PNG is a picture of it at the
-  resolution you choose, on a clear background. SVG and DXF files import back at the
-  same size. On the command line: `export DESIGN.mcdesign OUT.svg|.dxf|.pdf|.png
+  resolution you choose, on a clear background. SVG, DXF and PDF files import back
+  at the same size. On the command line: `export DESIGN.mcdesign OUT.svg|.dxf|.pdf|.png
   [--dpi N]`.
 - **Cut the design** from its Cut step. The mat shows each cut in the order it's
   made, numbered, with the moves between them dashed. Cuts inside a shape go before

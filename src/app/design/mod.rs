@@ -12,6 +12,7 @@ mod mats;
 mod ops;
 mod pages;
 mod panel;
+mod pdf;
 mod points;
 pub(super) mod print;
 
@@ -1048,7 +1049,7 @@ fn rail_contents(ui: &mut Ui, t: &Tokens, tool: draw::Tool, commands: &mut Comma
         library::rail_button(ui, t, commands);
         let more = [
             ("package", "Templates: boxes, envelopes, cards, tags and cake toppers", "design.templates"),
-            ("file-up", "Import an SVG, DXF or picture", "design.import"),
+            ("file-up", "Import an SVG, DXF, PDF, Illustrator or EPS file, or a picture", "design.import"),
             ("scan", "Scan a drawing on the printer's scanner", "design.scan_drawing"),
             ("file-output", "Export the design as SVG, DXF, PDF or PNG", "file.export_design"),
         ];

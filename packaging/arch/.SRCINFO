@@ -21,6 +21,7 @@ pkgbase = magiccraft
 	optdepends = xdg-desktop-portal: file dialogs
 	optdepends = sane: scanning, to measure the colour of the paper
 	optdepends = sane-airscan: network scanners
+	optdepends = ghostscript: importing EPS files, and PDF text that is not outlined
 	options = !lto
 	source = magiccraft-0.2.0.tar.gz::https://github.com/treeforjs/mtg-proxy-printer/archive/refs/tags/v0.2.0.tar.gz
 	sha256sums = 171dfde401edb930a56273eeaaadc9ab5faf8762b4452a02d635ec35e74d2203

@@ -35,6 +35,9 @@
     <mediatype>application/x-mcdesign</mediatype>
     <mediatype>image/svg+xml</mediatype>
     <mediatype>image/vnd.dxf</mediatype>
+    <mediatype>application/pdf</mediatype>
+    <mediatype>application/illustrator</mediatype>
+    <mediatype>image/x-eps</mediatype>
     <mediatype>image/png</mediatype>
     <mediatype>image/jpeg</mediatype>
   </provides>

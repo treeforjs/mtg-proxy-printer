@@ -1,45 +1,85 @@
-//! Outlines from other programs: SVG files (from Inkscape, Illustrator, cut-file shops) and
-//! DXF files (from CAD). Each comes in as shapes, grouped, ready to place on the mat. PNG and
-//! JPG pictures come in this way too, as a picture to print.
+//! Outlines from other programs: SVG files (from Inkscape, Illustrator, cut-file shops), DXF
+//! files (from CAD), and PDF, Illustrator and EPS files (a page of one). Each comes in as
+//! shapes, grouped, ready to place on the mat. PNG and JPG pictures come in this way too, as
+//! a picture to print.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use super::geom::{self, Affine, El, Point};
+use super::pdf_import::Pdf;
 use super::{COLOURS, MM_PER_INCH, Shape};
 
 /// The kinds of file that can be imported, by extension.
-pub const EXTENSIONS: [&str; 2] = ["svg", "dxf"];
+pub const EXTENSIONS: [&str; 5] = ["svg", "dxf", "pdf", "ai", "eps"];
 
-pub fn can_import(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
-        || super::picture::is_picture(path)
+/// The kinds read as PDF pages: Illustrator files are PDFs inside, and EPS files are made
+/// PDFs by Ghostscript.
+pub const PDF_EXTENSIONS: [&str; 3] = ["pdf", "ai", "eps"];
+
+fn extension(path: &Path) -> String {
+    path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
 }
 
-/// What a file brought in: its shapes, and whether they should stay where the file put them.
+pub fn can_import(path: &Path) -> bool {
+    EXTENSIONS.contains(&extension(path).as_str()) || super::picture::is_picture(path)
+}
+
+/// Whether the file is read as a PDF page.
+pub fn is_pdf(path: &Path) -> bool {
+    PDF_EXTENSIONS.contains(&extension(path).as_str())
+}
+
+/// What a file brought in: its shapes, whether they should stay where the file put them, and
+/// what was left out on the way.
 #[derive(Debug)]
 pub struct Imported {
     pub shapes: Vec<Shape>,
-    /// An SVG's page is laid out like the mat, from the top-left corner; a DXF has no page.
+    /// An SVG's page and a PDF's are laid out like the mat, from the top-left corner; a DXF
+    /// has no page.
     pub keep_place: bool,
+    pub notes: Vec<String>,
 }
 
-/// Read an SVG or DXF file's outlines, or a picture.
+/// Read an SVG or DXF file's outlines, the first page of a PDF, Illustrator or EPS file, or
+/// a picture.
 pub fn file(path: &Path) -> Result<Imported, String> {
     if super::picture::is_picture(path) {
         let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Picture");
         let p = super::picture::Picture::read(path)?;
-        return Ok(Imported { shapes: vec![super::picture::shape(p, name)], keep_place: false });
+        return Ok(Imported { shapes: vec![super::picture::shape(p, name)], keep_place: false, notes: Vec::new() });
+    }
+    if is_pdf(path) {
+        return pdf_page(&mut Pdf::open(path)?, 1, path);
     }
     let data = std::fs::read(path).map_err(|e| format!("Couldn't read {}: {e}", path.display()))?;
     let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Shape");
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = extension(path);
     let shapes = match ext.as_str() {
         "svg" => svg(&data, name)?,
         "dxf" => dxf(&String::from_utf8_lossy(&data), name)?,
         _ => return Err(format!("{} isn't an SVG or DXF file.", path.display())),
     };
-    Ok(Imported { shapes, keep_place: ext == "svg" })
+    Ok(Imported { shapes, keep_place: ext == "svg", notes: Vec::new() })
+}
+
+/// Page `number` (from 1) of a PDF, Illustrator or EPS file read from `path`: its shapes
+/// where the page puts them, the only one named for the file.
+pub fn pdf_page(pdf: &mut Pdf, number: usize, path: &Path) -> Result<Imported, String> {
+    let page = pdf.page(number)?;
+    let file = path.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+    if page.shapes.is_empty() {
+        let on = if pdf.pages() > 1 { format!("page {number} of {file}") } else { file };
+        // A line each, short enough for a toast.
+        return Err(std::iter::once(format!("There's nothing on {on} to bring in.")).chain(page.notes).collect::<Vec<_>>().join("\n"));
+    }
+    let mut shapes = page.shapes;
+    if let [only] = shapes.as_mut_slice()
+        && let Some(name) = path.file_stem().and_then(|s| s.to_str())
+    {
+        only.name = name.to_owned();
+    }
+    Ok(Imported { shapes, keep_place: true, notes: page.notes })
 }
 
 // ---- SVG ----
@@ -796,5 +836,25 @@ mod tests {
         let curve: f64 = geom::flatten(&a, 0.001).iter().map(geom::Poly::length).sum();
         assert!((len - curve - 10.0).abs() < 0.01);
         assert_eq!(reverse(&reverse(&a)), a);
+    }
+
+    #[test]
+    fn a_pdf_page_comes_in_where_it_is_and_an_empty_one_says_why() {
+        use crate::design::pdf_import::tests::pdf;
+        let dir = std::env::temp_dir().join(format!("import-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a4 = [0.0, 0.0, 595.0, 842.0];
+        let tag = dir.join("tag.PDF");
+        std::fs::write(&tag, pdf(&[(a4, 0, b"72 698 72 72 re f", ""), (a4, 0, b"BT /F1 9 Tf (Hi) Tj ET", "")], &[])).unwrap();
+        assert!(can_import(&tag) && is_pdf(&tag) && !is_pdf(Path::new("tag.svg")));
+        let one = file(&tag).unwrap();
+        assert!(one.keep_place && one.notes.is_empty());
+        assert_eq!(one.shapes.len(), 1);
+        assert_eq!(one.shapes[0].name, "tag", "the only shape is named for the file");
+        assert!(near(bounds(&one.shapes[0]).x0, 25.4));
+        let mut two = Pdf::open_with(&tag, "magiccraft-no-such-program").unwrap();
+        let err = pdf_page(&mut two, 2, &tag).unwrap_err();
+        assert!(err.starts_with("There's nothing on page 2 of tag.PDF to bring in.\nIts text was left out: it isn't outlined"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

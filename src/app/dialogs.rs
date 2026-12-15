@@ -292,6 +292,7 @@ impl App {
         self.export_design_dialog(ctx, t);
         self.list_dialog(ctx, t);
         self.scan_drawing_dialog(ctx, t);
+        self.pdf_page_dialog(ctx, t);
         self.combine_dialog(ctx, t);
         self.deck_changes_dialog(ctx, t);
         self.make_card_dialog(ctx, t);

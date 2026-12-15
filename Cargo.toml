@@ -36,6 +36,8 @@ ring = "0.17"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff"] }
 jpeg-encoder = "0.6"
 pdf-writer = "0.14"
+# Reads PDF and Illustrator files to import into designs: their objects and streams.
+lopdf = { version = "0.48", default-features = false }
 # Squeezes the pictures of printed designs into their PDFs without losing a pixel.
 miniz_oxide = "0.9"
 serde = { version = "1", features = ["derive"] }
@@ -66,7 +68,7 @@ them on an inkjet at 100%, and cut them out on a Silhouette Cameo or Portrait wi
 registration marks. Measures the paper's colour with a scanner."""
 depends = "$auto, libgl1, libegl1, libxkbcommon0"
 recommends = "cups-client, xdg-desktop-portal"
-suggests = "sane-utils"
+suggests = "sane-utils, ghostscript"
 maintainer-scripts = "packaging/debian/"
 assets = [
     ["target/release/magiccraft", "usr/bin/", "755"],

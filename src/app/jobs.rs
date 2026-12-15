@@ -184,6 +184,20 @@ pub enum Msg {
     Measured(Box<crate::colorcal::Measurement>),
     /// A drawing scanned (or a scan opened) to trace into a design, cropped to the drawing.
     DrawingScanned(Box<crate::design::scan::Scanned>),
+    /// A PDF, Illustrator or EPS file of several pages read, to choose one of.
+    PdfPages {
+        doc: u64,
+        path: PathBuf,
+        pdf: Box<crate::design::pdf_import::Pdf>,
+    },
+    /// A page of one read, to bring into the design.
+    PdfPage {
+        doc: u64,
+        path: PathBuf,
+        number: usize,
+        pages: usize,
+        imported: Box<crate::design::import::Imported>,
+    },
     /// How much ink images take, for what a run costs.
     InkMeasured(Vec<(PathBuf, f64)>),
     /// The lamp calibrated from a blank sheet of the paper named, and what was found.

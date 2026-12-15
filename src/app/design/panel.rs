@@ -165,7 +165,8 @@ impl App {
                 rfd::FileDialog::new()
                     .set_title("Import a drawing or picture")
                     .add_filter("Drawings and pictures", &all)
-                    .add_filter("SVG and DXF", &crate::design::import::EXTENSIONS)
+                    .add_filter("SVG and DXF", &["svg", "dxf"])
+                    .add_filter("PDF, Illustrator and EPS", &crate::design::import::PDF_EXTENSIONS)
                     .add_filter("PNG and JPG pictures", &crate::design::picture::EXTENSIONS)
                     .pick_files()
                     .unwrap_or_default()
@@ -284,7 +285,8 @@ impl App {
         true
     }
 
-    /// Bring an SVG or DXF file's outlines into a design, and select them.
+    /// Bring an SVG or DXF file's outlines (or a picture, or a PDF's first page) into a
+    /// design, and select them.
     pub(in crate::app) fn import_outlines(&mut self, doc: u64, path: &std::path::Path, now: f64) {
         let imported = match crate::design::import::file(path) {
             Ok(i) => i,
@@ -293,15 +295,8 @@ impl App {
                 return;
             }
         };
-        let Some(d) = self.doc_by_id(doc).filter(|d| d.project.is_design()) else { return };
-        let picture = imported.shapes.iter().all(|s| matches!(s.kind, Kind::Image(_)));
-        let mut ids = Vec::new();
-        d.edit_design("", now, |design| ids = design.import(imported.shapes, imported.keep_place));
-        let n = ids.len();
-        d.view.selection = ids;
         let file = path.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned());
-        let what = if n == 1 { "1 shape".to_owned() } else { format!("{n} shapes") };
-        self.toasts.push(Toast::undo(if picture { format!("Added {file}") } else { format!("Imported {what} from {file}") }));
+        self.add_imported(doc, imported, &file, now);
     }
 
     /// What cutting the design will do, at the top of the Cut panel.

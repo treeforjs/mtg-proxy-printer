@@ -124,10 +124,14 @@ Usage:
                                       colour, laid out as the Cut step shows them (mats
                                       count from 1, and so do rolls when it's cut from
                                       the roll)
-  magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg] [--material NAME]
-                                      Cut a drawing's outlines: an SVG where its page
-                                      puts them (in the middle when they're off the mat),
-                                      a DXF in the middle of the mat
+  magiccraft cut DRAWING.svg|.dxf|.pdf|.ai|.eps [--page N] [--dry-run]
+                    [--svg OUT.svg] [--material NAME]
+                                      Cut a drawing's outlines: an SVG, PDF, Illustrator
+                                      or EPS file where its page puts them (in the middle
+                                      when they're off the mat), a DXF in the middle of
+                                      the mat. --page chooses a PDF's page (from 1;
+                                      without it, page 1). EPS files, and text that isn't
+                                      outlined, are read through Ghostscript
   magiccraft texture PROJECT --sheet N [--look gold|foil|off] [--foil FOIL]
                     [--cut-foil] [--test-press] [--dry-run] [--pause] [--svg OUT.svg]
                                       Press textured foil's grooves with the stylus,
@@ -449,8 +453,38 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             a.unknown_flags(&["--dry-run", "--pause"])?;
             let path = Path::new(a.arg(0, "the project")?);
             let drawing = crate::design::import::can_import(path);
+            // A PDF's page is the page of the file; a design's is a page it prints on.
+            let pdf = drawing && crate::design::import::is_pdf(path);
             let p = if drawing {
-                let imported = crate::design::import::file(path)?;
+                let imported = if pdf {
+                    let mut file = crate::design::pdf_import::Pdf::open(path)?;
+                    let k = match a.value("--page") {
+                        Some(n) => n.parse::<usize>().ok().filter(|k| (1..=file.pages()).contains(k)).ok_or_else(|| match file.pages() {
+                            1 => format!("There's no page {n}: the file has one page."),
+                            pages => format!("There's no page {n}: the file has pages 1 to {pages}."),
+                        })?,
+                        None => 1,
+                    };
+                    if file.pages() > 1 {
+                        eprintln!("Page {k} of {}.", file.pages());
+                    }
+                    let mut imported = crate::design::import::pdf_page(&mut file, k, path)?;
+                    // Pictures print, and there's no printing here: only the outlines are cut.
+                    let pictures = imported.shapes.len();
+                    imported.shapes.retain(|s| !matches!(s.kind, crate::design::Kind::Image(_)));
+                    if imported.shapes.len() < pictures {
+                        imported.notes.push("Its pictures were left out: this only cuts. Import it in the app to print them and cut.".into());
+                    }
+                    if imported.shapes.is_empty() {
+                        return Err("There are no outlines on the page to cut.".into());
+                    }
+                    imported
+                } else {
+                    crate::design::import::file(path)?
+                };
+                for n in &imported.notes {
+                    eprintln!("{n}");
+                }
                 let mut p = Project::new_design();
                 if let Some(d) = &mut p.design {
                     d.import(imported.shapes, imported.keep_place);
@@ -506,7 +540,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                     eprintln!("Page {} of {pages}: put printed page {} on the mat.", k + 1, k + 1);
                     crate::design::pages::on_page(whole, k)
                 } else {
-                    if let Some(n) = a.value("--page") {
+                    if let Some(n) = a.value("--page").filter(|_| !pdf) {
                         page_number(n, pages)?;
                     }
                     None
@@ -2097,6 +2131,24 @@ mod tests {
         assert_eq!(card_material(&p, &settings).as_deref(), Some("card-stock"));
         p.cut_material = Some("card-stock-laminated".into());
         assert_eq!(card_material(&p, &settings).as_deref(), Some("card-stock-laminated"));
+    }
+
+    #[test]
+    fn a_pdf_cuts_from_the_command_line() {
+        let dir = std::env::temp_dir().join(format!("cli-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Project::new_design();
+        if let Some(d) = &mut p.design {
+            d.add(crate::design::Shape::new(crate::design::Basic::Heart.kind(), (60.0, 60.0)));
+        }
+        let pdf = dir.join("heart.pdf");
+        std::fs::write(&pdf, crate::design::export::pdf(p.design.as_ref().unwrap(), "Heart")).unwrap();
+        let (file, svg) = (pdf.to_str().unwrap(), dir.join("cut.svg"));
+        assert_eq!(run(&s(&["cut", file, "--dry-run", "--svg", svg.to_str().unwrap()])), 0);
+        assert!(std::fs::read_to_string(&svg).unwrap().contains("<path d=\"M"));
+        assert_eq!(run(&s(&["cut", file, "--dry-run", "--page", "1"])), 0);
+        assert_eq!(run(&s(&["cut", file, "--dry-run", "--page", "2"])), 1, "it has one page");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -30,6 +30,7 @@ pub mod offset;
 pub mod ops;
 pub mod pages;
 pub mod pattern;
+pub mod pdf_import;
 pub mod picture;
 pub mod points;
 pub mod popup;
