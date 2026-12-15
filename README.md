@@ -1269,6 +1269,13 @@ is open.
   and line, and T adds text. Ctrl+I imports a drawing or picture, and Ctrl+Shift+E
   exports the design.
 
+**Text size.** Ctrl+Alt+Plus and Ctrl+Alt+Minus make the text, and everything with
+it, larger and smaller, and Ctrl+Alt+0 puts it back to its usual size; so do
+Ctrl+Plus, Ctrl+Minus and Ctrl+0, except where a design's mat is showing, which they
+zoom instead. The size is also under Settings › Appearance, and it's kept for next
+time. With large text in a small window, the search field at the top narrows and
+then makes way (Ctrl+K still opens the palette), and a design's rail scrolls.
+
 **Screen readers.** Turn on Orca (Super+Alt+S in GNOME) and it reads MagicCraft:
 each button, field, list row and tick box by its name, including the buttons that
 only show an icon, and each field with the label beside it. The sheet of cards says

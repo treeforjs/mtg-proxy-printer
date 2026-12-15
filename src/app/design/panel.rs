@@ -120,7 +120,9 @@ impl App {
                 !self.jobs.is_running(super::layout::NEST_JOB) && design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked))
             }
             "design.trace" | "design.picture_layers" | "design.jigsaw" => design.is_some_and(|d| super::picture::selected_picture(d, sel).is_some()),
-            "view.fit" | "view.zoom_in" | "view.zoom_out" | "design.snap" | "design.units" => design.is_some(),
+            // Not on Home: there Ctrl+Plus and Ctrl+Minus change the text size instead.
+            "view.fit" | "view.zoom_in" | "view.zoom_out" => design.is_some() && !self.home,
+            "design.snap" | "design.units" => design.is_some(),
             _ if id.starts_with("design.add_") => true,
             _ if id.starts_with("design.") => !sel.is_empty(),
             _ => return None,

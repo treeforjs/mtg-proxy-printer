@@ -423,6 +423,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   1 from whatever it's drawn on, and the app's own text by at least 4.5 to 1, as WCAG
   AA asks. Fixed: the page and tile numbers on a design's mat were white on yellow in
   High contrast, and a card's "Image missing" was orange on grey in Light.
+- **Text size**: Ctrl+Alt+Plus and Ctrl+Alt+Minus make the text, and everything with
+  it, larger and smaller, and Ctrl+Alt+0 puts it back; Ctrl+Plus, Ctrl+Minus and
+  Ctrl+0 do the same wherever no design's mat is showing. It's under Settings ›
+  Appearance too, and kept for next time. With large text in a small window the
+  search field at the top narrows, then makes way (Ctrl+K still opens the palette),
+  and a design's rail scrolls, so nothing runs into anything else.
 
 ## 0.2.0 (2026-12-13)
 

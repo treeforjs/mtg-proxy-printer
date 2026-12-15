@@ -350,4 +350,75 @@ pub(super) mod tests {
         assert_eq!(app.doc().and_then(|d| d.selected), Some(0), "Enter keeps the card");
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    /// Ctrl+Alt+Plus and Ctrl+Alt+Minus make the text larger and smaller anywhere; Ctrl+Plus
+    /// zooms a design's mat, and makes the text larger where there's no mat.
+    #[test]
+    fn text_size_keys() {
+        let (ctx, mut app, mut time) = app();
+        let zoom = |ctx: &egui::Context| (ctx.zoom_factor() * 10.0).round() / 10.0;
+        keys(&ctx, &mut app, &mut time, &[press(Key::Plus, CTRL)]);
+        assert_eq!(zoom(&ctx), 1.1, "Ctrl+Plus on Home");
+        keys(&ctx, &mut app, &mut time, &[press(Key::Num0, CTRL)]);
+        assert_eq!(zoom(&ctx), 1.0);
+        keys(&ctx, &mut app, &mut time, &[press(Key::N, CTRL_SHIFT)]);
+        let mat = |app: &App| app.doc().map_or(0.0, |d| d.view.zoom_percent());
+        let before = mat(&app);
+        keys(&ctx, &mut app, &mut time, &[press(Key::Plus, CTRL)]);
+        assert_eq!(zoom(&ctx), 1.0, "Ctrl+Plus on a design zooms the mat, not the text");
+        assert!(mat(&app) > before);
+        let ctrl_alt = Modifiers { alt: true, ..CTRL };
+        keys(&ctx, &mut app, &mut time, &[press(Key::Plus, ctrl_alt), press(Key::Equals, ctrl_alt)]);
+        assert_eq!(zoom(&ctx), 1.2);
+        keys(&ctx, &mut app, &mut time, &[press(Key::Minus, ctrl_alt)]);
+        assert_eq!(zoom(&ctx), 1.1);
+        keys(&ctx, &mut app, &mut time, &[press(Key::Num0, ctrl_alt)]);
+        assert_eq!(zoom(&ctx), 1.0);
+    }
+
+    /// At one and a half times the size, with three tabs open, the top bar's buttons don't run
+    /// into each other.
+    #[test]
+    fn the_top_bar_fits_with_large_text() {
+        let dir = std::env::temp_dir().join(format!("mtgpp-zoom-{}", std::process::id()));
+        let project = super::super::tests::demo_project(&dir);
+        let ctx = egui::Context::default();
+        ctx.set_zoom_factor(1.5);
+        let mut app = App::new(&ctx, vec![project]);
+        app.settings_changed_at = None;
+        app.new_project();
+        app.new_project();
+        app.active = 0;
+        // A window 1400 by 1000 at 150%, in points.
+        let size = vec2(1400.0, 1000.0) / 1.5;
+        ctx.enable_accesskit();
+        for mode in Mode::ALL {
+            app.mode = mode;
+            let mut controls = Vec::new();
+            for _ in 0..4 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+                let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+                out.textures_delta.clear();
+                if let Some(update) = &out.platform_output.accesskit_update {
+                    let top = f64::from(super::super::TOP_BAR_H);
+                    controls = update
+                        .nodes
+                        .iter()
+                        .filter(|(_, n)| n.supports_action(egui::accesskit::Action::Focus))
+                        .filter_map(|(_, n)| n.bounds())
+                        .filter(|b| b.y1 <= top)
+                        .collect();
+                }
+            }
+            assert!(controls.len() >= 6, "{mode:?}: {controls:?}");
+            for (i, a) in controls.iter().enumerate() {
+                assert!(a.x1 <= f64::from(size.x), "{mode:?}: off the right edge: {a:?}");
+                for b in controls.iter().skip(i + 1) {
+                    let overlap = a.x0.max(b.x0) < a.x1.min(b.x1) - 1.0 && a.y0.max(b.y0) < a.y1.min(b.y1) - 1.0;
+                    assert!(!overlap, "{mode:?}: {a:?} runs into {b:?}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

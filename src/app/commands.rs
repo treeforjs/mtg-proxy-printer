@@ -56,6 +56,7 @@ const fn cmd(id: &'static str, label: &'static str, detail: &'static str, icon: 
 }
 
 const CMD_SHIFT: Modifiers = Modifiers { alt: false, ctrl: false, shift: true, mac_cmd: false, command: true };
+const CMD_ALT: Modifiers = Modifiers { alt: true, ctrl: false, shift: false, mac_cmd: false, command: true };
 
 const fn with_key(mut c: Command, modifiers: Modifiers, key: Key) -> Command {
     c.shortcut = Some(KeyboardShortcut::new(modifiers, key));
@@ -323,6 +324,16 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("cut.calibration_cut", "Cut calibration sheet", "Cut › Calibration", Some("scissors")), "offset alignment"),
     with_key(kw(cmd("app.settings", "Settings", "App", Some("settings")), "appearance theme dark light"), Modifiers::COMMAND, Key::Comma),
     kw(cmd("help.workflow", "How print and cut works", "Help", Some("circle-help")), "guide tutorial steps"),
+    also(
+        with_key(
+            kw(cmd("app.text_larger", "Larger text", "View", Some("zoom-in")), "zoom bigger font size scale read accessibility"),
+            CMD_ALT,
+            Key::Plus,
+        ),
+        &[KeyboardShortcut::new(CMD_ALT, Key::Equals)],
+    ),
+    with_key(kw(cmd("app.text_smaller", "Smaller text", "View", Some("zoom-out")), "zoom font size scale"), CMD_ALT, Key::Minus),
+    with_key(kw(cmd("app.text_usual", "Text at its usual size", "View", Some("type")), "zoom reset font size scale 100"), CMD_ALT, Key::Num0),
 ];
 
 pub fn find(id: &str) -> Option<&'static Command> {

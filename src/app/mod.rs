@@ -1067,6 +1067,9 @@ impl App {
                 self.pending.push("app.home".into());
             }
             "help.workflow" => self.help_open = true,
+            "app.text_larger" => egui::gui_zoom::zoom_in(ctx),
+            "app.text_smaller" => egui::gui_zoom::zoom_out(ctx),
+            "app.text_usual" => ctx.set_zoom_factor(1.0),
             other => {
                 if let Some(i) = other.strip_prefix("recent.").and_then(|i| i.parse::<usize>().ok())
                     && let Some(p) = self.settings.recent.get(i).cloned()
@@ -2202,15 +2205,22 @@ impl App {
                 if craft_ui::icon_button(ui, "plus", &craft_ui::Tip::new("New project").shortcut(&shortcut_text("file.new")), false).clicked() {
                     self.pending.push("file.new".into());
                 }
-                // Centre: the three steps, then the search field.
-                let search_w = 260.0;
-                let steps_w = 3.0 * 72.0;
-                let centre_left = rect.center().x - (steps_w + search_w + space::MD) / 2.0;
+                // Centre: the three steps, then the search field, which narrows, then goes (Ctrl+K
+                // still opens the palette), before it would run into the step's actions on the
+                // right, as with large text in a small window. Their width is last frame's.
+                let actions_id = ui.id().with("top-bar-actions");
+                let actions_w = ui.ctx().data(|d| d.get_temp::<f32>(actions_id)).unwrap_or(0.0);
+                let right = ui.max_rect().right() - actions_w - space::MD;
+                let steps = !self.home && !self.docs.is_empty();
+                let steps_w = if steps { 3.0 * 72.0 + space::MD } else { 0.0 };
+                let search_w = (right - ui.cursor().left() - steps_w).min(260.0);
+                let search_w = if search_w >= 140.0 { search_w } else { 0.0 };
+                let centre_left = (rect.center().x - (steps_w + search_w) / 2.0).min(right - steps_w - search_w);
                 let gap = centre_left - ui.cursor().left();
                 if gap > 0.0 {
                     ui.add_space(gap);
                 }
-                if !self.home && !self.docs.is_empty() {
+                if steps {
                     let modes = self.modes();
                     let design = self.designing();
                     let mut i = modes.iter().position(|m| *m == self.mode).unwrap_or(0);
@@ -2220,10 +2230,20 @@ impl App {
                     }
                     ui.add_space(space::MD);
                 }
-                if craft_ui::search_trigger(ui, "Search or run a command", search_w).clicked() {
+                let search_w = search_w.min(right - ui.cursor().left());
+                if search_w >= 140.0 && craft_ui::search_trigger(ui, "Search or run a command", search_w).clicked() {
                     self.palette.open();
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.primary_actions(ui));
+                let used = ui
+                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.primary_actions(ui);
+                        ui.min_rect().width()
+                    })
+                    .inner;
+                if (used - actions_w).abs() > 0.5 {
+                    ui.ctx().data_mut(|d| d.insert_temp(actions_id, used));
+                    ui.ctx().request_repaint();
+                }
             });
         });
     }
@@ -2625,6 +2645,10 @@ impl App {
         ctx.request_repaint();
         let wait: u32 = std::env::var("MTGPP_SCREENSHOT_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(40);
         if frame == 5 {
+            // The text size, in per cent.
+            if let Some(size) = std::env::var("MTGPP_TEXT_SIZE").ok().and_then(|v| v.parse::<f32>().ok()) {
+                ctx.set_zoom_factor(size / 100.0);
+            }
             if let Ok(q) = std::env::var("MTGPP_PALETTE") {
                 self.palette.open();
                 self.palette.query = q;

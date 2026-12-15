@@ -255,6 +255,27 @@ impl App {
             });
     }
 
+    /// Settings › Appearance: the size of the text, and of everything with it.
+    fn text_size(&mut self, ui: &mut Ui, t: &Tokens) {
+        let zoom = ui.ctx().zoom_factor();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Text size").color(t.text_muted));
+            ui.add_space(space::LG);
+            let tip = |name, id| (name, super::shortcut_text(id), id);
+            let (smaller, larger) = (tip("Smaller text", "app.text_smaller"), tip("Larger text", "app.text_larger"));
+            if craft_ui::icon_button(ui, "minus", &craft_ui::Tip::new(smaller.0).shortcut(&smaller.1), false).clicked() {
+                self.pending.push(smaller.2.into());
+            }
+            ui.label(RichText::new(format!("{:.0}%", zoom * 100.0)).color(t.text));
+            if craft_ui::icon_button(ui, "plus", &craft_ui::Tip::new(larger.0).shortcut(&larger.1), false).clicked() {
+                self.pending.push(larger.2.into());
+            }
+            if (zoom - 1.0).abs() > 0.01 && craft_ui::button(ui, "Usual size", Variant::Ghost).clicked() {
+                self.pending.push("app.text_usual".into());
+            }
+        });
+    }
+
     pub(super) fn dialogs(&mut self, ctx: &egui::Context, t: &Tokens) {
         self.add_cards_dialog(ctx, t);
         self.export_dialog(ctx, t);
@@ -273,6 +294,8 @@ impl App {
                 let mut changed = false;
                 craft_ui::section(ui, "settings-appearance", "Appearance", true, |ui| {
                     changed |= craft_ui::appearance_settings(ui, &mut self.settings.theme);
+                    ui.add_space(space::XS);
+                    self.text_size(ui, t);
                 });
                 craft_ui::section(ui, "settings-images", "Card images", true, |ui| {
                     let dir = crate::paths::cache_dir();

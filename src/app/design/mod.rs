@@ -1009,51 +1009,63 @@ fn rulers(ui: &Ui, area: Rect, draw: Rect, m: Mapping, design: &Design, t: &Toke
 fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, tool: draw::Tool, commands: &mut Commands) {
     ui.painter().rect_filled(rail, 0.0, t.surface);
     ui.painter().vline(rail.right() - 0.5, rail.y_range(), Stroke::new(1.0, t.divider));
-    ui.scope_builder(UiBuilder::new().max_rect(rail.shrink2(vec2(6.0, space::SM))), |ui| {
-        ui.vertical_centered(|ui| {
-            ui.spacing_mut().item_spacing.y = space::XS;
-            draw::rail_buttons(ui, tool, commands);
-            ui.add_space(space::MD);
-            let tools = [
-                (Basic::Square, "square"),
-                (Basic::Circle, "circle"),
-                (Basic::Triangle, "triangle"),
-                (Basic::Star, "star"),
-                (Basic::Heart, "heart"),
-                (Basic::Line, "minus"),
-            ];
-            for (b, icon) in tools {
-                let tip = format!("Add a {}", b.label().to_lowercase());
-                if rail_button(ui, icon, &tip, b.command(), false) {
-                    commands.push(b.command().into());
-                }
-            }
-            if rail_button(ui, "type", "Add text", "design.add_text", false) {
-                commands.push("design.add_text".into());
-            }
-            library::rail_button(ui, t, commands);
-            let more = [
-                ("package", "Templates: boxes, envelopes, cards, tags and cake toppers", "design.templates"),
-                ("file-up", "Import an SVG, DXF or picture", "design.import"),
-                ("file-output", "Export the design as SVG, DXF, PDF or PNG", "file.export_design"),
-            ];
-            for (icon, tip, command) in more {
-                if rail_button(ui, icon, tip, command, false) {
-                    commands.push(command.into());
-                }
-            }
-            ui.add_space(space::MD);
-            let view = [
-                ("zoom-in", "Zoom in", "view.zoom_in"),
-                ("zoom-out", "Zoom out", "view.zoom_out"),
-                ("maximize", "Fit the mat in the window", "view.fit"),
-            ];
-            for (icon, tip, command) in view {
-                if rail_button(ui, icon, tip, command, false) {
-                    commands.push(command.into());
-                }
-            }
+    // Scrolled when the window is short or the text large, with room round each button for
+    // the focus ring.
+    ui.scope_builder(UiBuilder::new().max_rect(rail.shrink2(vec2(1.0, 1.0))), |ui| {
+        let bar = egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
+        egui::ScrollArea::vertical().id_salt("rail").scroll_bar_visibility(bar).auto_shrink([false, false]).show(ui, |ui| {
+            rail_contents(ui, t, tool, commands);
         });
+    });
+}
+
+/// The rail's buttons, from the top.
+fn rail_contents(ui: &mut Ui, t: &Tokens, tool: draw::Tool, commands: &mut Commands) {
+    ui.add_space(space::SM - 1.0);
+    ui.vertical_centered(|ui| {
+        ui.spacing_mut().item_spacing.y = space::XS;
+        draw::rail_buttons(ui, tool, commands);
+        ui.add_space(space::MD);
+        let tools = [
+            (Basic::Square, "square"),
+            (Basic::Circle, "circle"),
+            (Basic::Triangle, "triangle"),
+            (Basic::Star, "star"),
+            (Basic::Heart, "heart"),
+            (Basic::Line, "minus"),
+        ];
+        for (b, icon) in tools {
+            let tip = format!("Add a {}", b.label().to_lowercase());
+            if rail_button(ui, icon, &tip, b.command(), false) {
+                commands.push(b.command().into());
+            }
+        }
+        if rail_button(ui, "type", "Add text", "design.add_text", false) {
+            commands.push("design.add_text".into());
+        }
+        library::rail_button(ui, t, commands);
+        let more = [
+            ("package", "Templates: boxes, envelopes, cards, tags and cake toppers", "design.templates"),
+            ("file-up", "Import an SVG, DXF or picture", "design.import"),
+            ("file-output", "Export the design as SVG, DXF, PDF or PNG", "file.export_design"),
+        ];
+        for (icon, tip, command) in more {
+            if rail_button(ui, icon, tip, command, false) {
+                commands.push(command.into());
+            }
+        }
+        ui.add_space(space::MD);
+        let view = [
+            ("zoom-in", "Zoom in", "view.zoom_in"),
+            ("zoom-out", "Zoom out", "view.zoom_out"),
+            ("maximize", "Fit the mat in the window", "view.fit"),
+        ];
+        for (icon, tip, command) in view {
+            if rail_button(ui, icon, tip, command, false) {
+                commands.push(command.into());
+            }
+        }
+        ui.add_space(space::SM);
     });
 }
 
