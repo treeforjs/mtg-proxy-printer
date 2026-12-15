@@ -2,12 +2,13 @@
 //! saving them, drawing each view, laying out sheets, making the PDF and the cuts, and the
 //! undo history. Nothing comes from the network: the card images are made up, at the size of
 //! Scryfall's PNGs. Run it in release, with the image cache somewhere of its own, so it
-//! leaves yours alone (it reads your settings, but never saves them):
+//! leaves yours alone, and the settings too, so it times the app as it starts out (it reads
+//! settings, but never saves them):
 //!
 //! ```sh
-//! B=/tmp/magiccraft-speed; mkdir -p $B
-//! XDG_CACHE_HOME=$B/cache MTGPP_SPEED_DIR=$B/files \
-//!   cargo test --release --lib speed -- --ignored --nocapture --test-threads 1
+//! B=/tmp/magiccraft-speed; mkdir -p $B/config
+//! XDG_CONFIG_HOME=$B/config XDG_CACHE_HOME=$B/cache MTGPP_SPEED_DIR=$B/files \
+//!   cargo test --release --lib speed -- --ignored --nocapture
 //! ```
 //!
 //! The card images are made once and kept in `MTGPP_SPEED_DIR`; the prepared print images go
@@ -204,9 +205,12 @@ fn frame(ctx: &egui::Context, app: &mut App, time: &mut f64, events: Vec<egui::E
     *time += 1.0 / 60.0;
     let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)), time: Some(*time), events, ..Default::default() };
     let start = Instant::now();
-    let out = ctx.run_ui(input, |ui| app.draw(ui));
-    let _ = ctx.tessellate(out.shapes, out.pixels_per_point);
-    start.elapsed()
+    let egui::FullOutput { shapes, pixels_per_point, mut textures_delta, .. } = ctx.run_ui(input, |ui| app.draw(ui));
+    let _ = ctx.tessellate(shapes, pixels_per_point);
+    let took = start.elapsed();
+    // Taken, as the window would upload them.
+    textures_delta.clear();
+    took
 }
 
 fn frames(ctx: &egui::Context, app: &mut App, time: &mut f64, n: usize, mut events: impl FnMut(usize) -> Vec<egui::Event>) -> Vec<Duration> {

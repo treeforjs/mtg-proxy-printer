@@ -1933,15 +1933,19 @@ design of 2,000 shapes, run the speed check. It times opening and saving them, d
 view, moving shapes, the PDF, the cuts and undo, and prints a table. It makes up its own card
 images, the size of Scryfall's, without the network, and keeps them in `MTGPP_SPEED_DIR` for
 the next run. Point `XDG_CACHE_HOME` somewhere of its own too, so it leaves your image cache
-alone:
+alone, and `XDG_CONFIG_HOME` at an empty folder, so it times the app as it starts out rather
+than with your settings (it reads settings but never saves them):
 
 ```sh
-mkdir -p /tmp/magiccraft-speed
-XDG_CACHE_HOME=/tmp/magiccraft-speed/cache MTGPP_SPEED_DIR=/tmp/magiccraft-speed/files \
+B=/tmp/magiccraft-speed; mkdir -p $B/config
+XDG_CONFIG_HOME=$B/config XDG_CACHE_HOME=$B/cache MTGPP_SPEED_DIR=$B/files \
   cargo test --release --lib speed -- --ignored --nocapture
 ```
 
-`MTGPP_SPEED_ONLY=cards` or `MTGPP_SPEED_ONLY=design` times just those.
+`MTGPP_SPEED_ONLY=cards` or `MTGPP_SPEED_ONLY=design` times just those. Each time is the
+middle of several runs, with the longest after it; run it twice and compare, as a busy
+machine slows some runs. To see where the time goes, a profiler can run the test binary that
+`cargo test --release` names, with the same arguments after it.
 
 To make a release: set the version in `Cargo.toml`, put the date in that version's
 heading in `CHANGELOG.md`, commit, and push a tag such as `v0.1.0`, or publish a
