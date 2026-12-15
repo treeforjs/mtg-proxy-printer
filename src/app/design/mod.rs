@@ -303,6 +303,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     }
 
     let Some(design) = doc.project.design.clone() else { return commands };
+    // The revision of the design as it is here: an edit below (a shape let go of, or nudged)
+    // moves the doc's on, and the shapes are drawn again as they are then, in the next frame.
+    let revision = doc.revision;
     doc.view.selection.retain(|id| design.get(*id).is_some_and(|s| !s.hidden));
     points::check(&mut doc.view, &design, cut_step);
     draw::check(&mut doc.view, cut_step);
@@ -352,7 +355,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
 
     // The shapes, drawn as pixels: as the drag would leave them while one is under way.
     let shown = doc.view.preview.clone().unwrap_or_else(|| design.clone());
-    shapes_texture(ui, doc, draw, &shown);
+    shapes_texture(ui, doc, draw, &shown, revision);
     if let Some((_, tex)) = &doc.view.texture {
         let tint = if cut_step { Color32::from_white_alpha(70) } else { Color32::WHITE };
         painter.image(tex.id(), draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), tint);
@@ -798,6 +801,30 @@ where
     v
 }
 
+/// A frame of `app`, and the pictures put in textures in it, whole.
+#[cfg(test)]
+fn frame_pictures(
+    ctx: &egui::Context,
+    app: &mut super::App,
+    size: Vec2,
+    time: &mut f64,
+    events: Vec<egui::Event>,
+) -> Vec<(egui::TextureId, egui::ColorImage)> {
+    *time += 0.05;
+    // Never write the settings of whoever runs the tests.
+    app.settings_changed_at = None;
+    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(*time), events, ..Default::default() };
+    let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+    app.settings_changed_at = None;
+    let set = std::mem::take(&mut out.textures_delta.set);
+    out.textures_delta.clear();
+    let whole = |d: egui::epaint::ImageDelta| match d.image {
+        egui::ImageData::Color(c) if d.pos.is_none() => Some((*c).clone()),
+        _ => None,
+    };
+    set.into_iter().flat_map(|(id, ds)| ds.into_iter().filter_map(whole).map(move |c| (id, c))).collect()
+}
+
 /// What [`memo`] keeps under `id`, and the key it was worked out for.
 #[cfg(test)]
 fn memo_kept<K, V>(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) -> Option<(K, std::sync::Arc<V>)>
@@ -808,13 +835,14 @@ where
     ctx.data(|d| d.get_temp::<(K, std::sync::Arc<V>)>(egui::Id::new(("design_memo", id))))
 }
 
-/// The shapes as pixels, drawn again only when they or the view change.
-fn shapes_texture(ui: &Ui, doc: &mut Doc, draw: Rect, shown: &Design) {
+/// The shapes as pixels, drawn again only when they or the view change. `revision`: the
+/// design's when `shown` was taken from it.
+fn shapes_texture(ui: &Ui, doc: &mut Doc, draw: Rect, shown: &Design, revision: u64) {
     let ppp = ui.ctx().pixels_per_point();
     let size = [(draw.width() * ppp).round().max(1.0) as usize, (draw.height() * ppp).round().max(1.0) as usize];
     let key = RenderKey {
         doc: doc.id,
-        revision: doc.revision,
+        revision,
         preview: doc.view.preview.as_ref().map(|_| doc.view.preview_generation),
         zoom: (doc.view.zoom * ppp).to_bits(),
         pan: [doc.view.pan.x.to_bits(), doc.view.pan.y.to_bits()],
@@ -1524,6 +1552,43 @@ mod tests {
         assert_eq!(app.doc().unwrap().view.selection, [ids[0]]);
         let rows = frame(&mut app, &mut time, Vec::new());
         assert_eq!(rows.iter().map(|r| r.2).collect::<Vec<_>>(), [false, false, false, false, true]);
+    }
+
+    /// The shapes as they are drawn after a drag and as they'd be drawn afresh.
+    #[test]
+    fn shapes_show_where_they_were_let_go() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["file.new_design", "design.add_square"]);
+        let shown = |app: &App| app.doc().unwrap().view.texture.as_ref().map(|(_, t)| t.id());
+        let mut last = None;
+        let mut frame = |app: &mut App, time: &mut f64, events| {
+            for (id, picture) in frame_pictures(&ctx, app, size, time, events) {
+                if Some(id) == shown(app) {
+                    last = Some(picture);
+                }
+            }
+            last.clone()
+        };
+        let s = design(&app).shapes[0].clone();
+        let from = app.doc().unwrap().view.screen((s.x, s.y));
+        let to = from + vec2(120.0, 60.0);
+        let press = |pos, pressed| egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut app, &mut time, vec![egui::Event::PointerMoved(from)]);
+        frame(&mut app, &mut time, vec![press(from, true)]);
+        for i in 1..=5 {
+            frame(&mut app, &mut time, vec![egui::Event::PointerMoved(from + (to - from) * (i as f32 / 5.0))]);
+        }
+        let dragged = frame(&mut app, &mut time, Vec::new()).unwrap();
+        frame(&mut app, &mut time, vec![press(to, false)]);
+        let after = frame(&mut app, &mut time, Vec::new()).unwrap();
+        assert_ne!((design(&app).shapes[0].x, design(&app).shapes[0].y), (s.x, s.y), "it moved");
+        // Drawn afresh.
+        app.doc_mut().unwrap().view.texture = None;
+        let afresh = frame_pictures(&ctx, &mut app, size, &mut time, Vec::new()).into_iter().find(|(id, _)| Some(*id) == shown(&app)).unwrap().1;
+        assert!(after == afresh, "the shape is drawn where it was let go");
+        assert!(after == dragged, "as it was while dragged");
     }
 
     #[test]

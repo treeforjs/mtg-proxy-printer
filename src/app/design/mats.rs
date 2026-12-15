@@ -344,7 +344,7 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     let moved_bits = moved.map(|(dx, dy)| [dx.to_bits(), dy.to_bits()]);
     let key = RenderKey {
         doc: doc.id,
-        revision: doc.revision,
+        revision,
         mat: k,
         moved: moved_bits,
         zoom: m.zoom.to_bits(),
@@ -811,6 +811,47 @@ mod tests {
         assert_eq!(app.doc().unwrap().mat_to_cut(), (0, 2));
         assert_eq!(app.doc().unwrap().mat_plans(), laid_out(&app));
         frame(&ctx, &mut app, &mut time, Vec::new());
+    }
+
+    /// The pieces as they are drawn after one is put down and as they'd be drawn afresh.
+    #[test]
+    fn pieces_show_where_they_were_put_down() {
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let (mut app, ids) = two_colours(&ctx, &mut time);
+        let size = vec2(1280.0, 800.0);
+        let shown = |app: &App| app.doc().unwrap().view.mats.texture.as_ref().map(|(_, t)| t.id());
+        let mut last = None;
+        let mut frame = |app: &mut App, time: &mut f64, events| {
+            for (id, picture) in super::super::frame_pictures(&ctx, app, size, time, events) {
+                if Some(id) == shown(app) {
+                    last = Some(picture);
+                }
+            }
+            last.clone()
+        };
+        let x = |app: &App| {
+            let plans = app.doc().unwrap().mat_plans();
+            let (m, i) = mats::find(&plans, ids[0]).unwrap();
+            plans[m].pieces[i].x
+        };
+        let was = x(&app);
+        let from = middle(&app, ids[0]);
+        let to = from + vec2(30.0, 100.0) * app.doc().unwrap().view.mats.shown.unwrap().zoom;
+        let press = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(&mut app, &mut time, vec![Event::PointerMoved(from)]);
+        frame(&mut app, &mut time, vec![press(from, true)]);
+        for i in 1..=5 {
+            frame(&mut app, &mut time, vec![Event::PointerMoved(from + (to - from) * (i as f32 / 5.0))]);
+        }
+        frame(&mut app, &mut time, vec![press(to, false)]);
+        let after = frame(&mut app, &mut time, Vec::new()).unwrap();
+        assert!((x(&app) - was - 30.0).abs() < 0.5, "it moved");
+        // Drawn afresh.
+        app.doc_mut().unwrap().view.mats.texture = None;
+        let afresh =
+            super::super::frame_pictures(&ctx, &mut app, size, &mut time, Vec::new()).into_iter().find(|(id, _)| Some(*id) == shown(&app)).unwrap().1;
+        assert!(after == afresh, "the piece is drawn where it was put down");
     }
 
     #[test]
