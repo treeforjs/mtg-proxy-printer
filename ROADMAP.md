@@ -42,6 +42,16 @@ Ticked off as each one is done:
 - [x] Jigsaw puzzles from a picture
 - [x] QR codes and barcodes
 - [x] Monograms
+- [ ] Scan to cut: a drawing scanned on the printer's scanner, traced into a design
+- [ ] PDF, EPS and AI import
+- [ ] Paper dice: d4 to d20 nets with glue tabs and printed numbers
+- [ ] Cones and cylinders unrolled: lampshades, party hats and cup sleeves
+- [ ] Pop-up cards: V-folds, parallel folds and a pop-up from a picture
+- [ ] Shadow boxes: a picture in stacked layers of card, with spacer frames
+- [ ] Papercraft from 3D models: an OBJ or STL unfolded into nets with numbered tabs
+- [ ] Sewing and quilting: pattern pieces with seam allowance and notches
+- [ ] A photo drawn with the pen: hatching, stippling or one continuous line
+- [ ] A spin-down life counter: a printed dial on two discs joined with a brad
 
 ### Tools and line types
 
@@ -74,6 +84,8 @@ Ticked off as each one is done:
 - [x] Cutting from the roll, without a mat
 - [x] Weeding lines and boxes
 - [x] Registration marks for layered vinyl, so each colour lines up on the one below
+- [ ] Material stock: what's left of each roll or pack, taken off after each cut
+- [ ] Cut history: past jobs and their settings, to cut one again or note how it went
 
 ## 0.4.0: tried on real hardware
 
@@ -88,18 +100,18 @@ After the first runs on a Silhouette Cameo 5 and an Epson ET-2980, going through
 
 ## 0.5.0: publishing
 
-- Signed releases, checked by the in-app updater, so a download is known to come from
-  this project and not only to have arrived whole.
-- On Flathub, built from source.
-- `magiccraft` and `magiccraft-bin` on the AUR, updated with each release.
-- An easier way to install the cutter's udev rule alongside the Flatpak.
+- [ ] Signed releases, checked by the in-app updater, so a download is known to come from
+      this project and not only to have arrived whole.
+- [ ] On Flathub, built from source.
+- [ ] `magiccraft` and `magiccraft-bin` on the AUR, updated with each release.
+- [ ] An easier way to install the cutter's udev rule alongside the Flatpak.
 
 ## 0.6.0: ready for 1.0
 
 - [x] The project file format settled.
-- Large decks and cubes stay quick.
-- Keyboard use and accessibility throughout.
-- Other Silhouette cutters (Portrait, Cameo 4) where they work the same way.
+- [ ] Large decks and cubes stay quick.
+- [ ] Keyboard use and accessibility throughout.
+- [ ] Other Silhouette cutters (Portrait, Cameo 4) where they work the same way.
 
 ## 1.0.0
 
