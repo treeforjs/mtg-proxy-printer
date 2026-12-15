@@ -637,21 +637,22 @@ impl Project {
                 }
             }
         }
+        // Several at once: decoding, resizing and compressing each takes a while.
+        let ready = images::in_parallel(
+            self.cards.len(),
+            |i| {
+                let c = self.cards.get(i).filter(|_| needed.get(i).copied().unwrap_or(false))?;
+                images::prepare_file(&c.image, layout.card.width, layout.card.height, layout.bleed, opts.color).ok()
+            },
+            |i| progress(i, self.cards.len()),
+        );
         let mut prepared: Vec<PreparedImage> = Vec::new();
         let mut index_of: Vec<Option<usize>> = Vec::with_capacity(self.cards.len());
-        for (i, c) in self.cards.iter().enumerate() {
-            progress(i, self.cards.len());
-            if !needed.get(i).copied().unwrap_or(false) {
-                index_of.push(None);
-                continue;
-            }
-            match images::prepare_file(&c.image, layout.card.width, layout.card.height, layout.bleed, opts.color) {
-                Ok(img) => {
-                    prepared.push(img);
-                    index_of.push(Some(prepared.len() - 1));
-                }
-                Err(_) => index_of.push(None),
-            }
+        for img in ready {
+            index_of.push(img.map(|img| {
+                prepared.push(img);
+                prepared.len() - 1
+            }));
         }
         let card_back = match card_back {
             Some(image) if backs_wanted => {
@@ -710,12 +711,15 @@ impl Project {
         let layout = self.layout()?;
         let card = self.cards.get(entry).ok_or_else(|| ProjectError("Choose a card for the colour test first.".into()))?;
         let variants = color_variants(base, layout.cols, layout.per_page());
+        let ready = images::in_parallel(
+            variants.len(),
+            |i| images::prepare_file(&card.image, layout.card.width, layout.card.height, layout.bleed, variants.get(i).copied().unwrap_or(base)),
+            |i| progress(i, variants.len()),
+        );
         let mut prepared = Vec::new();
         let mut sheet = Vec::new();
-        for (i, v) in variants.iter().enumerate() {
-            progress(i, variants.len());
-            let img = images::prepare_file(&card.image, layout.card.width, layout.card.height, layout.bleed, *v)
-                .map_err(|e| ProjectError(format!("Couldn't use the image of {}: {}", card.name, e.0)))?;
+        for (i, (v, img)) in variants.iter().zip(ready).enumerate() {
+            let img = img.map_err(|e| ProjectError(format!("Couldn't use the image of {}: {}", card.name, e.0)))?;
             prepared.push(img);
             sheet.push(SlotFill::Labelled(
                 prepared.len() - 1,
@@ -963,6 +967,38 @@ mod tests {
         assert!(check_sheets(&(0..2), 1).unwrap_err().0.contains("only 1 sheet"));
         assert_eq!(sheets_label(&(8..15)), "sheets 9 to 15");
         assert_eq!(sheets_label(&(2..3)), "sheet 3");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn many_cards_print_in_their_places() {
+        let dir = std::env::temp_dir().join(format!("mtgpp-many-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Project::default();
+        for i in 0..30u8 {
+            let path = dir.join(format!("{i}.png"));
+            // Two have no image: they print as placeholders.
+            if i != 5 && i != 17 {
+                image::RgbaImage::from_pixel(63, 88, image::Rgba([i * 8, 255 - i * 8, 90, 255])).save(&path).unwrap();
+            }
+            p.cards.push(CardEntry::from_image(&path));
+        }
+        let layout = p.layout().unwrap();
+        let mut said = Vec::new();
+        let pdf = p.sheets_pdf("Deck", &SheetsOptions::default(), |done, of| said.push((done, of))).unwrap();
+        assert_eq!(said, (0..=30).map(|done| (done, 30)).collect::<Vec<_>>(), "progress card by card");
+        // Each card's image, prepared on its own, is in the PDF once and in the order of the cards.
+        let mut at = 0;
+        for (i, c) in p.cards.iter().enumerate() {
+            let Ok(img) = images::prepare_file(&c.image, layout.card.width, layout.card.height, layout.bleed, ColorAdjust::default()) else {
+                assert!(i == 5 || i == 17);
+                continue;
+            };
+            let found = pdf[at..].windows(img.jpeg.len()).position(|w| w == img.jpeg.as_slice());
+            assert!(found.is_some(), "card {i} in its place");
+            at += found.unwrap_or(0) + img.jpeg.len();
+        }
+        assert_eq!(String::from_utf8_lossy(&pdf).matches("/Subtype /Image").count(), 28);
         let _ = std::fs::remove_dir_all(dir);
     }
 

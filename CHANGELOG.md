@@ -453,6 +453,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - **Selecting and moving many shapes** is four times as quick: with all 2,000 shapes of a
   busy design selected, a frame takes 25 ms rather than 96, and dragging them 30 ms
   rather than 99.
+- **The PDF of a big deck** is made seven times as quickly: card images are prepared for
+  printing several at once. Twelve sheets of a 540-card cube take 0.2 s rather than 1.5
+  the first time, and 19 ms rather than 57 once the images are prepared.
 
 ### Cards
 

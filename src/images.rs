@@ -464,9 +464,59 @@ pub fn prepare_file(path: &Path, card_w: f64, card_h: f64, bleed_mm: f64, color:
         if let Some(dir) = c.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(&c, &jpeg);
+        // Written whole under a name of its own, then renamed: the same image may be read from
+        // the cache meanwhile, by another export or another thread of this one.
+        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let part = c.with_extension(format!("{}-{n}.part", std::process::id()));
+        if std::fs::write(&part, &jpeg).is_err() || std::fs::rename(&part, &c).is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
     }
     Ok(PreparedImage { jpeg, width: img.width(), height: img.height() })
+}
+
+/// At most this many images are prepared at once: each holds a decoded image or two.
+const PREPARE_THREADS: usize = 8;
+
+/// `work(i)` for each `i` below `n`, several at once, the results in order. `ready(k)` is
+/// called on this thread once the first `k` are done, for each `k` from 0 to `n - 1` in turn,
+/// as a loop doing one at a time would before starting each.
+pub fn in_parallel<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync, mut ready: impl FnMut(usize)) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get).clamp(1, PREPARE_THREADS).min(n.max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut done: Vec<Option<T>> = std::iter::repeat_with(|| None).take(n).collect();
+    std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..threads {
+            let (tx, next, work) = (tx.clone(), &next, &work);
+            s.spawn(move || {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= n || tx.send((i, work(i))).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        let mut k = 0;
+        if n > 0 {
+            ready(0);
+        }
+        for (i, t) in rx {
+            if let Some(slot) = done.get_mut(i) {
+                *slot = Some(t);
+            }
+            while done.get(k).is_some_and(Option::is_some) {
+                k += 1;
+                if k < n {
+                    ready(k);
+                }
+            }
+        }
+    });
+    done.into_iter().flatten().collect()
 }
 
 /// A small RGBA copy for on-screen previews.
@@ -576,6 +626,29 @@ mod tests {
             ColorAdjust { brightness: 50, contrast: -50, saturation: 3, ..Default::default() }
         );
         assert_eq!(ColorAdjust { brightness: 10, saturation: -5, ..Default::default() }.describe(), "brightness +10, saturation -5");
+    }
+
+    #[test]
+    fn work_done_several_at_once_comes_back_in_order() {
+        for n in [0, 1, 2, 7, 40] {
+            let finished: Vec<std::sync::atomic::AtomicBool> = (0..n).map(|_| std::sync::atomic::AtomicBool::new(false)).collect();
+            let mut readied = Vec::new();
+            let out = in_parallel(
+                n,
+                |i| {
+                    // Later ones are quicker, so they finish out of order.
+                    std::thread::sleep(std::time::Duration::from_micros(((n - i) % 5 * 300) as u64));
+                    finished[i].store(true, std::sync::atomic::Ordering::SeqCst);
+                    i * i
+                },
+                |k| {
+                    assert!(finished[..k].iter().all(|f| f.load(std::sync::atomic::Ordering::SeqCst)), "{k} ready before the ones before it");
+                    readied.push(k);
+                },
+            );
+            assert_eq!(out, (0..n).map(|i| i * i).collect::<Vec<_>>());
+            assert_eq!(readied, (0..n).collect::<Vec<_>>(), "as a loop doing one at a time would say");
+        }
     }
 
     #[test]
