@@ -798,6 +798,16 @@ where
     v
 }
 
+/// What [`memo`] keeps under `id`, and the key it was worked out for.
+#[cfg(test)]
+fn memo_kept<K, V>(ctx: &egui::Context, id: impl std::hash::Hash + std::fmt::Debug) -> Option<(K, std::sync::Arc<V>)>
+where
+    K: Clone + Send + Sync + 'static,
+    V: Send + Sync + 'static,
+{
+    ctx.data(|d| d.get_temp::<(K, std::sync::Arc<V>)>(egui::Id::new(("design_memo", id))))
+}
+
 /// The shapes as pixels, drawn again only when they or the view change.
 fn shapes_texture(ui: &Ui, doc: &mut Doc, draw: Rect, shown: &Design) {
     let ppp = ui.ctx().pixels_per_point();
@@ -1441,6 +1451,79 @@ mod tests {
         let shapes = clip_shapes(&text).unwrap();
         assert_eq!(shapes[0].kind, d.get(id).unwrap().kind);
         assert!(clip_shapes("hello").is_none() && clip_text(&d, &[]).is_none());
+    }
+
+    /// Every piece of text drawn, where it is and its colour.
+    fn texts(out: &egui::FullOutput) -> Vec<(String, Pos2, Color32)> {
+        fn walk(shape: &egui::Shape, found: &mut Vec<(String, Pos2, Color32)>) {
+            match shape {
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, found)),
+                egui::Shape::Text(t) => {
+                    let colour = t.galley.job.sections.first().map_or(t.fallback_color, |s| s.format.color);
+                    found.push((t.galley.job.text.clone(), t.pos, colour));
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        out.shapes.iter().for_each(|c| walk(&c.shape, &mut found));
+        found
+    }
+
+    #[test]
+    fn the_layers_list_shows_and_changes_the_selection() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        // Tall enough for the whole inspector.
+        let (size, mut time) = (vec2(1280.0, 2000.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["file.new_design"]);
+        run(&ctx, &mut app, size, &mut time, &["design.add_square"; 4]);
+        let ids: Vec<u64> = design(&app).shapes.iter().map(|s| s.id).collect();
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| {
+                d.group(&ids[2..]);
+            });
+            d.view.selection.clear();
+        }
+        let accent = craft_ui::style::tokens(&ctx).accent_text;
+        let frame = |app: &mut App, time: &mut f64, events: Vec<egui::Event>| {
+            *time += 0.05;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(*time), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+            out.textures_delta.clear();
+            // The layers' names, under the section's heading, top to bottom, and whether each is
+            // shown selected.
+            let texts = texts(&out);
+            let heading = texts.iter().find(|(text, p, _)| text == "Layers" && p.x > size.x / 2.0).map(|r| r.1.y).unwrap();
+            let mut rows: Vec<(String, Pos2, Color32)> =
+                texts.into_iter().filter(|(text, p, _)| p.y > heading && (text.starts_with("Square") || text == "Group")).collect();
+            rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+            rows.into_iter().map(|(text, p, c)| (text, p, c == accent)).collect::<Vec<_>>()
+        };
+        let rows = frame(&mut app, &mut time, Vec::new());
+        let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(names, ["Group", "Square 4", "Square 3", "Square 2", "Square"], "the topmost first");
+        assert!(rows.iter().all(|r| !r.2), "nothing selected");
+        let click = |at: Pos2| {
+            let press = |pressed| egui::Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+            [vec![egui::Event::PointerMoved(at), press(true)], vec![press(false)]]
+        };
+        let at = |rows: &[(String, Pos2, bool)], name: &str| rows.iter().find(|r| r.0 == name).map(|r| r.1 + vec2(4.0, 6.0)).unwrap();
+        // The group's row selects both of its shapes, shown on their rows under it at once.
+        let [down, up] = click(at(&rows, "Group"));
+        frame(&mut app, &mut time, down);
+        let rows = frame(&mut app, &mut time, up);
+        assert_eq!(rows.iter().map(|r| r.2).collect::<Vec<_>>(), [false, true, true, false, false]);
+        assert_eq!(app.doc().unwrap().view.selection, [ids[3], ids[2]], "as they are listed");
+        let rows = frame(&mut app, &mut time, Vec::new());
+        assert_eq!(rows.iter().map(|r| r.2).collect::<Vec<_>>(), [true, true, true, false, false]);
+        // A shape's row selects it alone.
+        let [down, up] = click(at(&rows, "Square"));
+        frame(&mut app, &mut time, down);
+        frame(&mut app, &mut time, up);
+        assert_eq!(app.doc().unwrap().view.selection, [ids[0]]);
+        let rows = frame(&mut app, &mut time, Vec::new());
+        assert_eq!(rows.iter().map(|r| r.2).collect::<Vec<_>>(), [false, false, false, false, true]);
     }
 
     #[test]

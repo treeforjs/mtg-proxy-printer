@@ -396,7 +396,9 @@ impl App {
 }
 
 /// Nesting: the spacing and turns to keep to, how much material is in use, and the button.
-pub fn nest_section(ui: &mut Ui, doc: &mut Doc, design: &Design, nesting: bool, now: f64, t: &Tokens, pending: &mut Vec<String>) {
+/// `revision`: the design's, as `design` is (an edit earlier in the frame moves the doc's on).
+#[allow(clippy::too_many_arguments)]
+pub fn nest_section(ui: &mut Ui, doc: &mut Doc, design: &Design, revision: u64, nesting: bool, now: f64, t: &Tokens, pending: &mut Vec<String>) {
     craft_ui::section(ui, "design_nest", "Nesting", true, |ui| {
         note(ui, "Fit shapes close together to use as little material as possible. Groups move as one, and locked shapes stay put.", t);
         ui.add_space(space::XS);
@@ -414,7 +416,7 @@ pub fn nest_section(ui: &mut Ui, doc: &mut Doc, design: &Design, nesting: bool, 
         });
         if crate::design::pages::count(design) > 1 {
             note(ui, "Each page's shapes are nested on their own page.", t);
-        } else if let Some(u) = nest::used(design) {
+        } else if let Some(u) = *super::memo(ui, ("nest_used", doc.id), revision, || nest::used(design)) {
             note(ui, &format!("In use: {}.", material_text(design, u)), t);
         }
         let label = if nesting {

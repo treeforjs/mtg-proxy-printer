@@ -450,6 +450,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - **A mat for each colour** is laid out four times as quickly, and once pieces have been
   moved by hand, the next layout, which starts from theirs, takes 8 ms for 2,000 shapes
   rather than 650.
+- **Selecting and moving many shapes** is four times as quick: with all 2,000 shapes of a
+  busy design selected, a frame takes 25 ms rather than 96, and dragging them 30 ms
+  rather than 99.
 
 ### Cards
 

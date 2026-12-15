@@ -55,6 +55,8 @@ pub mod trace;
 pub mod warp;
 pub mod weed;
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 use crate::cutter::gpgl::Mat;
@@ -567,6 +569,26 @@ pub const MATERIAL_SIZES: [(&str, f64, f64); 6] = [
     ("6 × 12 in", 152.4, 304.8),
 ];
 
+/// Shape ids to ask about: a list for a few, looked up rather than searched for when there are
+/// many, as when everything is selected in a design of thousands of shapes.
+enum IdSet<'a> {
+    Few(&'a [u64]),
+    Many(HashSet<u64>),
+}
+
+impl<'a> IdSet<'a> {
+    fn new(ids: &'a [u64]) -> Self {
+        if ids.len() <= 16 { IdSet::Few(ids) } else { IdSet::Many(ids.iter().copied().collect()) }
+    }
+
+    fn contains(&self, id: &u64) -> bool {
+        match self {
+            IdSet::Few(ids) => ids.contains(id),
+            IdSet::Many(ids) => ids.contains(id),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Design {
@@ -705,20 +727,39 @@ impl Design {
 
     /// The ids with every shape grouped with them, in drawing order.
     pub fn with_groups(&self, ids: &[u64]) -> Vec<u64> {
-        let groups: Vec<u64> = ids.iter().filter_map(|&id| self.get(id)?.group).collect();
-        self.shapes.iter().filter(|s| ids.contains(&s.id) || s.group.is_some_and(|g| groups.contains(&g))).map(|s| s.id).collect()
+        // Looked up rather than searched for: with everything selected, there are thousands.
+        let wanted = IdSet::new(ids);
+        // The group of each id's shape: the first with the id, the one `get` finds.
+        let mut group_of: HashMap<u64, Option<u64>> = HashMap::new();
+        for s in self.shapes.iter().filter(|s| wanted.contains(&s.id)) {
+            group_of.entry(s.id).or_insert(s.group);
+        }
+        let groups: Vec<u64> = group_of.into_values().flatten().collect();
+        let groups = IdSet::new(&groups);
+        self.shapes.iter().filter(|s| wanted.contains(&s.id) || s.group.is_some_and(|g| groups.contains(&g))).map(|s| s.id).collect()
     }
 
     /// The shapes as things that move on their own: each group, and each shape outside one.
     pub fn units(&self, ids: &[u64]) -> Vec<Vec<u64>> {
+        let wanted = IdSet::new(ids);
+        // Each group's shapes in drawing order, found the first time a group is wanted.
+        let mut members: Option<HashMap<u64, Vec<u64>>> = None;
         let mut out: Vec<Vec<u64>> = Vec::new();
-        let mut seen_groups = Vec::new();
-        for s in self.shapes.iter().filter(|s| ids.contains(&s.id)) {
+        let mut seen_groups = HashSet::new();
+        for s in self.shapes.iter().filter(|s| wanted.contains(&s.id)) {
             match s.group {
-                Some(g) if seen_groups.contains(&g) => {}
+                Some(g) if !seen_groups.insert(g) => {}
                 Some(g) => {
-                    seen_groups.push(g);
-                    out.push(self.shapes.iter().filter(|o| o.group == Some(g)).map(|o| o.id).collect());
+                    let members = members.get_or_insert_with(|| {
+                        let mut m: HashMap<u64, Vec<u64>> = HashMap::new();
+                        for o in &self.shapes {
+                            if let Some(g) = o.group {
+                                m.entry(g).or_default().push(o.id);
+                            }
+                        }
+                        m
+                    });
+                    out.push(members.get(&g).cloned().unwrap_or_default());
                 }
                 None => out.push(vec![s.id]),
             }
@@ -728,7 +769,8 @@ impl Design {
 
     /// The box around the shapes.
     pub fn bounds(&self, ids: &[u64]) -> Option<Bounds> {
-        geom::union_all(self.shapes.iter().filter(|s| ids.contains(&s.id)).filter_map(Shape::bounds))
+        let wanted = IdSet::new(ids);
+        geom::union_all(self.shapes.iter().filter(|s| wanted.contains(&s.id)).filter_map(Shape::bounds))
     }
 
     /// The topmost shape shown at the point, if it isn't locked.
@@ -742,7 +784,8 @@ impl Design {
     }
 
     pub fn move_by(&mut self, ids: &[u64], dx: f64, dy: f64) {
-        for s in self.shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
+        let wanted = IdSet::new(ids);
+        for s in self.shapes.iter_mut().filter(|s| wanted.contains(&s.id)) {
             s.x += dx;
             s.y += dy;
         }
@@ -1183,6 +1226,66 @@ mod tests {
         d.ungroup(&[a]);
         assert!(d.get(a).unwrap().group.is_none() && d.get(c).unwrap().group.is_none());
         assert!(d.group(&[a]).is_none(), "one shape is no group");
+    }
+
+    #[test]
+    fn many_shapes_are_found_as_a_few_are() {
+        // Each id searched for in the list, as it was first written.
+        let with_groups = |d: &Design, ids: &[u64]| {
+            let groups: Vec<u64> = ids.iter().filter_map(|&id| d.get(id)?.group).collect();
+            d.shapes.iter().filter(|s| ids.contains(&s.id) || s.group.is_some_and(|g| groups.contains(&g))).map(|s| s.id).collect::<Vec<u64>>()
+        };
+        let units = |d: &Design, ids: &[u64]| {
+            let mut out: Vec<Vec<u64>> = Vec::new();
+            let mut seen_groups = Vec::new();
+            for s in d.shapes.iter().filter(|s| ids.contains(&s.id)) {
+                match s.group {
+                    Some(g) if seen_groups.contains(&g) => {}
+                    Some(g) => {
+                        seen_groups.push(g);
+                        out.push(d.shapes.iter().filter(|o| o.group == Some(g)).map(|o| o.id).collect());
+                    }
+                    None => out.push(vec![s.id]),
+                }
+            }
+            out
+        };
+        let bounds = |d: &Design, ids: &[u64]| geom::union_all(d.shapes.iter().filter(|s| ids.contains(&s.id)).filter_map(Shape::bounds));
+        let mut d = Design::default();
+        for i in 0..300 {
+            let id = square(&mut d, f64::from(i % 20) * 12.0, f64::from(i / 20) * 12.0, 8.0);
+            // A group of three in every ten, and a pair.
+            if i % 10 == 9 {
+                d.group(&[id - 2, id - 1, id]);
+            } else if i % 10 == 5 {
+                d.group(&[id - 1, id]);
+            }
+        }
+        assert!(d.shapes.iter().filter(|s| s.group.is_some()).count() > 50);
+        // A shape with another's id, as a file edited by hand might have: the first is the one found.
+        let mut twin = d.shapes[40].clone();
+        twin.group = None;
+        d.shapes.push(twin);
+        let all: Vec<u64> = d.shapes.iter().map(|s| s.id).collect();
+        let picks: Vec<Vec<u64>> = vec![
+            vec![],
+            vec![all[3]],
+            vec![all[9], all[9], 99_999],
+            all.iter().copied().step_by(7).collect(),
+            all.iter().copied().step_by(2).chain([99_999, all[5]]).collect(),
+            all.clone(),
+        ];
+        for ids in &picks {
+            assert_eq!(d.with_groups(ids), with_groups(&d, ids), "{} ids", ids.len());
+            assert_eq!(d.units(ids), units(&d, ids), "{} ids", ids.len());
+            assert_eq!(d.bounds(ids), bounds(&d, ids), "{} ids", ids.len());
+            let (mut moved, mut one_by_one) = (d.clone(), d.clone());
+            moved.move_by(ids, 3.0, -2.0);
+            for s in one_by_one.shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
+                (s.x, s.y) = (s.x + 3.0, s.y - 2.0);
+            }
+            assert_eq!(moved, one_by_one, "{} ids", ids.len());
+        }
     }
 
     #[test]

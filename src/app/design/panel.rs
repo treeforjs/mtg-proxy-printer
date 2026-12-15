@@ -1,6 +1,8 @@
 //! The design's inspector (where the selection is, its size, turn and colour, lining shapes
 //! up, the layers and the mat) and the commands that change a design.
 
+use std::collections::{HashMap, HashSet};
+
 use egui::{Align2, Color32, Rect, RichText, Sense, Stroke, Ui, vec2};
 
 use craft_ui::tokens::{space, type_size};
@@ -101,21 +103,20 @@ impl App {
         let doc = self.doc().filter(|d| d.project.is_design());
         let design = doc.and_then(Doc::design);
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
-        let units = design.map_or(0, |d| d.units(sel).len());
         Some(match id {
             "file.new_design" | "design.import" | "design.open_model" | "design.scan_drawing" | "design.shapes" | "design.templates" => true,
             "file.export_design" => super::export::can_export(doc),
             "edit.delete" if doc.is_none() => return None,
             "edit.delete" => !sel.is_empty(),
             "edit.select_all" => design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked)),
-            "design.group" => units >= 2,
+            "design.group" => design.is_some_and(|d| d.units(sel).len() >= 2),
             "design.ungroup" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(|s| s.group.is_some()))),
             "design.attach" => design.is_some_and(|d| d.by_colour && d.can_attach(sel)),
             "design.detach" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(|s| s.attach.is_some()))),
             "design.text_to_letters" | "design.text_to_shape" => {
                 design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(|s| matches!(s.kind, Kind::Text(_)))))
             }
-            "design.distribute_across" | "design.distribute_down" => units >= 3,
+            "design.distribute_across" | "design.distribute_down" => design.is_some_and(|d| d.units(sel).len() >= 3),
             "design.nest" => {
                 !self.jobs.is_running(super::layout::NEST_JOB) && design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked))
             }
@@ -476,6 +477,7 @@ impl App {
         let pen_speed = self.settings.cut.tools.pen_speed;
         let Some(doc) = self.docs.get_mut(self.active) else { return };
         let Some(design) = doc.project.design.clone() else { return };
+        let revision = doc.revision;
         let sel = doc.view.selection.clone();
         ui.horizontal(|ui| {
             craft_ui::panel_header(ui, "Design");
@@ -498,7 +500,7 @@ impl App {
         }
         super::templates::section(ui, doc, &design, now, t, &mut self.pending);
         if !design.shapes.is_empty() {
-            super::layout::nest_section(ui, doc, &design, nesting, now, t, &mut self.pending);
+            super::layout::nest_section(ui, doc, &design, revision, nesting, now, t, &mut self.pending);
         }
         layers_section(ui, doc, &design, now, t);
         mat_section(ui, doc, &design, now, t);
@@ -869,23 +871,32 @@ fn layers_section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tok
             return;
         }
         let shift = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-        let mut seen_groups = Vec::new();
+        // Looked up rather than searched for on each row: a design can have thousands of
+        // shapes, all of them selected.
+        let mut chosen: HashSet<u64> = doc.view.selection.iter().copied().collect();
+        let mut groups: HashMap<u64, Vec<&Shape>> = HashMap::new();
+        for s in design.shapes.iter().rev() {
+            if let Some(g) = s.group {
+                groups.entry(g).or_default().push(s);
+            }
+        }
+        let mut seen_groups = HashSet::new();
         for s in design.shapes.iter().rev() {
             match s.group {
-                Some(g) if seen_groups.contains(&g) => {}
+                Some(g) if !seen_groups.insert(g) => {}
                 Some(g) => {
-                    seen_groups.push(g);
-                    let members: Vec<&Shape> = design.shapes.iter().rev().filter(|o| o.group == Some(g)).collect();
+                    let members = groups.remove(&g).unwrap_or_default();
                     let ids: Vec<u64> = members.iter().map(|m| m.id).collect();
-                    let selected = ids.iter().all(|i| doc.view.selection.contains(i));
+                    let selected = ids.iter().all(|i| chosen.contains(i));
                     if layer_row(ui, None, "Group", 0.0, selected, t).clicked() {
                         select(doc, &ids, shift);
+                        chosen = doc.view.selection.iter().copied().collect();
                     }
                     for m in members {
-                        layer_shape(ui, doc, m, design, 16.0, shift, now, t);
+                        layer_shape(ui, doc, m, design, &mut chosen, 16.0, shift, now, t);
                     }
                 }
-                None => layer_shape(ui, doc, s, design, 0.0, shift, now, t),
+                None => layer_shape(ui, doc, s, design, &mut chosen, 0.0, shift, now, t),
             }
         }
     });
@@ -903,9 +914,10 @@ fn select(doc: &mut Doc, ids: &[u64], add: bool) {
     }
 }
 
+/// `chosen`: the selection, as a set, kept up to date with it.
 #[allow(clippy::too_many_arguments)]
-fn layer_shape(ui: &mut Ui, doc: &mut Doc, s: &Shape, design: &Design, indent: f32, shift: bool, now: f64, t: &Tokens) {
-    let selected = doc.view.selection.contains(&s.id);
+fn layer_shape(ui: &mut Ui, doc: &mut Doc, s: &Shape, design: &Design, chosen: &mut HashSet<u64>, indent: f32, shift: bool, now: f64, t: &Tokens) {
+    let selected = chosen.contains(&s.id);
     let id = s.id;
     ui.horizontal(|ui| {
         let resp = layer_row(ui, Some(s.colour), &s.name, indent, selected, t);
@@ -916,6 +928,7 @@ fn layer_shape(ui: &mut Ui, doc: &mut Doc, s: &Shape, design: &Design, indent: f
         let resp = if s.attach.is_some() { resp.on_hover_text("Attached: cut where it is on the mat") } else { resp };
         if resp.clicked() && !s.hidden && !s.locked {
             select(doc, &design.with_groups(&[id]), shift);
+            *chosen = doc.view.selection.iter().copied().collect();
         }
         let mut toggles = |ui: &mut Ui, icon: &str, tip: &str, on: bool, f: fn(&mut Shape)| {
             if craft_ui::icon_button(ui, icon, &Tip::new(tip), on).clicked() {

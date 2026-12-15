@@ -302,6 +302,8 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     let full = ui.max_rect();
     ui.painter().rect_filled(full, 0.0, t.bg);
     let Some(design) = doc.design().cloned() else { return };
+    // The revision of the design as it is here: a piece put down below changes it.
+    let revision = doc.revision;
     let plans = doc.mat_plans();
     doc.view.mats.current = doc.view.mats.current.min(plans.len().saturating_sub(1));
     let strip = Rect::from_min_max(full.min, pos2(full.left() + STRIP_W, full.bottom()));
@@ -339,19 +341,20 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     if let Some((dx, dy)) = moved {
         shown.move_by(&picked, dx, dy);
     }
+    let moved_bits = moved.map(|(dx, dy)| [dx.to_bits(), dy.to_bits()]);
     let key = RenderKey {
         doc: doc.id,
         revision: doc.revision,
         mat: k,
-        moved: moved.map(|(dx, dy)| [dx.to_bits(), dy.to_bits()]),
+        moved: moved_bits,
         zoom: m.zoom.to_bits(),
         origin: [m.origin.x.to_bits(), m.origin.y.to_bits()],
         size: [0, 0],
     };
-    if let Some(tex) = pieces_texture(ui, &mut doc.view.mats, key.clone(), draw, m, &shown) {
+    if let Some(tex) = pieces_texture(ui, &mut doc.view.mats, key, draw, m, &shown) {
         painter.image(tex, draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_white_alpha(110));
     }
-    let plan = super::memo(ui, ("mat_cut_order", doc.id), (key.revision, key.mat, key.moved, picked.clone()), || crate::design::cut::plan(&shown));
+    let plan = super::memo(ui, ("mat_cut_order", doc.id), (revision, k, moved_bits, picked.clone()), || crate::design::cut::plan(&shown));
     cut_order(&painter, &plan, (0.0, 0.0), m, t);
     roll_used_line(&painter, &design, used, m, t);
     // Attached pieces are marked: they stay where they are.
@@ -830,6 +833,12 @@ mod tests {
         assert!((x2 - x - 30.0).abs() < 0.5 && (y2 - y - 100.0).abs() < 0.5, "{x2},{y2} from {x},{y}");
         assert!(!app.doc().unwrap().design().unwrap().mats.is_empty(), "the layout is kept with the design");
         assert_eq!(app.doc().unwrap().design().unwrap().get(ids[0]).map(|s| (s.x, s.y)), Some((100.0, 100.0)), "the canvas is as it was");
+        // The order of the cuts shown is the mat's as it is now, with the piece where it was put.
+        let d = app.doc().unwrap();
+        let on = mats::on_mat(d.design().unwrap(), &d.mat_plans(), m).unwrap();
+        let shown =
+            super::super::memo_kept::<(u64, usize, Option<[u64; 2]>, Vec<u64>), Vec<crate::design::cut::Piece>>(&ctx, ("mat_cut_order", d.id));
+        assert_eq!(shown.map(|(_, plan)| (*plan).clone()), Some(crate::design::cut::plan(&on)));
         // Onto the other square: it goes back.
         let (onto, from) = (middle(&app, ids[1]), middle(&app, ids[0]));
         drag(&ctx, &mut app, &mut time, from, onto);

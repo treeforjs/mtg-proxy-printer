@@ -2698,7 +2698,8 @@ impl App {
         if let Some(cmd) = self.toasts.show(&ctx, STATUS_H + space::SM) {
             self.pending.push(cmd);
         }
-        let items = self.palette_items();
+        // Every command, asked whether it can run now: only while the palette is open to show them.
+        let items = if self.palette.open { self.palette_items() } else { Vec::new() };
         if let Some(cmd) = self.palette.show(&ctx, &items) {
             self.pending.push(cmd);
         }
@@ -3395,6 +3396,22 @@ mod tests {
         assert_eq!(printings(&app), vec![(Some("INR 51".into()), true); 2]);
         app.printing_chosen(&ctx, doc, 0, "Delver of Secrets", &card, Err("offline".into()));
         assert_eq!(printings(&app), vec![(Some("INR 51".into()), true); 2]);
+    }
+
+    #[test]
+    fn the_palette_runs_what_is_typed_in_it() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let size = egui::vec2(1280.0, 800.0);
+        frames(&ctx, &mut app, size, 1);
+        assert!(app.docs.is_empty());
+        app.palette.open();
+        app.palette.query = "New design".into();
+        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), events: vec![enter], ..Default::default() };
+        ctx.run_ui(input, |ui| app.draw(ui)).textures_delta.clear();
+        assert!(app.designing(), "the command ran");
+        assert!(!app.palette.open);
     }
 
     #[test]
