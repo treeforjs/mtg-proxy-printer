@@ -175,6 +175,15 @@ fn pattern_rows(ui: &mut Ui, doc: &mut Doc, design: &Design, ids: &[u64], now: f
     });
 }
 
+/// Which page of a design to print: None for every one, or with `one`, only the page to cut
+/// next, to replace a spoiled one.
+pub(super) fn page_to_print(d: &Doc, design: &Design, one: bool) -> Result<Option<usize>, String> {
+    if !one {
+        return Ok(None);
+    }
+    super::pages::to_cut(d, design).map(Some).ok_or_else(|| "There's no page to print again: the design prints on one page.".to_owned())
+}
+
 /// A sticker sheet's settings: the border, what's cut and how hard, and filling the page.
 fn sticker_settings(ui: &mut Ui, stickers: &mut Option<Stickers>, run: &mut Vec<&str>, t: &Tokens) {
     let mut on = stickers.is_some();
@@ -375,6 +384,9 @@ impl App {
         let sel = self.doc().map_or(&[][..], |d| d.view.selection.as_slice());
         Some(match id {
             "design.print" | "design.save_pdf" => design.is_some_and(print::prints) && !self.jobs.is_running("Printing"),
+            "design.print_page" => {
+                design.is_some_and(|d| print::prints(d) && crate::design::pages::count(d) > 1) && !self.jobs.is_running("Printing")
+            }
             "design.toggle_print" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(Shape::is_closed))),
             "design.flatten" => design.is_some_and(|d| flatten::can_flatten(d, sel)),
             "design.pattern_picture" => design.is_some_and(|d| sel.iter().any(|i| d.get(*i).is_some_and(Shape::is_closed))),
@@ -391,7 +403,8 @@ impl App {
     pub(in crate::app) fn run_print_command(&mut self, ctx: &egui::Context, id: &str) -> bool {
         let now = ctx.input(|i| i.time);
         match id {
-            "design.print" => self.print_design(ctx),
+            "design.print" => self.print_design(ctx, false),
+            "design.print_page" => self.print_design(ctx, true),
             "design.save_pdf" => {
                 let Some(d) = self.doc().filter(|d| d.project.is_design()) else { return true };
                 let (doc, name) = (d.id, format!("{}.pdf", d.title()));
@@ -485,35 +498,44 @@ impl App {
         });
     }
 
-    /// Send the design's page to the printer.
-    fn print_design(&mut self, ctx: &egui::Context) {
+    /// Send the design's page to the printer: every page, or with `one`, only the page to
+    /// cut next, to replace a spoiled one.
+    fn print_design(&mut self, ctx: &egui::Context, one: bool) {
         let Some(d) = self.doc().filter(|d| d.project.is_design()) else { return };
         let (project, title, print) = (d.project.clone(), d.title(), self.settings.print.clone());
         let Some(design) = project.design.clone() else { return };
         if let Err(e) = print::check(&design, &project.layout) {
             return self.toasts.push(Toast::error(e));
         }
-        let logged = match crate::design::pages::filled(&design).len() {
-            1 => "the page".to_owned(),
-            n => format!("{n} pages"),
+        let only = match page_to_print(d, &design, one) {
+            Ok(only) => only,
+            Err(e) => return self.toasts.push(Toast::error(e)),
+        };
+        let pages = if only.is_some() { 1 } else { crate::design::pages::filled(&design).len() };
+        let logged = match (only, pages) {
+            (Some(k), _) => format!("page {} again", k + 1),
+            (None, 1) => "the page".to_owned(),
+            (None, n) => format!("{n} pages"),
         };
         // A sheet of the paper in the printer for each page.
         let takes = match print::page(&design, &project.layout) {
-            Ok(page) => {
-                let pages = crate::design::pages::filled(&design).len();
-                vec![crate::stock::Take::paper(&print.paper.name, u32::try_from(pages).unwrap_or(u32::MAX), page.paper.height)]
-            }
+            Ok(page) => vec![crate::stock::Take::paper(&print.paper.name, u32::try_from(pages).unwrap_or(u32::MAX), page.paper.height)],
             Err(_) => Vec::new(),
         };
         let job = self.jobs.spawn(ctx, "Printing", false, move |r| {
             r.progress("Drawing the design", None);
-            let bytes = print::pdf(&design, &project.layout, &title)?;
+            let bytes = print::pdf_of(&design, &project.layout, &title, only)?;
             let page = print::page(&design, &project.layout)?;
             let path = super::super::temp_pdf(&title, &bytes)?;
             r.progress("Sending to the printer", None);
             let job = printing::print_pdf(&path, &print, page.paper.cups_media, &title, 1).map_err(|e| e.to_string())?;
             let pages = crate::design::pages::filled(&design).len();
-            let message = if pages > 1 {
+            let message = if let Some(k) = only {
+                format!(
+                    "Sent page {} of the design to the printer again (job {job}), and only that page. When the ink is dry, put it on the mat in its top-left corner: it's the page to cut next.",
+                    k + 1
+                )
+            } else if pages > 1 {
                 format!(
                     "Sent the design's {pages} pages to the printer (job {job}). When the ink is dry, put page 1 on the mat in its top-left corner, and cut the pages out one at a time."
                 )
@@ -573,6 +595,7 @@ impl App {
         let mut mirrored = design.mirror_print;
         let mut bleed = design.bleed;
         let mut pages = None;
+        let mut reprint = None;
         let paged = crate::design::pages::count(&design) > 1;
         craft_ui::section(ui, "design_print", if paged { "The pages" } else { "The page" }, true, |ui| {
             match print::check(&design, &layout) {
@@ -612,6 +635,9 @@ impl App {
                 );
             }
             pages = super::pages::rows(ui, &design, t);
+            if let Some(k) = super::pages::reprint_row(ui, doc, &design, printing, &mut run, t) {
+                reprint = Some(k);
+            }
             ui.checkbox(&mut mirrored, "Mirror, for sublimation or transfer paper").on_hover_text(
                 "Print it the other way round, to be pressed on face down. The marks stay where they are, and the cut follows the print.",
             );
@@ -720,6 +746,9 @@ impl App {
             if let Some(n) = pages {
                 d.edit_design("", now, |d| d.pages = n);
                 d.view.fit_next = true;
+            }
+            if let Some(k) = reprint {
+                d.view.pages.choose(k);
             }
             if stickers != design.stickers {
                 d.edit_design("design.stickers", now, |d| d.stickers = stickers);

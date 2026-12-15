@@ -29,6 +29,13 @@ pub struct PagesView {
     cut: Vec<(usize, Design)>,
 }
 
+impl PagesView {
+    /// Make page `k` the one to cut next.
+    pub(super) fn choose(&mut self, k: usize) {
+        self.current = k;
+    }
+}
+
 /// A page sent to the cutter: which, of how many, and its shapes as they're cut.
 #[derive(Debug)]
 pub struct PageCut {
@@ -120,6 +127,36 @@ pub(super) fn rows(ui: &mut Ui, design: &Design, t: &Tokens) -> Option<usize> {
         );
     }
     to
+}
+
+/// In the Print step, a page to print again, when one came out spoiled: the page to cut
+/// next, which choosing one here changes too. Returns the page chosen, when it changes.
+pub(super) fn reprint_row(ui: &mut Ui, doc: &Doc, design: &Design, printing: bool, run: &mut Vec<&str>, t: &Tokens) -> Option<usize> {
+    if !print::prints(design) || pages::count(design) < 2 {
+        return None;
+    }
+    let filled = pages::filled(design);
+    let k = current(doc, design)?;
+    let mut chosen = None;
+    row(ui, "Print again", t, |ui| {
+        egui::ComboBox::from_id_salt("design_reprint").selected_text(format!("Page {}", k + 1)).width(90.0).show_ui(ui, |ui| {
+            for &p in &filled {
+                if ui.selectable_label(p == k, format!("Page {}", p + 1)).clicked() && p != k {
+                    chosen = Some(p);
+                }
+            }
+        });
+        ui.add_enabled_ui(!printing, |ui| {
+            if craft_ui::button_with_icon(ui, Some("printer"), &format!("Print page {}", k + 1), Variant::Secondary)
+                .on_hover_text("Print only this page, with its marks")
+                .clicked()
+            {
+                run.push("design.print_page");
+            }
+        });
+    });
+    note(ui, "For a page that came out spoiled: only that page prints, and it's the page the Cut step cuts next.", t);
+    chosen
 }
 
 /// Which page the selection is on, to move it onto another, when the design has several.
@@ -410,6 +447,36 @@ mod tests {
             frame(&ctx, &mut app, &mut time);
             frame(&ctx, &mut app, &mut time);
         }
+    }
+
+    #[test]
+    fn one_page_is_printed_again_from_the_print_step() {
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let (mut app, _) = two_pages(&ctx, &mut time);
+        assert!(app.command_enabled("design.print_page"));
+        app.mode = Mode::Print;
+        frame(&ctx, &mut app, &mut time);
+        frame(&ctx, &mut app, &mut time);
+        // Page 2 came out spoiled: chosen, it's the one printed again, and cut next.
+        app.doc_mut().unwrap().view.pages.choose(1);
+        let d = app.doc().unwrap();
+        let design = d.design().unwrap().clone();
+        let only = super::super::print::page_to_print(d, &design, true).unwrap();
+        assert_eq!((only, to_cut(d, &design)), (Some(1), Some(1)));
+        let text = |only| String::from_utf8_lossy(&print::pdf_of(&design, &d.project.layout, "Two", only).unwrap()).into_owned();
+        let (one, all) = (text(only), text(super::super::print::page_to_print(d, &design, false).unwrap()));
+        assert!(one.contains("/Count 1") && one.contains("page 2 of 2"), "only page 2");
+        assert!(all.contains("/Count 2"));
+        // A design on one page has no page to print again.
+        app.doc_mut().unwrap().edit_design("", 0.0, |d| {
+            let second: Vec<u64> = d.shapes.iter().map(|s| s.id).filter(|id| pages::page_of(d, *id) == 1).collect();
+            d.shapes.retain(|s| !second.contains(&s.id));
+            d.pages = 1;
+        });
+        assert!(!app.command_enabled("design.print_page"));
+        let d = app.doc().unwrap();
+        assert!(super::super::print::page_to_print(d, d.design().unwrap(), true).is_err());
     }
 
     #[test]

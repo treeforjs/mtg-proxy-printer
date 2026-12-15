@@ -1218,9 +1218,11 @@ pieces. The Cut step then cuts a page at a time: it shows the page to cut next, 
 arrows to choose another, and a list of the pages that ticks each one off when it's
 cut. Put printed page 1 on the mat and choose **Cut page 1**; when it's done, unload,
 put the next printed page on the mat the same way and cut that. Nesting fits each
-page's shapes on their own page. On the command line, `cut DESIGN.mcdesign --page N`
-cuts page N, and `pdf` or `print` with `--page N` makes just that page, for reprinting
-one.
+page's shapes on their own page. If a page comes out spoiled, print it again on its
+own: under **Print again** in the Print step, choose the page and **Print page N**.
+Only that page prints, with its marks, and it becomes the page the Cut step cuts next.
+On the command line, `cut DESIGN.mcdesign --page N` cuts page N, and `pdf` or `print`
+with `--page N` makes just that page.
 
 **Flatten** (in the inspector, under Print) makes the selected shapes one piece, for
 a picture built from several shapes, text on a badge, or a line drawn across a shape:

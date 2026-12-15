@@ -243,8 +243,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   that don't fit one page fill page after page, all added at once. Every page prints in one go, one job or one
   PDF, each with its own registration marks and only its own pieces. The Cut step
   cuts a page at a time: **Cut page 1**, then load the next printed page, and each
-  page is ticked off when it's cut. On the command line, `cut DESIGN.mcdesign --page N`
-  cuts one page, and `pdf` or `print` with `--page N` makes just that page. A design
+  page is ticked off when it's cut. A spoiled page prints again on its own from the
+  Print step, with **Print again**, and is the page cut next. On the command line,
+  `cut DESIGN.mcdesign --page N` cuts one page, and `pdf` or `print` with `--page N`
+  makes just that page. A design
   saved before has one page and prints and cuts as it did.
 - **Flatten** shapes into one printed piece: they print as they are, and only the
   outline round them all is cut, holes right through included. **Unflatten** puts

@@ -245,6 +245,7 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.toggle_print", "Print the selection, then cut it out", "Design", Some("printer")), "print then cut colour fill inkjet sticker"),
     kw(cmd("design.print", "Print the design", "Print", Some("printer")), "print then cut page registration marks inkjet"),
     kw(cmd("design.save_pdf", "Save the design's page as PDF", "Print", Some("file-down")), "export print then cut page registration marks"),
+    kw(cmd("design.print_page", "Print one page again", "Print", Some("printer")), "reprint spoiled page design several pages"),
     kw(cmd("design.flatten", "Flatten: print as one, cut only round it", "Design", Some("layers")), "merge combine sticker print then cut outline"),
     kw(cmd("design.unflatten", "Unflatten", "Design", Some("ungroup")), "separate split apart flattened"),
     kw(cmd("design.pattern_picture", "Fill with a picture, repeated", "Design", Some("image")), "pattern tile texture print"),
