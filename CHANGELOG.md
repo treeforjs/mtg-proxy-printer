@@ -388,7 +388,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - **Wait after reading the marks**, under Cut › Cutter (`cut --pause` on the command
   line): once the cutter has found a sheet's marks, it goes back to the start and
   waits for **Continue**, so a sticky note over the card beside the bottom-left mark
-  can come off before the cut. Troubleshooting explains why the note helps the cutter
+  can come off before the cut. Designs that print (stickers, a deck box, dividers,
+  counters) can wait the same way, in the app as on the command line, whose `--help`
+  lists `--pause` for them. Troubleshooting explains why the note helps the cutter
   find the marks.
 
 ### Cut

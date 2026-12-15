@@ -1137,11 +1137,12 @@ impl App {
                 refresh |= craft_ui::button_with_icon(ui, Some("rotate-cw"), "Look again", Variant::Ghost).clicked();
                 ui.checkbox(&mut self.dry_run, "Dry run").on_hover_text("Go through a cut without a cutter, to try the app out.");
             });
-            if !designing {
+            // Card sheets and designs that print are found by their marks.
+            if marks {
                 changed |= ui
                     .checkbox(&mut self.settings.pause_after_marks, "Wait after reading the marks")
                     .on_hover_text(
-                        "To peel off a sticky note covering the card beside the bottom-left mark: once the marks are read, \
+                        "To peel off a sticky note covering what's printed beside the bottom-left mark: once the marks are read, \
                          the cutter goes back to the start and waits until you choose Continue.",
                     )
                     .changed();

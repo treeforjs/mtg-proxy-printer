@@ -1483,15 +1483,16 @@ magiccraft cut PROJECT --sheet N [--dry-run] [--pause] [--svg OUT.svg]
                                     Cut one printed sheet (sheets count from
                                     1). --pause waits after the marks are read,
                                     to peel off a sticky note
-magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
+magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--pause] [--svg OUT.svg]
                   [--material NAME]
                                     Cut a design, from the mat's top-left corner
                                     (or the roll's), or where it printed when it
                                     has printed shapes; one cut in tiles a tile
                                     at a time (the first with something on it,
                                     unless --tile says). It says first what goes
-                                    in each tool holder
-magiccraft cut DESIGN.mcdesign --page N [--dry-run] [--svg OUT.svg]
+                                    in each tool holder. --pause waits after the
+                                    marks are read, when the design printed
+magiccraft cut DESIGN.mcdesign --page N [--dry-run] [--pause] [--svg OUT.svg]
                   [--material NAME]
                                     Cut one printed page of a design printed over
                                     several, where it printed (pages count from
@@ -1602,8 +1603,9 @@ Close that program, or delete the queue in your printer settings.
 - Try a thicker mark line or a larger inset under **Print › Registration marks**.
 - A card's black border, dark art or foil close to a mark can look like the mark to
   the cutter's sensor, above all on the card next to the bottom-left mark. Cover
-  that card with a sticky note while the marks are read. Turn on **Wait after
-  reading the marks** under Cut › Cutter (or add `--pause` on the command line): once
+  that card (or whatever a design prints there) with a sticky note while the marks
+  are read. Turn on **Wait after reading the marks** under Cut › Cutter, for a sheet
+  of cards or a design that printed (or add `--pause` on the command line): once
   the marks are found, the cutter goes back to the start, with the bottom of the
   sheet out in front, and waits while you peel the note off. Choose **Continue** to
   cut. A clear space of 5 mm or more around the marks keeps cards out of the way

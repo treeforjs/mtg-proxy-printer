@@ -105,14 +105,17 @@ Usage:
                                       Cut one printed sheet (sheets count from 1).
                                       --pause waits after the marks are read, to peel
                                       off a sticky note over the card beside a mark
-  magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--svg OUT.svg]
+  magiccraft cut DESIGN.mcdesign [--tile N] [--dry-run] [--pause] [--svg OUT.svg]
                     [--material NAME]
                                       Cut a design, from the mat's top-left corner (or
                                       the roll's), or where it printed when it has
                                       printed shapes; one cut in tiles a tile at a time
                                       (the first with something on it, unless --tile
-                                      says). It says first what goes in each tool holder
-  magiccraft cut DESIGN.mcdesign --page N [--dry-run] [--svg OUT.svg] [--material NAME]
+                                      says). It says first what goes in each tool holder.
+                                      --pause waits after the marks are read, as for a
+                                      sheet, when the design printed
+  magiccraft cut DESIGN.mcdesign --page N [--dry-run] [--pause] [--svg OUT.svg]
+                    [--material NAME]
                                       Cut one printed page of a design printed over
                                       several, where it printed (pages count from 1;
                                       without --page, page 1)
@@ -1666,6 +1669,13 @@ mod tests {
         // Readings are checked before anything is saved.
         assert_eq!(run(&s(&["align-backs", "0.5,0"])), 1);
         assert_eq!(run(&s(&["align-backs", "0.5,0", "x", "0,0", "0,0"])), 1);
+    }
+
+    #[test]
+    fn the_help_says_a_printed_design_can_wait_after_its_marks() {
+        let cuts: Vec<&str> = USAGE.lines().filter(|l| l.contains("magiccraft cut DESIGN.mcdesign") && !l.contains("--mat")).collect();
+        assert_eq!(cuts.len(), 2, "{cuts:?}");
+        assert!(cuts.iter().all(|l| l.contains("[--pause]")), "{cuts:?}");
     }
 
     #[test]

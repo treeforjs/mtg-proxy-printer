@@ -1755,10 +1755,10 @@ impl App {
             let n = p.page + 1;
             (format!("Load the mat with printed page {n}"), format!("Load the mat with printed page {n}: top-left corner against the guide."))
         });
-        // A card beside a mark may be covered while the marks are read.
+        // A card, or what a design prints, beside a mark may be covered while the marks are read.
         self.go_on = Arc::new(AtomicBool::new(false));
         self.marks_found = false;
-        let go_on = (self.settings.pause_after_marks && matches!(kind, CutKind::Sheet | CutKind::Texture)).then(|| self.go_on.clone());
+        let go_on = (self.settings.pause_after_marks && (matches!(kind, CutKind::Sheet | CutKind::Texture) || printed)).then(|| self.go_on.clone());
         // What it takes from stock, and all the design still needs, to say first if that's
         // more than there is.
         let (takes, needs) = match kind {

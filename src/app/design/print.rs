@@ -837,6 +837,18 @@ mod tests {
         run(&ctx, &mut app, size, &mut time, &["mode.cut", "cut.design"]);
         wait(&ctx, &mut app, size, &mut time, "Cutting");
         assert!(toasts(&app).iter().any(|m| m.starts_with("Design cut.")), "{:?}", toasts(&app));
+        // Waiting after the marks, as a sheet of cards can, for a sticky note to come off.
+        app.settings.pause_after_marks = true;
+        run(&ctx, &mut app, size, &mut time, &["cut.design"]);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !app.waiting_after_marks() && std::time::Instant::now() < deadline {
+            frame(&ctx, &mut app, size, &mut time);
+        }
+        assert!(app.command_enabled("cut.go_on") && app.cutting(), "it waits");
+        run(&ctx, &mut app, size, &mut time, &["cut.go_on"]);
+        wait(&ctx, &mut app, size, &mut time, "Cutting");
+        assert!(toasts(&app).iter().any(|m| m.starts_with("Design cut.")), "{:?}", toasts(&app));
+        app.settings.pause_after_marks = false;
         // On material that isn't printer paper it can't print, and says so.
         if let Some(d) = app.doc_mut() {
             d.edit_design("", 0.0, |d| d.material = Material::default());
