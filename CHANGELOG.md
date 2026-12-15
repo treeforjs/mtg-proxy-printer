@@ -419,6 +419,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   tick box by its name, the buttons that only show an icon too. A field is read with
   the label beside it, and the sheet of cards, a design's mat and the mats to cut say
   what's on them and what's selected.
+- **Text that reads in every appearance.** The focus ring stands out by at least 3 to
+  1 from whatever it's drawn on, and the app's own text by at least 4.5 to 1, as WCAG
+  AA asks. Fixed: the page and tile numbers on a design's mat were white on yellow in
+  High contrast, and a card's "Image missing" was orange on grey in Light.
 
 ## 0.2.0 (2026-12-13)
 

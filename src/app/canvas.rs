@@ -267,8 +267,14 @@ fn draw_name(p: &egui::Painter, r: Rect, name: &str, note: Option<&str>, t: &Tok
     let y = r.center().y - galley.size().y / 2.0;
     p.galley(pos2(r.center().x - galley.size().x / 2.0, y), galley.clone(), t.text_muted);
     if let Some(note) = note {
-        p.text(pos2(r.center().x, y + galley.size().y + 4.0), Align2::CENTER_TOP, note, craft_ui::fonts::regular(type_size::CAPTION), t.warning);
+        p.text(pos2(r.center().x, y + galley.size().y + 4.0), Align2::CENTER_TOP, note, craft_ui::fonts::regular(type_size::CAPTION), note_colour(t));
     }
+}
+
+/// The colour of a card's note: the warning colour, where it's dark (or light) enough against
+/// the card's grey to read, or the text's.
+pub(super) fn note_colour(t: &Tokens) -> Color32 {
+    if craft_ui::contrast(t.warning, t.hover) >= 4.5 { t.warning } else { t.text }
 }
 
 fn pager(ui: &mut Ui, doc: &Doc, sheets: usize, top_centre: Pos2, t: &Tokens, actions: &mut Vec<Action>) {

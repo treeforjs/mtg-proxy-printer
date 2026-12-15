@@ -92,10 +92,11 @@ pub(super) fn tile_grid(ui: &Ui, painter: &Painter, doc: &Doc, design: &Design, 
             let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
             painter.extend(egui::Shape::dashed_line(&pts, Stroke::new(1.0, TILE_EDGE), 6.0, 4.0));
         }
-        let galley = painter.layout_no_wrap(format!("Tile {}", tile.number), craft_ui::fonts::regular(type_size::CAPTION), Color32::WHITE);
+        let (fill, ink) = if now { (t.accent, t.text_on_accent) } else { (TILE_EDGE, Color32::WHITE) };
+        let galley = painter.layout_no_wrap(format!("Tile {}", tile.number), craft_ui::fonts::regular(type_size::CAPTION), ink);
         let badge = Rect::from_min_size(r.left_top() + vec2(6.0, 6.0), galley.size() + vec2(10.0, 4.0));
-        painter.rect_filled(badge, CornerRadius::same(7), if now { t.accent } else { TILE_EDGE });
-        painter.galley(badge.center() - galley.size() / 2.0, galley, Color32::WHITE);
+        painter.rect_filled(badge, CornerRadius::same(7), fill);
+        painter.galley(badge.center() - galley.size() / 2.0, galley, ink);
     }
 }
 
@@ -433,6 +434,12 @@ mod tests {
     use super::*;
     use crate::design::{Kind, Material, Shape};
     use egui::{Pos2, Rect, vec2};
+
+    /// The tile badges' white numbers read on their grey (WCAG AA, 4.5:1).
+    #[test]
+    fn badges_can_be_read() {
+        assert!(craft_ui::contrast(Color32::WHITE, TILE_EDGE) >= 4.5);
+    }
 
     fn frame(ctx: &egui::Context, app: &mut App, time: &mut f64) {
         *time += 0.05;

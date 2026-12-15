@@ -123,6 +123,39 @@ pub(super) mod tests {
         (ctx, app, time)
     }
 
+    /// In every appearance, the focus ring stands out from whatever it's drawn on (3:1, as
+    /// WCAG AA asks of a control's outline), and the app's own text colours read on what they're
+    /// drawn on (4.5:1).
+    #[test]
+    fn focus_ring_and_text_meet_wcag_aa() {
+        use craft_ui::{Density, Mode as Look, Tokens, contrast};
+        for look in [Look::Light, Look::Warm, Look::Dim, Look::Dark, Look::HighContrast] {
+            let t = Tokens::new(look, Density::Comfortable);
+            let under = [
+                ("bg", t.bg),
+                ("surface", t.surface),
+                ("surface_raised", t.surface_raised),
+                ("field", t.field),
+                ("hover", t.hover),
+                ("pressed", t.pressed),
+                ("accent_soft", t.accent_soft),
+            ];
+            for (name, c) in under {
+                let r = contrast(t.focus, c);
+                assert!(r >= 3.0, "{look:?}: the focus ring on {name} is {r:.2}:1");
+            }
+            // Dialogs are on surface_raised; errors and warnings are written in their colours.
+            for (name, c) in [("danger", t.danger), ("warning", t.warning)] {
+                let r = contrast(c, t.surface_raised);
+                assert!(r >= 4.5, "{look:?}: {name} text in a dialog is {r:.2}:1");
+            }
+            let r = contrast(super::super::canvas::note_colour(&t), t.hover);
+            assert!(r >= 4.5, "{look:?}: a card's note is {r:.2}:1");
+            let r = contrast(t.text_on_accent, t.accent);
+            assert!(r >= 4.5, "{look:?}: a badge's number on the accent is {r:.2}:1");
+        }
+    }
+
     const CTRL: Modifiers = Modifiers::COMMAND;
     const CTRL_SHIFT: Modifiers = Modifiers { shift: true, ..Modifiers::COMMAND };
 

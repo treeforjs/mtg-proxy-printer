@@ -54,12 +54,14 @@ pub(super) fn badges(painter: &egui::Painter, design: &Design, m: Mapping, curre
         return;
     }
     for (k, pm) in mappings(design, m).into_iter().enumerate() {
-        let galley = painter.layout_no_wrap(format!("Page {}", k + 1), craft_ui::fonts::regular(type_size::CAPTION), Color32::WHITE);
+        // White on the grey, and the accent's own text colour on the accent (black in high contrast).
+        let (fill, ink) = if current == Some(k) { (t.accent, t.text_on_accent) } else { (BADGE, Color32::WHITE) };
+        let galley = painter.layout_no_wrap(format!("Page {}", k + 1), craft_ui::fonts::regular(type_size::CAPTION), ink);
         // In the middle of the mat's top edge, where there are no marks.
         let at = pm.pos((design.material.w / 2.0, 0.0)) - vec2(0.0, pm.len(super::MAT_BORDER_MM) / 2.0);
         let badge = Rect::from_center_size(at, galley.size() + vec2(10.0, 4.0));
-        painter.rect_filled(badge, CornerRadius::same(7), if current == Some(k) { t.accent } else { BADGE });
-        painter.galley(badge.center() - galley.size() / 2.0, galley, Color32::WHITE);
+        painter.rect_filled(badge, CornerRadius::same(7), fill);
+        painter.galley(badge.center() - galley.size() / 2.0, galley, ink);
     }
 }
 
@@ -319,6 +321,12 @@ mod tests {
     use super::*;
     use crate::design::{Kind, Material, Shape};
     use egui::Pos2;
+
+    /// The page badges' white numbers read on their grey (WCAG AA, 4.5:1).
+    #[test]
+    fn badges_can_be_read() {
+        assert!(craft_ui::contrast(Color32::WHITE, BADGE) >= 4.5);
+    }
 
     fn frame(ctx: &egui::Context, app: &mut App, time: &mut f64) {
         *time += 0.05;

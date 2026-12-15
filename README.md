@@ -1275,6 +1275,10 @@ only show an icon, and each field with the label beside it. The sheet of cards s
 which sheet it is, how many cards are on it and which is selected; a design's mat says
 how many shapes it has and which are selected.
 
+**Contrast.** In every appearance (Light, Warm, Dim, Dark and High contrast) the
+app's text stands out from what's behind it by at least 4.5 to 1, and the focus ring
+by at least 3 to 1, as WCAG AA asks.
+
 ## Command line
 
 The app's jobs can also run from a terminal. They share the app's blade, printer and
