@@ -197,6 +197,7 @@ impl App {
                         steps(right, t);
                     }
                 });
+                super::keyboard::follow_focus(ui);
             });
         });
     }

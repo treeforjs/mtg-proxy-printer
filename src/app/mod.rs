@@ -2470,8 +2470,15 @@ impl eframe::App for App {
 
     /// Screenshots ignore the pointer so wherever it rests nothing shows as hovered.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        if self.screenshot.is_some() {
+        if let Some(s) = &self.screenshot {
             raw_input.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. }));
+            // Tab pressed N times, a frame apart, to see the focus ring.
+            if let Some(tabs) = std::env::var("MTGPP_TABS").ok().and_then(|v| v.parse::<u32>().ok())
+                && (10..10 + tabs).contains(&s.frame)
+            {
+                let (key, modifiers) = (egui::Key::Tab, egui::Modifiers::NONE);
+                raw_input.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+            }
         }
     }
 }
@@ -2694,12 +2701,6 @@ impl App {
                 let generation = self.search.generation;
                 self.search.receive(generation, page, false);
             }
-        }
-        // Tab pressed N times, a frame apart, to see the focus ring.
-        if let Some(tabs) = std::env::var("MTGPP_TABS").ok().and_then(|v| v.parse::<u32>().ok())
-            && (10..10 + tabs).contains(&frame)
-        {
-            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::Next));
         }
         if frame == 7
             && let (Some(d), Ok(text)) = (&mut self.add_dialog, std::env::var("MTGPP_DECK"))

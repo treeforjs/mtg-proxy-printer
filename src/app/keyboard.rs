@@ -1,10 +1,10 @@
 //! The keyboard: the commands' keys, moving between the open tabs, and the ring round
 //! whatever has the focus, so Tab can be followed anywhere.
 
-use egui::{Context, CornerRadius, Event, KeyboardShortcut, Stroke, StrokeKind};
+use egui::{Context, CornerRadius, Event, KeyboardShortcut, Stroke, StrokeKind, Ui};
 
 use craft_ui::Tokens;
-use craft_ui::tokens::radius;
+use craft_ui::tokens::{radius, space};
 
 use super::App;
 use super::commands::{COMMANDS, Mode};
@@ -58,6 +58,16 @@ impl App {
             self.active = to - 1;
             self.home = false;
         }
+    }
+}
+
+/// Scroll what's just been tabbed to into view, when it's in the scrolled `ui` (called at the
+/// end of a scroll area's contents): egui leaves a focused button below the fold otherwise.
+pub(super) fn follow_focus(ui: &Ui) {
+    let Some(id) = ui.ctx().memory(|m| m.focused()) else { return };
+    let Some(r) = ui.ctx().read_response(id) else { return };
+    if r.gained_focus() && ui.min_rect().contains_rect(r.rect) {
+        ui.scroll_to_rect(r.rect.expand(space::SM), None);
     }
 }
 
@@ -420,5 +430,39 @@ pub(super) mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Tab brings what it goes to into view, down a design's rail and the panel on the right,
+    /// with the text so large that neither fits the window.
+    #[test]
+    fn tab_scrolls_to_the_focus() {
+        let ctx = egui::Context::default();
+        ctx.set_zoom_factor(1.5);
+        let mut app = App::new(&ctx, Vec::new());
+        app.settings_changed_at = None;
+        app.pending.push("file.new_design".into());
+        // A window 1280 by 800 at 150%, in points.
+        let size = vec2(1280.0, 800.0) / 1.5;
+        let mut time = 0.0;
+        let mut step = |app: &mut App, events: Vec<Event>| {
+            time += 0.05;
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(time), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+            out.textures_delta.clear();
+        };
+        step(&mut app, Vec::new());
+        assert!(app.designing());
+        let mut seen = 0;
+        for _ in 0..80 {
+            step(&mut app, vec![press(Key::Tab, Modifiers::NONE)]);
+            // Long enough for the scroll to finish.
+            for _ in 0..8 {
+                step(&mut app, Vec::new());
+            }
+            let Some(r) = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)) else { continue };
+            assert!(r.interact_rect.height() >= r.rect.height() - 1.0, "out of sight: {:?} of {:?} shows", r.interact_rect, r.rect);
+            seen += 1;
+        }
+        assert!(seen > 40, "{seen}");
     }
 }

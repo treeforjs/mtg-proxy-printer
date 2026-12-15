@@ -1015,6 +1015,7 @@ fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, tool: draw::Tool, commands: &m
         let bar = egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
         egui::ScrollArea::vertical().id_salt("rail").scroll_bar_visibility(bar).auto_shrink([false, false]).show(ui, |ui| {
             rail_contents(ui, t, tool, commands);
+            crate::app::keyboard::follow_focus(ui);
         });
     });
 }

@@ -429,6 +429,8 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   Appearance too, and kept for next time. With large text in a small window the
   search field at the top narrows, then makes way (Ctrl+K still opens the palette),
   and a design's rail scrolls, so nothing runs into anything else.
+- Tabbing to a button out of sight in the panel on the right, on Home or on a
+  design's rail scrolls it into view.
 
 ## 0.2.0 (2026-12-13)
 

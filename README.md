@@ -1252,10 +1252,10 @@ Heat Pen), isn't questioned.
 **The keyboard.** Everything can be done without a mouse. Tab and Shift+Tab go
 through the buttons, fields and lists in order: the tabs and steps along the top, a
 design's rail, the sheet or the mat, the panel on the right, then the status bar. A
-ring shows which has the focus, and Enter or Space presses it. Escape closes any
-dialog and the command palette (Ctrl+K), where every command can be found by name.
-The keys work wherever the focus is, except while you type in a field or a dialog
-is open.
+ring shows which has the focus, and the panel scrolls to it; Enter or Space presses
+it. Escape closes any dialog and the command palette (Ctrl+K), where every command
+can be found by name. The keys work wherever the focus is, except while you type in
+a field or a dialog is open.
 
 - Alt+1, Alt+2 and Alt+3 go to the Cards (or Design), Print and Cut steps, and
   Alt+Home goes Home. Ctrl+Page Down and Ctrl+Page Up, or Ctrl+Tab and
