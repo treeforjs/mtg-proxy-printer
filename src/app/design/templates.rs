@@ -10,7 +10,8 @@
 //! box is made from the selected picture, in layers. Papercraft unfolds a model opened from
 //! a file (or the little house), printed like dividers or cut with its numbers drawn.
 //! A quilt block's pieces keep the colours of their fabrics. A life counter prints like
-//! dividers, with the selected picture, if there's one, on its front.
+//! dividers, with the selected picture, if there's one, on its front. A pillow box says how
+//! its arcs come out.
 
 use egui::{Id, Ui};
 
@@ -26,6 +27,7 @@ use crate::design::deck_box::{self, CardArt, Crop, DeckFace, NameAlso};
 use crate::design::dial::{self, Dial, Range};
 use crate::design::dice::{self, Dice, Die, Numbers, SizeBy};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
+use crate::design::gift_box::{self, Pillow};
 use crate::design::jigsaw::{self, Jigsaw};
 use crate::design::monogram::{self, Frame as MonogramFrame, Monogram, Style};
 use crate::design::papercraft::{self, Papercraft};
@@ -110,6 +112,30 @@ fn box_rows(ui: &mut Ui, b: &mut BoxSize, inches: bool, t: &Tokens) {
             *v = n;
         }
     }
+}
+
+/// A pillow box's width, length and depth, closed, a row each.
+fn pillow_rows(ui: &mut Ui, p: &mut Pillow, inches: bool, t: &Tokens) {
+    for (label, v) in [("Width", &mut p.w), ("Length", &mut p.l), ("Depth", &mut p.d)] {
+        if let Some(n) = row(ui, label, t, |ui| length(ui, *v, inches, 1.0)) {
+            *v = n;
+        }
+    }
+}
+
+/// How a pillow box's faces and arcs come out, and how long it is down the middle.
+fn pillow_note(ui: &mut Ui, p: &Pillow, inches: bool, t: &Tokens) {
+    let Ok(f) = gift_box::pillow_face(p) else { return };
+    note(
+        ui,
+        &format!(
+            "Each face is {} across laid flat, and the arcs at its ends dip {} into it, half the depth, so the two flaps at each end meet in the middle of it. Down the middle it's {} long between its ends.",
+            length_text(f.a, inches),
+            length_text(f.h, inches),
+            length_text(p.l - p.d, inches)
+        ),
+        t,
+    );
 }
 
 /// A card size from the usual ones.
@@ -949,6 +975,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
                     s.lid = v;
                 }
             }
+            Which::PillowBox => pillow_rows(ui, &mut s.pillow, inches, t),
             Which::Envelope => {
                 row(ui, "For a card", t, |ui| card_sizes(ui, "design_template_envelope", &mut s.envelope));
                 if let Some(v) = row(ui, "", t, |ui| pair(ui, s.envelope, inches)) {
@@ -1002,6 +1029,9 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::LifeCounter => dial_rows(ui, &mut s.dial, picture.is_some(), inches, t),
         }
         note(ui, s.which.about(), t);
+        if s.which == Which::PillowBox {
+            pillow_note(ui, &s.pillow, inches, t);
+        }
         if s.which == Which::DeckBox {
             note(ui, &deck_note(&s.deck, inches), t);
             face_rows(ui, &s.deck, &mut s.face, t);
@@ -1714,6 +1744,33 @@ mod tests {
         app.import_outlines(app.doc().unwrap().id, &bad, 2.0);
         assert!(app.toasts.items().iter().any(|t| t.message.contains("can't be read")));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn gift_boxes_are_cut_with_their_folds_scored_and_added_in_one_undo_step() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        app.pending.push("design.templates".into());
+        frame(&ctx, &mut app, &mut time);
+        let made_id = Id::new("design_template_made");
+        let pillow = |w, l, d| Templates { which: Which::PillowBox, pillow: Pillow { w, l, d }, ..Templates::default() };
+        for s in [Templates { which: Which::PillowBox, ..Templates::default() }, pillow(50.0, 70.0, 20.0)] {
+            let which = s.which;
+            ctx.data_mut(|d| d.insert_temp(settings_id(), s));
+            frame(&ctx, &mut app, &mut time);
+            let m = ctx.data(|d| d.get_temp::<Made>(made_id)).unwrap();
+            assert!(m.sheet.is_none(), "{which:?} is cut, not printed");
+            let doc = app.doc_mut().unwrap();
+            let ids = add_made(doc, &m, None, 1.0);
+            let design = doc.design().unwrap();
+            assert_eq!(design.units(&ids).len(), 1, "{which:?}: one thing to move about");
+            assert!(design.shapes.iter().all(|s| s.op == Op::Cut || s.op == Op::Score) && design.shapes.iter().any(|s| s.op == Op::Score));
+            // As it starts, it fits on the 12 in mat, in the middle of it.
+            let b = design.bounds(&ids).unwrap();
+            assert!(b.x0 > 0.0 && b.y0 > 0.0 && b.x1 < design.material.w && b.y1 < design.material.h, "{which:?}: {b:?}");
+            assert!(doc.undo() && doc.design().unwrap().shapes.is_empty() && !doc.can_undo(), "{which:?}");
+        }
     }
 
     #[test]

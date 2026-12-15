@@ -229,6 +229,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   has a window that shows one number at a time and a pointer to it. 0–99 takes two back
   discs, tens and units, under one front. Colours of your own, and a picture of your own
   on the front if you like; the numbers are as big as the window lets them be.
+- **Pillow boxes**, under Templates: by their width, length and depth closed, two faces
+  and a glue tab, each end closing on curved flaps folded in along scored arcs. The arcs
+  are worked out from the size, so the two flaps at each end meet in the middle when
+  it's folded.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

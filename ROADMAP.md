@@ -52,7 +52,7 @@ Ticked off as each one is done:
 - [x] Sewing and quilting: pattern pieces with seam allowance and notches
 - [x] A photo drawn with the pen: hatching, stippling or one continuous line
 - [x] A spin-down life counter: a printed dial on two discs joined with a brad
-- [ ] Gift boxes: pillow, gable and hinged-lid boxes
+- [x] Gift boxes: pillow, gable and hinged-lid boxes
 - [x] Mirror symmetry: draw once and it repeats round a centre, for mandalas and
       snowflakes
 

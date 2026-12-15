@@ -10,7 +10,8 @@
 //! or cylinder is its side unrolled, in pieces when it's too big for the material (see
 //! [`rolled`]). A 3D model is unfolded into pieces to fold and glue (see [`papercraft`]).
 //! A quilt block is its pieces cut from fabric, each with a seam allowance round it (see
-//! [`sewing`]). A life counter is a dial printed on two discs (see [`dial`]).
+//! [`sewing`]). A life counter is a dial printed on two discs (see [`dial`]). A pillow box is
+//! a gift box whose ends close on curved flaps (see [`gift_box`]).
 
 use std::f64::consts::PI;
 
@@ -20,6 +21,7 @@ use super::dial::Dial;
 use super::dice::{self, Dice};
 use super::games;
 use super::geom::{self, Bounds, El, Point};
+use super::gift_box::{self, Pillow};
 use super::jigsaw::{self, Jigsaw};
 use super::monogram::{self, Monogram};
 use super::papercraft::{self, Papercraft};
@@ -54,6 +56,7 @@ pub enum Which {
     #[default]
     TuckBox,
     LidBox,
+    PillowBox,
     Envelope,
     Card,
     Tags,
@@ -75,9 +78,10 @@ pub enum Which {
 }
 
 impl Which {
-    pub const ALL: [Which; 20] = [
+    pub const ALL: [Which; 21] = [
         Which::TuckBox,
         Which::LidBox,
+        Which::PillowBox,
         Which::Envelope,
         Which::Card,
         Which::Tags,
@@ -108,6 +112,7 @@ impl Which {
         match self {
             Which::TuckBox => "Tuck box",
             Which::LidBox => "Box with a lid",
+            Which::PillowBox => "Pillow box",
             Which::Envelope => "Envelope",
             Which::Card => "Folded card",
             Which::Tags => "Gift tags",
@@ -137,6 +142,9 @@ impl Which {
             }
             Which::LidBox => {
                 "Measured inside. A box and a lid a little bigger, to slip over it: fold up the walls and glue each corner tab inside the wall beside it."
+            }
+            Which::PillowBox => {
+                "Measured closed: its width from side to side, its length from end to end at its corners, and its depth in the middle. Glue the tab inside the far edge, then fold the curved flaps in at each end, one over the other; it opens again the same way."
             }
             Which::Envelope => {
                 "For a card of this size, with room to slide it in. Fold in the sides, glue the bottom flap over them, and close it with the top flap."
@@ -268,6 +276,8 @@ pub struct Templates {
     /// The box with a lid, inside, and how deep the lid is.
     pub lidded: BoxSize,
     pub lid: f64,
+    /// The pillow box, closed.
+    pub pillow: Pillow,
     /// The card the envelope is for, and the flap it closes with.
     pub envelope: (f64, f64),
     pub flap: Flap,
@@ -323,6 +333,7 @@ impl Default for Templates {
             tuck: BoxSize { w: 60.0, d: 40.0, h: 90.0 },
             lidded: BoxSize { w: 70.0, d: 70.0, h: 40.0 },
             lid: 15.0,
+            pillow: Pillow::default(),
             envelope: (107.95, 139.7),
             flap: Flap::Pointed,
             card: (107.95, 139.7),
@@ -364,6 +375,7 @@ impl Templates {
         Ok(match self.which {
             Which::TuckBox => vec![tuck_box(&self.tuck)?],
             Which::LidBox => lid_box(&self.lidded, self.lid)?,
+            Which::PillowBox => vec![gift_box::pillow_box(&self.pillow)?],
             Which::Envelope => vec![envelope(self.envelope, self.flap)?],
             Which::Card => vec![card(self.card, self.fold, self.corner)?],
             Which::Tags => tags(self.tag, self.hole, self.tag_shape, self.tags, material_w)?,
@@ -497,7 +509,7 @@ pub(super) fn arc(c: Point, r: f64, a0: f64, a1: f64) -> Vec<Point> {
         .collect()
 }
 
-fn too_small(what: &str, sizes: &[f64]) -> Result<(), String> {
+pub(super) fn too_small(what: &str, sizes: &[f64]) -> Result<(), String> {
     if sizes.iter().any(|&s| s.is_nan() || s < MIN_MM) {
         return Err(format!("{what} needs to be at least {MIN_MM} mm each way."));
     }

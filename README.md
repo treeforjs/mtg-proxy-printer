@@ -816,6 +816,16 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     tucks in at each end;
   - a **box with a lid**: a tray, and a lid a little bigger that slips over it, as
     deep as you like, each with corner tabs to glue inside the walls;
+  - a **pillow box**, by its **Width** from side to side, its **Length** from end to
+    end at its corners and its **Depth** in the middle: two faces side by side, with a
+    tab to glue down the side, and a curved flap at each end of each face, folded in
+    along a scored arc. The arcs follow from the size: each dips into its face half the
+    box's depth, and the faces are as wide laid flat as takes the box to its width once
+    they bow out, so the two flaps at each end meet in the middle of it and overlap. It
+    can be about half as deep as it's wide at most (deeper, the arcs would be too steep
+    to fold), and the section says how deep when it's more. Down the middle, where the
+    ends curve in, it's shorter than its length by its depth. Glue the tab inside the
+    far edge, then fold the flaps in at each end, one over the other;
   - an **envelope** for a card of a given size (A2, A6, A7, a 5½ in square, 3 × 4 in,
     or your own), with room to slide the card in, closing with a pointed, rounded or
     straight flap;

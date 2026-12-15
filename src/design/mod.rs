@@ -16,6 +16,7 @@ pub mod flatten;
 pub mod freehand;
 pub mod games;
 pub mod geom;
+pub mod gift_box;
 pub mod guides;
 pub mod hatch;
 pub mod import;
