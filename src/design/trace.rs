@@ -4,7 +4,7 @@
 //! a twelfth of a millimetre a pixel gets within a hair of it, and growing a shape is only
 //! a thicker pen round its edge.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use tiny_skia::{FillRule, LineCap, LineJoin, Paint, Pixmap, Stroke, Transform};
 
@@ -61,7 +61,7 @@ fn sample(pixmap: &Pixmap, x: i64, y: i64) -> f64 {
 
 /// An edge between two neighbouring samples, the one with the smaller x (across) or y
 /// (down) named.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Edge {
     Across(i64, i64),
     Down(i64, i64),
@@ -92,8 +92,9 @@ pub fn trace(pixmap: &Pixmap, at: &Placement, tolerance: f64, min_area: f64) -> 
     let (w, h) = (i64::from(pixmap.width()), i64::from(pixmap.height()));
     let inside = |x: i64, y: i64| sample(pixmap, x, y) >= 0.5;
     // Each piece of outline crosses a square of four samples from one edge to another, with
-    // the inside on the same hand every time; so the pieces join end to end into loops.
-    let mut next: HashMap<Edge, Edge> = HashMap::new();
+    // the inside on the same hand every time; so the pieces join end to end into loops. In
+    // order, so each loop starts at the same place every time it's traced.
+    let mut next: BTreeMap<Edge, Edge> = BTreeMap::new();
     for y in -1..h {
         for x in -1..w {
             // The corners clockwise from the top left, and the edges after each.
@@ -127,7 +128,7 @@ pub fn trace(pixmap: &Pixmap, at: &Placement, tolerance: f64, min_area: f64) -> 
     }
     let to_mm = |(px, py): Point| ((px - at.origin.0) / at.scale, (py - at.origin.1) / at.scale);
     let mut loops = Vec::new();
-    while let Some(&start) = next.keys().next() {
+    while let Some((&start, _)) = next.first_key_value() {
         let mut pts = Vec::new();
         let mut e = start;
         while let Some(n) = next.remove(&e) {
@@ -275,6 +276,16 @@ mod tests {
         let other = square((75.0, 50.0), 20.0);
         assert_eq!(outline(&[&s, &other], 0.0).len(), 2);
         assert_eq!(outline(&[&s, &other], 3.0).len(), 1);
+    }
+
+    #[test]
+    fn a_shape_traces_the_same_every_time() {
+        // Copies of a sticker share their border, however often it's traced again.
+        let s = Shape::new(Kind::Star { w: 30.0, h: 30.0, points: 5, inner: 0.5 }, (40.0, 40.0));
+        let first = outline(&[&s], 2.5);
+        for _ in 0..5 {
+            assert_eq!(outline(&[&s], 2.5), first);
+        }
     }
 
     #[test]
