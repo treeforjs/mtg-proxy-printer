@@ -189,6 +189,26 @@ impl Design {
         self.group(&all);
         all
     }
+
+    /// Add `shape` repeated round the symmetry's centre, as a shape from the rail is: out from
+    /// the centre in the first sector (halfway between its lines when mirrored, so it isn't
+    /// its own twin), turned as the sector is, and as far out as the copies need to only just
+    /// touch, as far as the material has room. Returns every shape there is of it, the shape
+    /// first.
+    pub fn add_round(&mut self, mut shape: Shape, how: &Symmetry) -> Vec<u64> {
+        let (cx, cy) = how.centre_of(self);
+        let (w, h) = shape.size();
+        let size = w.max(h);
+        let turn = if how.mirror { 90.0 / f64::from(how.round()) } else { 0.0 };
+        let touching = size / (2.0 * (std::f64::consts::PI / how.total() as f64).sin()).max(1e-9);
+        let room = (self.material.w.min(self.material.h) - size) / 2.0;
+        let r = touching.min(room).max(size / 2.0);
+        let (s, c) = turn.to_radians().sin_cos();
+        (shape.x, shape.y, shape.rotation) = (cx + r * s, cy - r * c, turn);
+        let id = self.add(shape);
+        let all = self.symmetric(&[id], how);
+        if all.is_empty() { vec![id] } else { all }
+    }
 }
 
 #[cfg(test)]
@@ -351,6 +371,25 @@ mod tests {
         let all = d.symmetric(&[id], &how);
         assert_eq!(all.len(), 12);
         assert_eq!(d.units(&all).len(), 1);
+    }
+
+    #[test]
+    fn a_new_shape_goes_out_from_the_centre_and_round_it() {
+        let mut d = Design::default();
+        let heart = Shape::new(crate::design::Basic::Heart.kind(), (0.0, 0.0));
+        let all = d.add_round(heart.clone(), &sym(6, true));
+        assert_eq!(all.len(), 12, "a heart halfway across the first sector isn't its own twin");
+        // Twelve 50 mm hearts round the centre only just touch.
+        let s = d.get(all[0]).unwrap();
+        let r = 50.0 / (2.0 * 15.0_f64.to_radians().sin());
+        assert!((geom::dist((s.x, s.y), C) - r).abs() < 1e-6 && (s.rotation - 15.0).abs() < 1e-9, "{s:?}");
+        // Not mirrored, straight up from the centre; with more than fit, as far out as there's
+        // room for.
+        let mut d = Design::default();
+        let all = d.add_round(heart, &sym(24, false));
+        assert_eq!(all.len(), 24);
+        let s = d.get(all[0]).unwrap();
+        assert!(near((s.x, s.y), (C.0, C.1 - (304.8 - 50.0) / 2.0)) && s.rotation == 0.0, "{s:?}");
     }
 
     #[test]

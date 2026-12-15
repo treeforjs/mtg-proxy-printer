@@ -60,6 +60,11 @@ impl Drawing {
         self.tool != Tool::Select
     }
 
+    /// The freehand tool, `stroke` drawn with it so far: for screenshots of drawing.
+    pub fn sketch(&mut self, stroke: Vec<Point>) {
+        *self = Self { tool: Tool::Freehand, stroke, ..Self::default() };
+    }
+
     /// Let go of what's being drawn.
     fn cancel(&mut self) {
         let tool = self.tool;
@@ -89,6 +94,12 @@ fn snapped(design: &Design, line: Option<&Piece>, p: Point, m: Mapping, alt: boo
         return (p, Vec::new());
     }
     let (mut xs, mut ys) = snap_targets(design, &[]);
+    // The symmetry's centre, for lines out from it.
+    if design.symmetry.on {
+        let (x, y) = design.symmetry.centre_of(design);
+        xs.push(x);
+        ys.push(y);
+    }
     for n in line.iter().flat_map(|l| &l.nodes) {
         xs.push(n.at.0);
         ys.push(n.at.1);
@@ -215,16 +226,24 @@ fn finish(doc: &mut Doc, close: bool, now: f64) {
     }
 }
 
-/// A new shape of the outline, selected, as one step to undo.
+/// A new shape of the outline, selected, as one step to undo: with symmetry on, with its
+/// copies round the centre, grouped with it or welded with it as the symmetry says.
 fn add(doc: &mut Doc, path: &[El], closed: bool, now: f64) {
     if path.is_empty() {
         return;
     }
     let shape = Shape::from_path(path, if closed { "Shape" } else { "Line" });
-    let mut id = None;
-    doc.edit_design("", now, |d| id = Some(d.add(shape)));
-    if let Some(id) = id {
-        doc.view.selection = vec![id];
+    let mut made = Vec::new();
+    doc.edit_design("", now, |d| {
+        let id = d.add(shape);
+        let how = d.symmetry;
+        made = if how.draws() { d.symmetric(&[id], &how) } else { Vec::new() };
+        if made.is_empty() {
+            made = vec![id];
+        }
+    });
+    if !made.is_empty() {
+        doc.view.selection = made;
     }
 }
 
@@ -283,16 +302,42 @@ fn outline(painter: &egui::Painter, path: &[El], m: Mapping, stroke: Stroke) {
     }
 }
 
+/// What's drawn so far, as outlines on the mat: the pen's line, or the freehand stroke.
+fn drawn(dr: &Drawing) -> Vec<El> {
+    match &dr.line {
+        Some(l) => Piece { closed: false, ..l.clone() }.to_els(),
+        None => {
+            let mut pts = dr.stroke.iter().copied();
+            let first = pts.next().map(El::Move);
+            first.into_iter().chain(pts.map(El::Line)).collect()
+        }
+    }
+}
+
+/// The copies of what's drawn so far round the symmetry's centre, as they'll be made: none
+/// while symmetry is off, or nothing's drawn.
+pub(super) fn copies(doc: &Doc, design: &Design) -> Vec<Vec<El>> {
+    let path = drawn(&doc.view.drawing);
+    if !design.symmetry.draws() || path.len() < 2 {
+        return Vec::new();
+    }
+    let centre = super::symmetry::centre(doc, design);
+    design.symmetry.copies(centre).iter().map(|m| geom::transform(&path, m)).collect()
+}
+
 /// What's been drawn so far: the pen's line, its points and the handles being pulled, and
-/// the stretch to where the next point would go; or the freehand stroke. And how to go on,
-/// along the bottom.
-pub(super) fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, m: Mapping, t: &Tokens) {
+/// the stretch to where the next point would go; or the freehand stroke. With symmetry on,
+/// its copies round the centre, fainter. And how to go on, along the bottom.
+pub(super) fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, m: Mapping, t: &Tokens) {
     let dr = &doc.view.drawing;
     if !dr.on() {
         return;
     }
     let line = Stroke::new(1.5, t.accent);
     let thin = Stroke::new(1.0, t.accent);
+    for copy in copies(doc, design) {
+        outline(painter, &copy, m, Stroke::new(1.5, t.accent.gamma_multiply(0.55)));
+    }
     if dr.stroke.len() > 1 {
         painter.add(egui::Shape::line(dr.stroke.iter().map(|&p| m.pos(p)).collect(), line));
     }
@@ -405,6 +450,7 @@ mod tests {
 
     use super::super::points::tests::Window;
     use super::*;
+    use crate::design::symmetry::{Join, Symmetry};
     use crate::design::{COLOURS, Kind};
 
     fn shapes(w: &Window) -> Vec<Shape> {
@@ -510,6 +556,98 @@ mod tests {
         w.key(egui::Key::Escape);
         assert_eq!(w.doc().view.drawing.tool, Tool::Select);
         assert_eq!(w.doc().view.selection, vec![all[1].id], "the last shape drawn stays selected");
+    }
+
+    /// Symmetry set as `how`, about (100, 100).
+    fn symmetry(w: &mut Window, how: Symmetry) {
+        if let Some(d) = w.app.doc_mut() {
+            d.edit_design("", 0.0, |d| d.symmetry = Symmetry { centre: Some((100.0, 100.0)), ..how });
+        }
+    }
+
+    /// Press, drag through the points on the mat, and let go. `during` is called before
+    /// letting go.
+    fn stroke(w: &mut Window, pts: &[Point], during: impl FnOnce(&Window)) {
+        let at: Vec<Pos2> = pts.iter().map(|&p| w.screen(p)).collect();
+        w.frame(vec![Event::PointerMoved(at[0])]);
+        w.press(at[0], true);
+        for &p in &at[1..] {
+            w.frame(vec![Event::PointerMoved(p)]);
+        }
+        during(w);
+        w.press(at[at.len() - 1], false);
+        w.frame(Vec::new());
+    }
+
+    #[test]
+    fn with_symmetry_every_copy_shows_as_it_is_drawn_and_comes_in_one_undo_step() {
+        let mut w = Window::new();
+        w.run(&["design.freehand"]);
+        let on = Symmetry { on: true, count: 6, mirror: true, ..Symmetry::default() };
+        symmetry(&mut w, on);
+        // A line out from near the centre, off the line straight up from it.
+        let line: Vec<Point> = (0..=20).map(|i| (105.0 + f64::from(i), 90.0 - 2.0 * f64::from(i))).collect();
+        stroke(&mut w, &line, |w| {
+            let shown = copies(w.doc(), w.doc().design().unwrap());
+            assert_eq!(shown.len(), 11, "every copy shows while it's drawn");
+            assert!(shapes(w).is_empty(), "nothing is made until it's let go");
+        });
+        let all = shapes(&w);
+        assert_eq!(all.len(), 12);
+        assert_eq!(w.doc().view.selection.len(), 12, "all of them selected");
+        assert_eq!(w.doc().design().unwrap().units(&w.doc().view.selection).len(), 1, "as a group");
+        assert!(copies(w.doc(), w.doc().design().unwrap()).is_empty(), "nothing being drawn");
+        w.run(&["edit.undo"]);
+        assert!(shapes(&w).is_empty(), "one step to undo");
+        w.run(&["edit.redo"]);
+        assert_eq!(shapes(&w).len(), 12);
+        // Off, or one round, it's drawn once.
+        for how in [Symmetry { on: false, ..on }, Symmetry { count: 1, ..on }] {
+            symmetry(&mut w, how);
+            let before = shapes(&w).len();
+            stroke(&mut w, &line, |w| assert!(copies(w.doc(), w.doc().design().unwrap()).is_empty()));
+            assert_eq!(shapes(&w).len(), before + 1);
+        }
+        // Welded, a loop drawn across the line straight up and the one halfway along the sector
+        // is one outline with its eleven copies.
+        symmetry(&mut w, Symmetry { join: Join::Weld, ..on });
+        let before = shapes(&w).len();
+        let petal: Vec<Point> =
+            (0..=72).map(|i| f64::from(i) * 5.0_f64.to_radians()).map(|t| (100.0 + 9.0 * t.cos() + 4.0, 100.0 - 14.0 - 18.0 * t.sin())).collect();
+        stroke(&mut w, &petal, |_| {});
+        let all = shapes(&w);
+        assert_eq!(all.len(), before + 1, "welded into one");
+        let welded = all.last().unwrap();
+        assert!(welded.is_closed() && crate::design::boolean::area(welded).len() == 1);
+    }
+
+    #[test]
+    fn with_symmetry_the_pen_and_the_shapes_on_the_rail_go_round_the_centre() {
+        let mut w = Window::new();
+        w.run(&["design.pen"]);
+        symmetry(&mut w, Symmetry { on: true, count: 4, mirror: false, ..Symmetry::default() });
+        if let Some(d) = w.app.doc_mut() {
+            d.edit_design("", 0.0, |d| d.snap = false);
+        }
+        for p in [(110.0, 80.0), (130.0, 70.0), (120.0, 60.0), (110.0, 80.0)] {
+            click(&mut w, p);
+        }
+        let all = shapes(&w);
+        assert_eq!(all.len(), 4, "four round");
+        assert!(all.iter().all(Shape::is_closed));
+        // The copy turned a quarter: its first point is (100 + 20, 100 + 10).
+        assert!(all.iter().any(|s| points(s).nodes.iter().any(|n| near(n.at, (120.0, 110.0)))));
+        w.run(&["edit.undo"]);
+        assert!(shapes(&w).is_empty());
+        // A heart from the rail goes round too, as one step; text doesn't.
+        symmetry(&mut w, Symmetry { on: true, count: 6, mirror: true, ..Symmetry::default() });
+        w.run(&["design.add_heart"]);
+        assert_eq!(shapes(&w).len(), 12);
+        assert_eq!(w.doc().view.selection.len(), 12);
+        w.run(&["edit.undo"]);
+        assert!(shapes(&w).is_empty());
+        w.run(&["design.add_text"]);
+        assert_eq!(shapes(&w).len(), 1);
     }
 
     #[test]

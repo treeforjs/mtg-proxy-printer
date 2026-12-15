@@ -1322,9 +1322,13 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   kaleidoscope: 6 mirrored makes a snowflake. While it's on, faint lines out from the
   centre show the sectors, and the centre is a small blue circle. It starts in the
   middle of the material, or of the selection when something's selected as you turn
-  symmetry on; drag it with the select tool (it snaps as shapes do), type where it
-  goes, or put it back with **Middle of: Material** or **Selection**. **Make
-  symmetric copies of the selection** (in the section, or the
+  symmetry on; drag it with the select tool (it snaps as shapes do, and the pen's
+  points snap to it), type where it goes, or put it back with **Middle of:
+  Material** or **Selection**. Draw with the pen or freehand and every
+  copy shows, fainter, as you draw; when you finish, the copies are made with what
+  you drew. A shape from the rail (1 to 6) goes out from the centre into the first
+  sector, as far as its copies need to only just touch, and round it; text doesn't
+  repeat. **Make symmetric copies of the selection** (in the section, or the
   command palette) copies shapes already drawn round the centre: turned into each
   sector, and, mirrored, each with a twin reflected across its sector's line. A copy
   that would lie on another isn't made, so a heart straight above the centre isn't

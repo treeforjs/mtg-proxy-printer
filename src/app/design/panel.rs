@@ -222,13 +222,14 @@ impl App {
             self.home = false;
             self.mode = Mode::Cards;
             if let Some(d) = self.doc_mut() {
-                let mut added = 0;
+                let mut added = Vec::new();
                 let text = matches!(kind, Kind::Text(_));
                 d.edit_design("", now, |design| {
-                    let at = design.middle();
-                    added = design.add(Shape::new(kind, at));
+                    let (shape, how) = (Shape::new(kind, design.middle()), design.symmetry);
+                    // With symmetry on, a shape goes round the centre too; text is to type in.
+                    added = if how.draws() && !text { design.add_round(shape, &how) } else { vec![design.add(shape)] };
                 });
-                d.view.selection = vec![added];
+                d.view.selection = added;
                 d.view.edit_text = text;
                 super::draw::leave(&mut d.view);
             }

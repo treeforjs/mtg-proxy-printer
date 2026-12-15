@@ -260,7 +260,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   the Symmetry section of the inspector: 2 to 24 copies round a centre, each mirrored
   too if you like, as in a kaleidoscope (6 mirrored makes a snowflake). Faint lines out
   from the centre show the sectors while it's on; the centre starts in the middle of
-  the material or of the selection, and can be dragged or typed in. **Make symmetric
+  the material or of the selection, and can be dragged or typed in. What you draw with
+  the pen or freehand shows every copy as you draw it, and a shape from the rail goes
+  round the centre; the copies come with it in one step to undo. **Make symmetric
   copies of the selection** copies shapes already drawn round it, grouped with them or
   welded into one outline, in one step to undo, leaving out any copy that would lie on
   another. It's saved with the design.

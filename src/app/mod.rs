@@ -2850,6 +2850,11 @@ impl App {
                     }
                 }
             }
+            // A freehand stroke being drawn, "X,Y X,Y …" in millimetres on the mat.
+            if let (Some(d), Ok(s)) = (self.docs.get_mut(self.active), std::env::var("MTGPP_STROKE")) {
+                let at = |p: &str| p.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+                d.view.drawing.sketch(s.split_whitespace().filter_map(at).collect());
+            }
             if let (Some(d), Ok(sel)) = (self.docs.get_mut(self.active), std::env::var("MTGPP_SELECT")) {
                 if d.project.is_design() {
                     d.view.selection = sel.split(',').filter_map(|s| s.trim().parse().ok()).collect();

@@ -943,7 +943,7 @@ fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, resp: &
         painter.rect(r, 0.0, t.accent.gamma_multiply(0.08), Stroke::new(1.0, t.accent), StrokeKind::Inside);
     }
     points::overlay(ui, painter, doc, design, resp.hover_pos(), m, t);
-    draw::overlay(ui, painter, doc, m, t);
+    draw::overlay(ui, painter, doc, design, m, t);
     if matches!(doc.view.drag, Some(Drag::Move { .. })) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
