@@ -9,6 +9,7 @@
 //! design's material. A pop-up card stands up the selected picture or shape, and a shadow
 //! box is made from the selected picture, in layers. Papercraft unfolds a model opened from
 //! a file (or the little house), printed like dividers or cut with its numbers drawn.
+//! A quilt block's pieces keep the colours of their fabrics.
 
 use egui::{Id, Ui};
 
@@ -28,6 +29,7 @@ use crate::design::monogram::{self, Frame as MonogramFrame, Monogram, Style};
 use crate::design::papercraft::{self, Papercraft};
 use crate::design::popup::{self, Pop, PopUp, PopUpCard};
 use crate::design::rolled::{self, Form, Join, Rolled};
+use crate::design::sewing::{self, Block, Quilt};
 use crate::design::shadow::{self, Nearest, ShadowBox};
 use crate::design::template::{self, BoxSize, CARD_SIZES, Flap, Fold, TagShape, Templates, Which};
 use crate::design::{Design, Op, Shape, length_text};
@@ -693,6 +695,47 @@ fn papercraft_rows(ui: &mut Ui, p: &mut Papercraft, inches: bool, t: &Tokens, pe
     }
 }
 
+/// Whether the pieces of each fabric (each colour) fit in `room` together: each fabric is cut
+/// on a mat of its own.
+fn each_fabric_fits(parts: &[Vec<Shape>], room: (f64, f64)) -> bool {
+    let colour = |p: &Vec<Shape>| p.first().map(|s| s.colour);
+    parts.iter().all(|p| {
+        let same: Vec<Vec<Shape>> = parts.iter().filter(|q| colour(q) == colour(p)).cloned().collect();
+        template::bounds(&same).is_some_and(|b| b.w() <= room.0 && b.h() <= room.1)
+    })
+}
+
+/// A quilt block: which, how big it comes out sewn, its seam allowance, how many blocks, and
+/// its fabrics' colours.
+fn quilt_rows(ui: &mut Ui, q: &mut Quilt, inches: bool, t: &Tokens) {
+    row(ui, "Block", t, |ui| {
+        egui::ComboBox::from_id_salt("design_template_quilt_block").selected_text(q.block.label()).width(ui.available_width()).show_ui(ui, |ui| {
+            for b in Block::ALL {
+                if ui.selectable_label(q.block == b, b.label()).clicked() {
+                    q.block = b;
+                }
+            }
+        });
+    });
+    note(ui, q.block.about(), t);
+    let (lo, hi) = sewing::BLOCK_RANGE;
+    if let Some(v) = row(ui, "Size", t, |ui| length(ui, q.size, inches, lo)) {
+        q.size = v.clamp(lo, hi);
+    }
+    if let Some(v) = super::geometry::seam::allowance_rows(ui, q.allowance, inches, t) {
+        q.allowance = v;
+    }
+    row(ui, "How many", t, |ui| ui.add(egui::DragValue::new(&mut q.blocks).range(1..=sewing::MOST_BLOCKS).speed(0.1)));
+    for f in q.fabrics() {
+        let mut c = q.colour(f);
+        if row(ui, f.label(), t, |ui| egui::color_picker::color_edit_button_srgb(ui, &mut c)).changed() {
+            q.set_colour(f, c);
+        }
+    }
+    row(ui, "", t, |ui| ui.checkbox(&mut q.sewing_lines, "Draw the sewing lines with the pen"));
+    note(ui, &q.note(inches), t);
+}
+
 /// Which code a template is, if it's one.
 fn code_of(which: Which) -> Option<Code> {
     match which {
@@ -741,6 +784,7 @@ fn add_made(doc: &mut Doc, m: &Made, over: Option<u64>, now: f64) -> Vec<u64> {
     let pages = doc.design().map_or(1, crate::design::pages::count);
     match (&m.sheet, &m.pages) {
         (Some(Ok(sheet)), Some(p)) => doc.edit_design("", now, |d| ids = d.add_printed(p.pages.clone(), sheet)),
+        _ if m.of.which == Which::QuiltBlock => doc.edit_design("", now, |d| ids = d.add_pieces(parts)),
         _ if m.of.which == Which::Jigsaw => doc.edit_design("", now, |d| {
             let added = d.add_jigsaw(parts.into_iter().flatten().collect(), over);
             ids = d.with_groups(&added);
@@ -920,6 +964,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::PopUp => popup_rows(ui, &mut s.popup, inches, t),
             Which::ShadowBox => shadow_rows(ui, &mut s.shadow, inches, t),
             Which::Papercraft => papercraft_rows(ui, &mut s.papercraft, inches, t, pending),
+            Which::QuiltBlock => quilt_rows(ui, &mut s.quilt, inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
@@ -974,12 +1019,13 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             (Ok(parts), _, _) => {
                 if let Some(b) = template::bounds(parts) {
                     let size = format!("{} × {}", crate::design::length_text(b.w(), inches), crate::design::length_text(b.h(), inches));
-                    // Pieces of a cone, or of a shadow box, that each fit but not together go on mats
-                    // of their own.
+                    // Pieces of a cone, of a shadow box or of a quilt block (each fabric is cut on
+                    // its own) that each fit but not together go on mats of their own.
                     let room = (design.material.w + 1e-6, design.material.h + 1e-6);
                     let pieces_fit = match s.which {
                         Which::Cone => rolled::make(&making.rolled).is_ok_and(|m| !m.together),
                         Which::ShadowBox => making.shadow.size.0 <= room.0 && making.shadow.size.1 <= room.1,
+                        Which::QuiltBlock => (b.w() > room.0 || b.h() > room.1) && each_fabric_fits(parts, room),
                         _ => false,
                     };
                     if pieces_fit {
@@ -1447,6 +1493,20 @@ mod tests {
         assert!(doc.design().unwrap().get(pic).unwrap().hidden);
         assert!(doc.undo());
         assert_eq!(doc.design().unwrap().shapes.len(), 2);
+    }
+
+    #[test]
+    fn a_quilt_block_too_big_together_fits_a_fabric_at_a_time() {
+        use crate::design::sewing::{self, Quilt};
+        let mat = (304.8 + 1e-6, 304.8 + 1e-6);
+        // A 6 in half-square triangle: two 6 7/8 in triangles, one light and one dark, in rows.
+        let six = sewing::quilt(&Quilt { size: 6.0 * 25.4, ..Quilt::default() }, 304.8).unwrap();
+        let b = template::bounds(&six).unwrap();
+        assert!(b.h() > mat.1, "too tall together");
+        assert!(each_fabric_fits(&six, mat));
+        // Eight blocks: the eight light triangles alone are too big.
+        let eight = sewing::quilt(&Quilt { size: 6.0 * 25.4, blocks: 8, ..Quilt::default() }, 304.8).unwrap();
+        assert!(!each_fabric_fits(&eight, mat));
     }
 
     #[test]

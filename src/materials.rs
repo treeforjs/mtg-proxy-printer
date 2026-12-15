@@ -148,6 +148,8 @@ const BUILT_IN: &[Starting] = &[
     starting("washi-sheet", "Washi sheet", Tool::AutoBlade, 1, 6, 5, 1),
     starting("fabric-bonded", "Fabric, bonded", Tool::AutoBlade, 3, 20, 3, 1),
     starting("felt", "Felt", Tool::Rotary, 0, 20, 3, 1),
+    // Thinner than felt, so a little lighter.
+    starting("fabric-cotton", "Cotton fabric (quilting)", Tool::Rotary, 0, 18, 3, 1),
 ];
 
 impl Starting {
@@ -180,6 +182,7 @@ pub fn tip(id: &str) -> Option<&'static str> {
         "card-stock-laminated" => "Card stock with a laminate or sticker paper on top, film side up. A sharp blade cuts the film cleanly.",
         "chipboard" | "cardboard" => "Tape it to the mat, and slow down: it takes several passes.",
         "felt" | "fabric-bonded" => "Use a strong-grip mat.",
+        "fabric-cotton" => "Pressed, and smoothed onto a strong-grip mat with its selvage (the lengthwise grain) running up and down the mat.",
         _ => return None,
     })
 }
@@ -362,6 +365,7 @@ mod tests {
             "Printable vinyl",
             "Felt",
             "Fabric, bonded",
+            "Cotton fabric",
             "Washi sheet",
             "Thin cardboard",
         ] {

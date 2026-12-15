@@ -9,6 +9,8 @@
 //! are nets worked out from the solid, their numbers printed or drawn (see [`dice`]). A cone
 //! or cylinder is its side unrolled, in pieces when it's too big for the material (see
 //! [`rolled`]). A 3D model is unfolded into pieces to fold and glue (see [`papercraft`]).
+//! A quilt block is its pieces cut from fabric, each with a seam allowance round it (see
+//! [`sewing`]).
 
 use std::f64::consts::PI;
 
@@ -22,6 +24,7 @@ use super::monogram::{self, Monogram};
 use super::papercraft::{self, Papercraft};
 use super::popup::{self, PopUpCard};
 use super::rolled::{self, Rolled};
+use super::sewing::{self, Quilt};
 use super::shadow::{self, ShadowBox};
 use super::text::{self, Text};
 use super::{Design, Kind, Op, Shape};
@@ -66,10 +69,11 @@ pub enum Which {
     PopUp,
     ShadowBox,
     Papercraft,
+    QuiltBlock,
 }
 
 impl Which {
-    pub const ALL: [Which; 18] = [
+    pub const ALL: [Which; 19] = [
         Which::TuckBox,
         Which::LidBox,
         Which::Envelope,
@@ -88,6 +92,7 @@ impl Which {
         Which::PopUp,
         Which::ShadowBox,
         Which::Papercraft,
+        Which::QuiltBlock,
     ];
 
     /// Whether it always prints, then cuts, laid out on a page: see [`Templates::make_on`].
@@ -116,6 +121,7 @@ impl Which {
             Which::PopUp => "Pop-up card",
             Which::ShadowBox => "Shadow box",
             Which::Papercraft => "Papercraft from a 3D model",
+            Which::QuiltBlock => "Quilt block",
         }
     }
 
@@ -171,6 +177,9 @@ impl Which {
             }
             Which::Papercraft => {
                 "An OBJ or STL model unfolded into flat pieces: fold along the scored lines, mountain folds away from you with the print outside and valley folds towards you, and glue each tab under the edge with the same number."
+            }
+            Which::QuiltBlock => {
+                "Its pieces to cut from fabric with the rotary blade, each with the seam allowance round it, in the colour of its fabric. Sew them with that allowance and the block comes out the size it's made at."
             }
         }
     }
@@ -294,6 +303,8 @@ pub struct Templates {
     pub shadow: ShadowBox,
     /// The model to unfold, how big, and how its numbers go on.
     pub papercraft: Papercraft,
+    /// The quilt block, its size, seam allowance and fabrics.
+    pub quilt: Quilt,
 }
 
 impl Default for Templates {
@@ -328,6 +339,7 @@ impl Default for Templates {
             popup: PopUpCard::default(),
             shadow: ShadowBox::default(),
             papercraft: Papercraft::default(),
+            quilt: Quilt::default(),
         }
     }
 }
@@ -353,6 +365,7 @@ impl Templates {
             Which::PopUp => popup::make(&self.popup)?,
             Which::ShadowBox => shadow::make(&self.shadow, material_w)?,
             Which::Dice if !self.prints() => dice::on_sheet(&self.dice, &games::Sheet::across(material_w))?.parts(),
+            Which::QuiltBlock => sewing::quilt(&self.quilt, material_w)?,
             Which::QrCode if !self.prints() => vec![codes::make(&self.codes, Code::Qr)?],
             Which::Barcode if !self.prints() => vec![codes::make(&self.codes, Code::Bar)?],
             Which::Dividers | Which::Counters | Which::QrCode | Which::Barcode | Which::Dice | Which::Papercraft => {
@@ -397,6 +410,16 @@ impl Design {
     /// they're bigger), each part grouped, all in one colour but what a pen draws, which keeps
     /// its ink. Returns their ids.
     pub fn add_template(&mut self, parts: Vec<Vec<Shape>>) -> Vec<u64> {
+        self.put_template(parts, true)
+    }
+
+    /// Add a template's parts as [`Design::add_template`] does, but each in its own colour:
+    /// quilt pieces, each the colour of the fabric it's cut from.
+    pub fn add_pieces(&mut self, parts: Vec<Vec<Shape>>) -> Vec<u64> {
+        self.put_template(parts, false)
+    }
+
+    fn put_template(&mut self, parts: Vec<Vec<Shape>>, one_colour: bool) -> Vec<u64> {
         let Some(b) = bounds(&parts) else { return Vec::new() };
         let (mx, my) = self.middle();
         let dx = if b.w() <= self.material.w { mx - b.center().0 } else { -b.x0 };
@@ -413,6 +436,7 @@ impl Design {
                 let id = self.add(s);
                 // The first takes the next colour, and the rest take the same.
                 match colour {
+                    _ if !one_colour => {}
                     None => colour = self.get(id).map(|s| s.colour),
                     Some(c) => {
                         if let Some(s) = self.get_mut(id)

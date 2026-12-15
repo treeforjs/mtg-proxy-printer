@@ -975,6 +975,23 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     drawn with the pen (in Hershey Sans), then cut, every fold scored. Fold mountain
     folds away from you, with the outside of the model (the print) outside, and
     valley folds towards you.
+  - a **quilt block**'s pieces, to cut from fabric: a half-square triangle, flying
+    geese, square in a square, log cabin, four-patch, nine-patch, hourglass, rail
+    fence or pinwheel, at the **Size** it comes out sewn (4 in to start with; flying
+    geese are half as high as they're wide), as many blocks as you like. Each piece
+    is cut the seam **Allowance** out from its sewing line (1/4 in to start with, or
+    3/8 in, 5/8 in, 15 mm or your own), its corners drawn out to points, so the
+    pieces sewn with that allowance make the block exactly its size: a half-square
+    triangle comes out as the usual rule cuts it, from a square just under ⅞ in
+    bigger, cut across. The pieces are in the colours of their fabrics (**Light**,
+    **Dark** and, for log cabin and rail fence, **Accent**, each a colour you
+    choose), laid out in rows across the material, each fabric's together and each
+    piece turned to lie wider than it's tall, which keeps its straight edges on the
+    grain. **Draw the
+    sewing lines with the pen** draws each piece's sewing line on it. The section
+    says how big a block comes out and how many pieces of each fabric there are.
+    Unlike the other templates, the pieces keep their colours when they're added, so
+    **A mat for each colour** in the Cut step puts each fabric on a mat of its own.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour (the lines the
@@ -1201,6 +1218,25 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   replaces the selection with its bridged outline in one step, text included; a
   middle inside a middle is held on too, and shapes with no middles are left as they
   were.
+- **Seam allowance** makes a pattern piece for fabric. Draw or import the piece as
+  it's sewn, select it, and choose **Add the seam allowance** under **Seam allowance**
+  in the inspector (or **Seam allowance** in the command palette). The piece is cut
+  exactly the **Allowance** out from its outline, all the way round: 1/4 in, 3/8 in,
+  5/8 in, 15 mm, or your own. Its corners are drawn out to a point, the sharpest
+  squared off. The outline itself stays as the sewing line, drawn with the pen,
+  unless you untick **Draw the sewing line with the pen**, when it's taken away.
+  **Notches**, a small V cut into the allowance or a slit, go in the middle of each
+  straight side long enough for one (with **In the middle of each side**),
+  and wherever a line selected with the piece crosses its outline: draw a short line
+  across the edge where you want one to match the pieces up by, and it's used up for
+  the notch. A notch goes half the allowance in (between 1.5 and 6 mm), never to the
+  sewing line. The **Grain line**, drawn with the pen with an arrow at each end,
+  runs up and down the mat (**Lengthwise**: lay the fabric with its selvage that
+  way) or across it at 45° (**Bias**). **Cut 2, the second mirrored** adds a second
+  piece beside the first, flipped left for right, for the other side of a garment.
+  Each piece is grouped with its sewing line, grain line and notches, the piece to
+  cut behind them in a colour of its own, and it's all one step to undo. Cut it from
+  **Cotton fabric** with the rotary blade.
 - **Contour** leaves out some of the separate outlines a shape is drawn with: the
   hole in a letter, to fill it in, or one piece of an imported drawing you don't
   want cut. Select the shape and click the piece in the picture under Contour in
@@ -1330,7 +1366,7 @@ of it as can be. A design that prints is cut from the printed page on a mat.
 panel: copy paper, card stock (light, 65–80 lb and heavy), textured, glitter, foil
 and laminated card stock, photo paper, vellum, kraft board, chipboard (Kraft blade), thin
 cardboard, adhesive, iron-on and printable vinyl, sticker paper, washi sheets,
-bonded fabric, or felt (rotary blade). It fills in the blade settings, says which
+bonded fabric, or cotton fabric and felt (rotary blade). It fills in the blade settings, says which
 blade to put in which holder, and the design keeps it. The settings are starting
 points to try on a spare piece first; changes you make under Blade are kept with the
 material. Add your own materials with **+**: each takes the blade settings as they

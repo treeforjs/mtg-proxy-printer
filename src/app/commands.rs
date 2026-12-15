@@ -213,6 +213,10 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.offset", "Offset", "Design", Some("square-square")), "outline border sticker shadow grow shrink inset outset layer"),
     kw(cmd("design.stencil", "Stencil: add bridges", "Design", Some("spray-can")), "bridges islands middles letters hold sheet spray paint"),
     kw(
+        cmd("design.seam_allowance", "Seam allowance", "Design", Some("scissors")),
+        "sewing pattern piece fabric seam allowance notch notches grain line mirrored cut 2 dressmaking quilting",
+    ),
+    kw(
         cmd("design.repeat", "Repeat the selection…", "Design", Some("grid-3x3")),
         "array copies grid rows columns circle radial round mandala wreath border pattern brick honeycomb step",
     ),

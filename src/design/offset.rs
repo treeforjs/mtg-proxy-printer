@@ -88,7 +88,7 @@ fn lines(shape: &Shape) -> Vec<Vec<Pt>> {
 
 impl Design {
     /// A colour none of the shapes has, or failing that one none of `these` has.
-    fn colour_of_its_own(&self, these: &[Shape]) -> [u8; 3] {
+    pub(super) fn colour_of_its_own(&self, these: &[Shape]) -> [u8; 3] {
         let free = |shapes: &[Shape]| COLOURS.iter().find(|c| !shapes.iter().any(|s| s.colour == **c)).copied();
         free(&self.shapes).or_else(|| free(these)).unwrap_or(COLOURS[0])
     }

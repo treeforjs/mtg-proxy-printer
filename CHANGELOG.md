@@ -211,6 +211,18 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   are numbered. The pieces print in a colour of your own, laid out on page after page,
   then are cut; or the numbers and valley folds are drawn with a pen on plain card.
   Models of up to 600 faces.
+- **Seam allowances for sewing**, under Seam allowance in the inspector: the selected
+  shape is the sewing line, and the piece is cut exactly the allowance out from it (1/4
+  in, 3/8 in, 5/8 in, 15 mm or your own), with the sewing line drawn with the pen if
+  you like, V or slit notches in the middle of the sides and wherever a line drawn
+  across the outline marks one, a grain line (lengthwise or bias), and a second piece
+  mirrored beside it for "cut 2".
+- **Quilt blocks**, under Templates: half-square triangle, flying geese, square in a
+  square, log cabin, four-patch, nine-patch, hourglass, rail fence and pinwheel, at
+  the size they come out sewn. Each piece is cut with the seam allowance round it, in
+  the colour of its fabric, as many blocks as you like, the sewing lines drawn with
+  the pen if you like.
+- **Cotton fabric** in the materials, cut with the rotary blade.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

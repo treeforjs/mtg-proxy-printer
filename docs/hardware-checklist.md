@@ -70,8 +70,9 @@ Letter size throughout, as the app's sheets are unless you change them.
 - [ ] *(optional)* A scrap each of light card stock (50–65 lb), textured, glitter and foil
       card stock, photo paper, vellum, kraft board, printable vinyl, washi sheet and
       bonded fabric, to try their blade settings.
-- [ ] *(optional)* Chipboard (1 mm) or thin cardboard, for the Kraft blade; felt, for the
-      rotary blade; rhinestone template material and a few stones.
+- [ ] *(optional)* Chipboard (1 mm) or thin cardboard, for the Kraft blade; felt and a fat
+      quarter of quilting cotton, for the rotary blade; rhinestone template material and a
+      few stones.
 - [ ] *(optional)* Clear inkjet sticker paper: 2 sheets, for the foils under a clear
       sticker.
 
@@ -612,6 +613,10 @@ force and speed, and the app says so.
       Tape the chipboard to the mat. **Test cut**.
 - [ ] **Felt**: *Cut › Material* **Felt**, the rotary blade in holder 2, a strong-grip
       mat, **Test cut**.
+- [ ] **Cotton fabric**: *Cut › Material* **Cotton fabric (quilting)**, the rotary blade in
+      holder 2, pressed quilting cotton smoothed onto a strong-grip mat, **Test cut**.
+      Then cut a quilt block's pieces (Templates › Quilt block) and check they're cut
+      clean through.
 - [ ] **Punch tool**: a rhinestone template (4.6), with **Punch tool** for **Holder 1**
       under *Tool holders*, and the punch tool in holder 1 in place of the AutoBlade.
 
@@ -619,6 +624,7 @@ force and speed, and the app says so.
 | --- | --- | --- | --- |
 | Kraft blade, chipboard | | | |
 | Rotary blade, felt | | | |
+| Rotary blade, cotton fabric | | | |
 | Punch tool, template material | | | |
 
 ### End of Phase 1

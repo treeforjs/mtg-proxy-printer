@@ -43,6 +43,7 @@ pub mod rhinestone;
 pub mod rolled;
 pub mod scan;
 pub mod separation;
+pub mod sewing;
 pub mod shadow;
 pub mod stencil;
 pub mod sticker;

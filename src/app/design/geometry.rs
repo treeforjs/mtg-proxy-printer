@@ -1,8 +1,9 @@
 //! The selection's outline, in the inspector: warps, the pieces of an outline left out, weld,
-//! slice and the other ways of combining shapes, offsets and stencil bridges; and the commands
-//! behind them.
+//! slice and the other ways of combining shapes, offsets, stencil bridges and seam allowances;
+//! and the commands behind them.
 
 mod contour;
+pub(super) mod seam;
 mod stencil;
 mod warp;
 
@@ -21,7 +22,8 @@ use crate::design::{Design, MM_PER_INCH};
 const SLICE_TIP: &str = "Slice: cut two overlapping shapes into their separate pieces, or a shape in two along a line across it";
 
 /// The commands here, besides Combine's.
-const COMMANDS: [&str; 5] = ["design.slice", "design.uncombine", "design.offset", "design.show_every_piece", "design.stencil"];
+const COMMANDS: [&str; 6] =
+    ["design.slice", "design.uncombine", "design.offset", "design.show_every_piece", "design.stencil", "design.seam_allowance"];
 
 /// Where the offset settings are kept between offsets (and between runs of the app).
 fn offset_id() -> egui::Id {
@@ -57,7 +59,7 @@ impl App {
         Some(match id {
             "design.slice" => two(design, sel),
             "design.uncombine" => combined(design, sel),
-            "design.offset" | "design.stencil" => !sel.is_empty(),
+            "design.offset" | "design.stencil" | "design.seam_allowance" => !sel.is_empty(),
             "design.show_every_piece" => sel.iter().any(|i| design.get(*i).is_some_and(|s| !s.left_out.is_empty())),
             _ => sel.len() >= 2,
         })
@@ -72,6 +74,7 @@ impl App {
         let now = ctx.input(|i| i.time);
         let offset = offset_settings(ctx);
         let bridges = stencil::settings(ctx);
+        let seam = seam::settings(ctx);
         let mut left_alone = 0;
         let outcome = {
             let Some(d) = self.doc_mut() else { return true };
@@ -82,6 +85,7 @@ impl App {
                     (Some(how), _) => design.combine(&sel, how).map(|id| vec![id]),
                     (None, "design.slice") => design.slice(&sel),
                     (None, "design.offset") => design.offset(&sel, &offset),
+                    (None, "design.seam_allowance") => design.seam_allowance(&sel, &seam),
                     (None, "design.stencil") => design.stencil(&sel, &bridges).map(|(ids, left)| {
                         left_alone = left;
                         ids
@@ -126,6 +130,7 @@ pub(super) fn sections(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64],
     }
     offset_section(ui, design, sel, t, pending);
     stencil::section(ui, design, sel, t, pending);
+    seam::section(ui, design, sel, t, pending);
 }
 
 /// A distance in or out, in the design's units; the new distance in millimetres when it's
@@ -295,6 +300,37 @@ mod tests {
         // The settings are drawn in the inspector, in inches too.
         run(&ctx, &mut app, size, &mut time, &["edit.select_all", "design.units"]);
         frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+    }
+
+    #[test]
+    fn a_seam_allowance_makes_a_pattern_piece_in_one_step() {
+        use crate::design::Op;
+        use crate::design::sewing::{Grain, Seam};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 800.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["file.new_design"]);
+        assert!(!app.command_enabled("design.seam_allowance"), "nothing selected");
+        run(&ctx, &mut app, size, &mut time, &["design.add_square"]);
+        let square = design(&app).shapes[0].clone();
+        let (w, _) = square.size();
+        let how = Seam { allowance: 15.0, grain: Grain::Lengthwise, mirrored: true, ..Seam::default() };
+        ctx.data_mut(|d| d.insert_persisted(egui::Id::new("design_seam_settings"), how));
+        // The section is there for a shape with an inside.
+        frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+        run(&ctx, &mut app, size, &mut time, &["design.seam_allowance"]);
+        let d = design(&app);
+        assert_eq!(d.shapes.len(), 6, "the piece to cut, its sewing line and grain line, and all three mirrored");
+        let cut = d.shapes.iter().find(|s| s.op == Op::Cut).unwrap();
+        let (cw, ch) = cut.size();
+        assert!((cw - (w + 30.0)).abs() < 1e-3 && (ch - (w + 30.0)).abs() < 1e-3, "{cw} × {ch}");
+        assert_eq!(d.get(square.id).unwrap().op, Op::Draw, "the square is the sewing line");
+        assert_eq!(app.doc().unwrap().view.selection.len(), 6);
+        run(&ctx, &mut app, size, &mut time, &["edit.undo"]);
+        assert_eq!(design(&app).shapes.len(), 1, "one undo step");
+        // A line alone has nothing to sew round.
+        run(&ctx, &mut app, size, &mut time, &["edit.select_all", "edit.delete", "design.add_line", "design.seam_allowance"]);
+        assert!(toasts(&app).iter().any(|m| m.contains("pattern piece")));
     }
 
     #[test]
