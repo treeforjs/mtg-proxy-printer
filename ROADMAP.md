@@ -40,6 +40,16 @@ Ticked off as each one is done:
 - [x] A deck box sized for the deck in a project and the sleeves it's in
 - [x] Card dividers with tabs, by set or colour, printed and cut
 - [x] Counters and tokens to punch out: +1/+1, poison, life and the like
+- [ ] A picture into layers of vinyl: its colours flattened, and each traced into a
+      layer of its own
+- [ ] Text along any path, not only round a circle
+- [ ] Guides dragged out of the rulers, for shapes to snap to
+- [ ] Designs from a list: a copy for each name or line, for name tags, place cards and
+      labels
+- [ ] A deck box printed with the deck's name and a card's art
+- [ ] Jigsaw puzzles from a picture
+- [ ] QR codes and barcodes
+- [ ] Monograms
 
 ### Tools and line types
 
@@ -63,6 +73,8 @@ Ticked off as each one is done:
 - [x] Mirroring for iron-on and sublimation
 - [x] Kiss-cut sticker sheets
 - [x] Print then cut any design
+- [ ] Bleed for printed designs, so a cut a little off leaves no white edge
+- [ ] Printed designs over several pages, printed and cut in one go
 - [x] A mat preview, with designs split across mats by colour and pieces moved between
       mats
 - [x] Nesting
