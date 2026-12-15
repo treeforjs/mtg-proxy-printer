@@ -12,7 +12,8 @@
 //! ```
 //!
 //! The card images are made once and kept in `MTGPP_SPEED_DIR`; the prepared print images go
-//! in the cache and are cleared first, so the PDF times include preparing them.
+//! in a folder of the check's own, as they do for every test, and are cleared first, so the
+//! PDF times include preparing them.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -469,7 +470,7 @@ fn design_project(dir: &Path) {
 #[test]
 #[ignore = "takes a minute; run in release, see the module's notes"]
 fn big_decks_and_designs() {
-    let (Some(dir), Some(cache)) = (std::env::var_os("MTGPP_SPEED_DIR"), crate::paths::cache_dir()) else {
+    let (Some(dir), Some(_)) = (std::env::var_os("MTGPP_SPEED_DIR"), crate::paths::cache_dir()) else {
         println!("Set MTGPP_SPEED_DIR and XDG_CACHE_HOME (see src/app/speed.rs).");
         return;
     };
@@ -489,7 +490,7 @@ fn big_decks_and_designs() {
             i += 1;
             crate::images::thumbnail(&images[i], 560).map(|t| t.width())
         });
-        let prepared = cache.join("prepared");
+        let prepared = crate::images::prepared_dir().unwrap_or_default();
         cards_project("A cube", &cube(images.get(..540).unwrap_or_default()), &dir, &prepared);
         cards_project("A collection", &collection(&images), &dir, &prepared);
     }

@@ -440,7 +440,62 @@ fn cache_key(source: &[u8], card_w: f64, card_h: f64, bleed: f64, color: ColorAd
 }
 
 fn cache_path(key: &str) -> Option<PathBuf> {
-    paths::cache_dir().map(|d| d.join("prepared").join(format!("{key}.jpg")))
+    prepared_dir().map(|d| d.join(format!("{key}.jpg")))
+}
+
+/// Where prepared images are kept.
+#[cfg(not(test))]
+pub fn prepared_dir() -> Option<PathBuf> {
+    paths::cache_dir().map(|d| d.join("prepared"))
+}
+
+/// In tests, a folder of each test's own, so they leave the real cache alone, and each other.
+#[cfg(test)]
+pub fn prepared_dir() -> Option<PathBuf> {
+    Some(test_cache::dir())
+}
+
+#[cfg(test)]
+mod test_cache {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// A test's folder, deleted when the test's thread ends; `false` for threads working for it.
+    struct Folder(PathBuf, bool);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            if self.1 {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+    }
+
+    thread_local! {
+        static FOLDER: RefCell<Option<Folder>> = const { RefCell::new(None) };
+    }
+
+    /// This thread's folder, made up the first time.
+    pub fn dir() -> PathBuf {
+        static N: AtomicU64 = AtomicU64::new(0);
+        FOLDER.with_borrow_mut(|f| {
+            let f = f.get_or_insert_with(|| {
+                let n = N.fetch_add(1, Ordering::Relaxed);
+                Folder(std::env::temp_dir().join(format!("mtgpp-prepared-{}-{n}", std::process::id())), true)
+            });
+            f.0.clone()
+        })
+    }
+
+    /// This thread works for the test with `dir`, and shares its folder.
+    pub fn share(dir: &std::path::Path) {
+        FOLDER.with_borrow_mut(|f| {
+            if f.as_ref().is_none_or(|kept| kept.0 != dir) {
+                *f = Some(Folder(dir.to_path_buf(), false));
+            }
+        });
+    }
 }
 
 /// Prepare an image file for printing, using the cache when the same file was prepared before.
@@ -483,6 +538,15 @@ const PREPARE_THREADS: usize = 8;
 /// called on this thread once the first `k` are done, for each `k` from 0 to `n - 1` in turn,
 /// as a loop doing one at a time would before starting each.
 pub fn in_parallel<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync, mut ready: impl FnMut(usize)) -> Vec<T> {
+    // In tests, the threads prepare images into the folder of the test that started them.
+    #[cfg(test)]
+    let work = {
+        let dir = test_cache::dir();
+        move |i| {
+            test_cache::share(&dir);
+            work(i)
+        }
+    };
     let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get).clamp(1, PREPARE_THREADS).min(n.max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let mut done: Vec<Option<T>> = std::iter::repeat_with(|| None).take(n).collect();
@@ -550,6 +614,31 @@ mod tests {
                 Rgba([20, 20, 200, 255])
             }
         })
+    }
+
+    #[test]
+    fn tests_prepare_images_in_a_folder_of_their_own() {
+        let mine = prepared_dir().unwrap();
+        assert!(mine.starts_with(std::env::temp_dir()), "{}", mine.display());
+        assert_ne!(Some(&mine), paths::cache_dir().map(|d| d.join("prepared")).as_ref());
+        // The threads preparing images for this test share its folder.
+        assert!(in_parallel(4, |_| prepared_dir(), |_| {}).iter().all(|d| d.as_ref() == Some(&mine)));
+        // Another test's is its own, and goes when that test ends.
+        let src = std::env::temp_dir().join(format!("mtgpp-own-folder-{}.png", std::process::id()));
+        card().save(&src).unwrap();
+        let from = src.clone();
+        let (theirs, kept) = std::thread::spawn(move || {
+            prepare_file(&from, 63.0, 88.0, 2.0, ColorAdjust::default()).unwrap();
+            let theirs = prepared_dir().unwrap();
+            let kept = std::fs::read_dir(&theirs).map_or(0, Iterator::count);
+            (theirs, kept)
+        })
+        .join()
+        .unwrap();
+        assert_ne!(theirs, mine);
+        assert_eq!(kept, 1, "the prepared image is kept there");
+        assert!(!theirs.exists());
+        let _ = std::fs::remove_file(src);
     }
 
     #[test]
