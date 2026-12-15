@@ -48,7 +48,7 @@ Ticked off as each one is done:
       labels
 - [ ] A deck box printed with the deck's name and a card's art
 - [x] Jigsaw puzzles from a picture
-- [ ] QR codes and barcodes
+- [x] QR codes and barcodes
 - [ ] Monograms
 
 ### Tools and line types

@@ -2,7 +2,8 @@
 //! tags, a cake topper, a deck box, card dividers or counters, made to the size typed in and
 //! added to the design. A card project can make a deck box or dividers for its deck, in a
 //! new design. Dividers and counters print: they're laid out on the page the design prints,
-//! a page at a time. A jigsaw puzzle goes over the selected picture, when there's one.
+//! a page at a time. A jigsaw puzzle goes over the selected picture, when there's one. A
+//! QR code or barcode prints like them, or is cut from vinyl.
 
 use egui::{Id, Ui};
 
@@ -13,6 +14,7 @@ use super::super::doc::Doc;
 use super::super::jobs::Msg;
 use super::super::{App, plural};
 use super::panel::{font_picker, length, note, row};
+use crate::design::codes::{self, Code, Codes, Correction, Finish, Symbology};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
 use crate::design::jigsaw::{self, Jigsaw};
 use crate::design::template::{self, BoxSize, CARD_SIZES, Flap, Fold, TagShape, Templates, Which};
@@ -241,6 +243,73 @@ fn jigsaw_note(ui: &mut Ui, j: &Jigsaw, over: bool, design: &Design, doc: &Doc, 
     }
 }
 
+/// A QR code or barcode: what it says, how big it is, and whether it prints or is cut.
+fn code_rows(ui: &mut Ui, c: &mut Codes, code: Code, inches: bool, t: &Tokens) {
+    match code {
+        Code::Qr => {
+            row(ui, "Says", t, |ui| ui.add(egui::TextEdit::singleline(&mut c.qr).hint_text("Text or a link").desired_width(f32::INFINITY)));
+            row(ui, "Correction", t, |ui| choice(ui, &mut c.correction, &Correction::ALL, Correction::label));
+            note(ui, "How much of it can be scuffed or covered and still read. More makes more squares, and smaller ones.", t);
+            if let Some(v) = row(ui, "Size", t, |ui| length(ui, c.qr_size, inches, 5.0)) {
+                c.qr_size = v;
+            }
+        }
+        Code::Bar => {
+            row(ui, "Kind", t, |ui| choice(ui, &mut c.symbology, &Symbology::ALL, Symbology::label));
+            let (says, hint) = match c.symbology {
+                Symbology::Code128 => (&mut c.barcode, "Letters and digits"),
+                Symbology::Ean13 => (&mut c.ean, "12 digits, or 13 with the check digit"),
+            };
+            row(ui, "Says", t, |ui| ui.add(egui::TextEdit::singleline(says).hint_text(hint).desired_width(f32::INFINITY)));
+            if let Some(v) = row(ui, "Size", t, |ui| pair(ui, c.bars, inches)) {
+                c.bars = v;
+            }
+            row(ui, "", t, |ui| ui.checkbox(&mut c.words, "Words under the bars"));
+        }
+    }
+    row(ui, "Finish", t, |ui| choice(ui, &mut c.finish, &Finish::ALL, Finish::label));
+    if c.finish == Finish::Print {
+        row(ui, "How many", t, |ui| ui.add(egui::DragValue::new(&mut c.copies).range(1..=codes::MOST_COPIES).speed(0.1)));
+    }
+}
+
+/// How big a code's squares or bars come out, and cut from vinyl, the weeding it takes and
+/// the room to leave round it.
+fn code_note(ui: &mut Ui, c: &Codes, code: Code, inches: bool, t: &Tokens) {
+    let Some((m, quiet, small)) = codes::advice(c, code) else { return };
+    let each = match code {
+        Code::Qr => format!("Each square is {}.", length_text(m, inches)),
+        Code::Bar => format!("The narrowest bars are {} wide.", length_text(m, inches)),
+    };
+    match c.finish {
+        Finish::Print => note(ui, &each, t),
+        Finish::Cut => {
+            let room = length_text(quiet, inches);
+            note(ui, &format!("{each} Weed out the vinyl between them, and stick it down with {room} clear all round, so it can be read."), t);
+            if let Some(w) = small {
+                super::super::inspector::warning(ui, &w, t);
+            }
+        }
+    }
+}
+
+/// Which code a template is, if it's one.
+fn code_of(which: Which) -> Option<Code> {
+    match which {
+        Which::QrCode => Some(Code::Qr),
+        Which::Barcode => Some(Code::Bar),
+        _ => None,
+    }
+}
+
+/// What a template's called in a sentence.
+fn named(which: Which) -> String {
+    match which {
+        Which::QrCode => "QR code".into(),
+        w => w.label().to_lowercase(),
+    }
+}
+
 /// Open the Templates section, scrolled to, on the template `which`.
 pub(super) fn open_on(ctx: &egui::Context, doc: &mut Doc, which: Which) {
     let mut s = kept(ctx);
@@ -253,6 +322,8 @@ pub(super) fn open_on(ctx: &egui::Context, doc: &mut Doc, which: Which) {
 fn printed_page(s: &mut Templates) -> (&mut usize, (&'static str, &'static str)) {
     match s.which {
         Which::Counters => (&mut s.counters.page, ("counter", "counters")),
+        Which::QrCode => (&mut s.codes.page, ("QR code", "QR codes")),
+        Which::Barcode => (&mut s.codes.page, ("barcode", "barcodes")),
         _ => (&mut s.dividers.page, ("divider", "dividers")),
     }
 }
@@ -411,6 +482,8 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::Dividers => divider_rows(ui, &mut s, inches, t),
             Which::Counters => counter_rows(ui, &mut s.counters, inches, t),
             Which::Jigsaw => jigsaw_rows(ui, &mut s.jigsaw, picture.map(|(_, size)| size), inches, t),
+            Which::QrCode => code_rows(ui, &mut s.codes, Code::Qr, inches, t),
+            Which::Barcode => code_rows(ui, &mut s.codes, Code::Bar, inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
@@ -425,13 +498,16 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         if s.which == Which::Jigsaw {
             jigsaw_note(ui, &making.jigsaw, over.is_some(), design, doc, t);
         }
-        let sheet = s.which.prints().then(|| Sheet::for_design(design, &doc.project.layout));
+        if let Some(code) = code_of(s.which) {
+            code_note(ui, &s.codes, code, inches, t);
+        }
+        let sheet = s.prints().then(|| Sheet::for_design(design, &doc.project.layout));
         let m = made(ui.ctx(), &making, design.material.w, sheet);
         let mut add = false;
         match (&m.parts, &m.sheet, &m.pages) {
             (Err(e), _, _) => super::super::inspector::warning(ui, e, t),
             (Ok(_), Some(Ok(sheet)), Some(p)) => {
-                let what = s.which.label().to_lowercase();
+                let what = named(s.which);
                 let (page, noun) = printed_page(&mut s);
                 page_rows(ui, page, p, sheet, design, noun, t);
                 let label = if p.pages > 1 { format!("Add page {} of the {what}", p.page + 1) } else { format!("Add the {what}") };
@@ -469,7 +545,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
                         t,
                     );
                 }
-                add = craft_ui::button(ui, &format!("Add the {}", s.which.label().to_lowercase()), Variant::Primary).clicked();
+                add = craft_ui::button(ui, &format!("Add the {}", named(s.which)), Variant::Primary).clicked();
             }
         }
         ui.data_mut(|d| d.insert_temp(settings_id(), s));
@@ -818,5 +894,40 @@ mod tests {
         assert!(doc.undo());
         assert!(doc.design().unwrap().shapes.is_empty() && doc.design().unwrap().material == Material::default());
         assert!(!doc.can_undo());
+    }
+
+    #[test]
+    fn a_qr_code_prints_on_a_page_or_is_cut_from_vinyl_in_one_undo_step() {
+        use crate::design::{Material, print};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        app.pending.push("design.templates".into());
+        frame(&ctx, &mut app, &mut time);
+        let made_id = Id::new("design_template_made");
+        // Printed: as many as asked for, on a page.
+        let codes = Codes { copies: 6, ..Codes::default() };
+        ctx.data_mut(|d| d.insert_temp(settings_id(), Templates { which: Which::QrCode, codes: codes.clone(), ..Templates::default() }));
+        frame(&ctx, &mut app, &mut time);
+        let m = ctx.data(|d| d.get_temp::<Made>(made_id)).unwrap();
+        assert_eq!(m.pages.as_ref().map(|p| p.total), Some(6));
+        let doc = app.doc_mut().unwrap();
+        assert_eq!(add_made(doc, &m, None, 1.0).len(), 6);
+        let design = doc.design().unwrap();
+        assert_eq!(design.material, Material { w: 215.9, h: 279.4 });
+        assert!(print::check(design, &doc.project.layout).is_ok());
+        assert!(doc.undo() && doc.design().unwrap().shapes.is_empty() && !doc.can_undo());
+        // Cut from vinyl: its squares, one shape, in the middle of the material.
+        let codes = Codes { finish: Finish::Cut, qr_size: 90.0, ..codes };
+        ctx.data_mut(|d| d.insert_temp(settings_id(), Templates { which: Which::QrCode, codes, ..Templates::default() }));
+        frame(&ctx, &mut app, &mut time);
+        let m = ctx.data(|d| d.get_temp::<Made>(made_id)).unwrap();
+        assert!(m.sheet.is_none());
+        let doc = app.doc_mut().unwrap();
+        let ids = add_made(doc, &m, None, 2.0);
+        let design = doc.design().unwrap();
+        assert_eq!((ids.len(), design.shapes.len()), (1, 1));
+        assert!(!design.shapes[0].print && design.material == Material::default());
+        assert!(doc.undo() && !doc.can_undo());
     }
 }

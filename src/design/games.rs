@@ -254,7 +254,7 @@ pub const PRINTED_GAP_MM: f64 = 4.0;
 /// Lay `pieces` out in rows `gap` apart, in the middle of the sheet clear of its marks, a
 /// page full at a time, and keep those of page `page` (from 0; the last when there are fewer
 /// pages). `what` names one, to say when not even one fits.
-fn lay_out(pieces: Vec<Shape>, sheet: &Sheet, gap: f64, page: usize, what: &str) -> Result<Pages, String> {
+pub(super) fn lay_out(pieces: Vec<Shape>, sheet: &Sheet, gap: f64, page: usize, what: &str) -> Result<Pages, String> {
     let total = pieces.len();
     let (cw, ch) = pieces.iter().filter_map(Shape::bounds).fold((0.0_f64, 0.0_f64), |(w, h), b| (w.max(b.w()), h.max(b.h())));
     let a = sheet.area;
@@ -672,12 +672,15 @@ pub fn counters(c: &Counters, sheet: &Sheet) -> Result<Pages, String> {
 }
 
 impl Templates {
-    /// A printed template (card dividers or counters), laid out on the sheet: the page of
-    /// them asked for. Other templates are made with [`Templates::make`].
+    /// A printed template (card dividers, counters, or a QR code or barcode to print), laid
+    /// out on the sheet: the page of them asked for. Other templates are made with
+    /// [`Templates::make`].
     pub fn make_on(&self, sheet: &Sheet) -> Result<Pages, String> {
         match self.which {
             Which::Dividers => dividers(&self.deck, &self.dividers, sheet),
             Which::Counters => counters(&self.counters, sheet),
+            Which::QrCode => super::codes::on_sheet(&self.codes, super::codes::Code::Qr, sheet),
+            Which::Barcode => super::codes::on_sheet(&self.codes, super::codes::Code::Bar, sheet),
             _ => Err("This template isn't printed.".into()),
         }
     }

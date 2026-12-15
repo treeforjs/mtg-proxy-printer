@@ -3,11 +3,13 @@
 //! rather than stretched to it, so flaps and tabs stay the size they work at. Each is an
 //! outline to cut and, where it folds, its folds as a shape of their own set to Score,
 //! grouped with it. Card dividers and counters print, then cut (see [`games`]). A jigsaw
-//! puzzle is cut as lines between its pieces (see [`jigsaw`]).
+//! puzzle is cut as lines between its pieces (see [`jigsaw`]). A QR code or barcode prints,
+//! or is cut from vinyl (see [`codes`]).
 
 use std::f64::consts::PI;
 
 use super::boolean::{self, Area};
+use super::codes::{self, Code, Codes, Finish};
 use super::games;
 use super::geom::{self, Bounds, El, Point};
 use super::jigsaw::{self, Jigsaw};
@@ -46,10 +48,12 @@ pub enum Which {
     Dividers,
     Counters,
     Jigsaw,
+    QrCode,
+    Barcode,
 }
 
 impl Which {
-    pub const ALL: [Which; 10] = [
+    pub const ALL: [Which; 12] = [
         Which::TuckBox,
         Which::LidBox,
         Which::Envelope,
@@ -60,9 +64,12 @@ impl Which {
         Which::Dividers,
         Which::Counters,
         Which::Jigsaw,
+        Which::QrCode,
+        Which::Barcode,
     ];
 
-    /// Whether it prints, then cuts, laid out on a page: see [`Templates::make_on`].
+    /// Whether it always prints, then cuts, laid out on a page: see [`Templates::make_on`].
+    /// A QR code or barcode prints when it's set to: see [`Templates::prints`].
     pub fn prints(self) -> bool {
         matches!(self, Which::Dividers | Which::Counters)
     }
@@ -79,6 +86,8 @@ impl Which {
             Which::Dividers => "Card dividers",
             Which::Counters => "Counters and tokens",
             Which::Jigsaw => "Jigsaw puzzle",
+            Which::QrCode => "QR code",
+            Which::Barcode => "Barcode",
         }
     }
 
@@ -110,6 +119,12 @@ impl Which {
             }
             Which::Jigsaw => {
                 "Pieces with round tabs, cut as lines across and down and a border round them, so no edge is cut twice. With a picture selected it covers the picture, which prints, and the pieces are cut where it printed. Cut it from heavy card stock, or chipboard with the Kraft blade."
+            }
+            Which::QrCode => {
+                "Text or a link, for a phone to read. Printed, it prints black and is cut round the clear border a reader needs. Cut from vinyl, the squares that touch are joined, and you weed out the rest."
+            }
+            Which::Barcode => {
+                "Code 128 for any text, or EAN-13 for a 13-digit number, with the words under it if you like. Printed, it prints black and is cut round its clear border; cut from vinyl, you weed out the spaces."
             }
         }
     }
@@ -217,6 +232,8 @@ pub struct Templates {
     pub counters: games::Counters,
     /// A jigsaw puzzle's size, its pieces and their tabs.
     pub jigsaw: Jigsaw,
+    /// What a QR code or barcode says, how big it is, and whether it prints or is cut.
+    pub codes: Codes,
 }
 
 impl Default for Templates {
@@ -243,6 +260,7 @@ impl Default for Templates {
             dividers: games::Dividers::default(),
             counters: games::Counters::default(),
             jigsaw: Jigsaw::default(),
+            codes: Codes::default(),
         }
     }
 }
@@ -262,9 +280,17 @@ impl Templates {
             Which::Tags => tags(self.tag, self.hole, self.tag_shape, self.tags, material_w)?,
             Which::Topper => vec![topper(&self.words, &self.font, self.topper_w, self.stake)?],
             Which::DeckBox => games::deck_box(&self.deck, material_w)?,
-            Which::Dividers | Which::Counters => self.make_on(&games::Sheet::across(material_w))?.parts(),
             Which::Jigsaw => vec![jigsaw::make(&self.jigsaw)?],
+            Which::QrCode if !self.prints() => vec![codes::make(&self.codes, Code::Qr)?],
+            Which::Barcode if !self.prints() => vec![codes::make(&self.codes, Code::Bar)?],
+            Which::Dividers | Which::Counters | Which::QrCode | Which::Barcode => self.make_on(&games::Sheet::across(material_w))?.parts(),
         })
+    }
+
+    /// Whether the template chosen prints, then cuts, laid out on a page: see
+    /// [`Templates::make_on`].
+    pub fn prints(&self) -> bool {
+        self.which.prints() || matches!(self.which, Which::QrCode | Which::Barcode) && self.codes.finish == Finish::Print
     }
 }
 

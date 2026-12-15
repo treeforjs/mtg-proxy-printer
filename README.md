@@ -741,6 +741,16 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     it: the picture prints, and the pieces are cut where it printed. Without one, it's
     for card that's printed already, or plain. Cut it from heavy card stock, or from
     chipboard with the Kraft blade: choose either under **Material** in the Cut step.
+  - a **QR code** of any text or link, or a **barcode**: Code 128 for any text, or
+    EAN-13 for a 12- or 13-digit number (type 12 and the check digit is worked out; a
+    13th is checked), with its words under the bars if you like. **Correction** sets
+    how much of a QR code can be scuffed or covered and it still reads: more makes
+    more squares, and smaller ones. **Print, then cut** prints it black on white and
+    cuts round the clear border a reader needs (4 squares wide round a QR code), as
+    many as you like, laid out on the page like counters. **Cut from vinyl** cuts the
+    squares or bars, those that touch joined into one outline, for you to weed out the
+    rest; the section says how big each square is, and points out squares under 3 mm
+    or bars under 1 mm as fiddly to weed. Stick it down with its clear border free.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour, each piece

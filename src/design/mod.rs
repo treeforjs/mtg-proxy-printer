@@ -3,6 +3,7 @@
 //! way the cards do.
 
 pub mod boolean;
+pub mod codes;
 pub mod contour;
 pub mod cut;
 pub mod export;

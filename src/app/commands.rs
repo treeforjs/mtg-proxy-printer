@@ -112,7 +112,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     kw(
         cmd("design.templates", "Templates…", "Design", Some("package")),
-        "box tuck lid envelope folded card gift tag cake topper net deck sleeves dividers tabs counters tokens punch jigsaw puzzle pieces",
+        "box tuck lid envelope folded card gift tag cake topper net deck sleeves dividers tabs counters tokens punch jigsaw puzzle pieces qr code barcode ean code 128 link",
     ),
     kw(
         cmd("design.import", "Import a drawing or picture…", "Design", Some("file-up")),

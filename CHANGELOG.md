@@ -129,6 +129,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   selected, or **Make a jigsaw…** in the picture's settings, the puzzle covers the
   picture, which prints, and the pieces are cut where it printed; without one, it's for
   card that's printed already, or plain.
+- **QR codes and barcodes**, under Templates. A QR code of any text or link, with 7%,
+  15%, 25% or 30% error correction and the size you choose; a Code 128 barcode of any
+  text, or an EAN-13 of a 12- or 13-digit number (the check digit worked out, or
+  checked), with its words under the bars if you like. Each prints, black on white,
+  and is cut round the clear border a reader needs, as many as you like on a page;
+  or it's cut from vinyl, the squares that touch joined into one outline, for you to
+  weed. Squares under 3 mm, or bars under 1 mm, are pointed out as fiddly to weed.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the
