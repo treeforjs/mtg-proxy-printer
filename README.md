@@ -844,6 +844,24 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     it all cuts as one piece; the section points out a piece that would come loose.
     Untick **Weld into one piece** to keep the letters, and the frame, as shapes of
     their own, grouped.
+  - **paper dice**: a d4, d6, d8, d10, d12 or d20, laid flat as a net to cut out, fold
+    and glue. Size it by its **Height**, how tall it stands on a face (on a d4, from a
+    face to the corner on top), or by its **Edge** (a d10's long edges, from its
+    points); the section says how long its edges come out and how tall it stands. The
+    net is worked out from the die itself, its faces joined by scored folds, with a
+    glue tab on one of each pair of edges that meet when it's folded, put where it
+    doesn't cover a face. **Numbers**: **Printed** prints them in black or white,
+    whichever shows on the **Colour** you choose, and cuts each die out where it
+    printed, laid out on the page like counters; **Pen** has the pen draw them, in
+    Hershey Sans, before the folds are scored; **None** leaves the faces plain.
+    Opposite faces add up to one more than the sides (1 and 6 on a d6, 1 and 20 on a
+    d20), with 1, 2 and 3 going anticlockwise round the corner they meet at on a d6. A
+    d10 is numbered 0 to 9, opposite faces adding up to 9 and the even numbers round
+    one point. A d4 has each corner's number at that corner of the three faces that
+    meet there, so the roll is the number on top. 6 and 9 have a dot after them on
+    dice that have both. Make as many as you like, up to 30. Fold every scored line
+    with the numbers outside, then glue the tabs inside, closing the last face over
+    them.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour, each piece

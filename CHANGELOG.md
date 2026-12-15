@@ -156,6 +156,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   the frame's or bars' thickness and the gap inside them (less than 0 runs the letters
   or the word into them). It's welded into one piece, or kept as letters of their own;
   a piece that would come loose is pointed out.
+- **Paper dice**, under Templates: a d4, d6, d8, d10, d12 or d20 laid flat as a net to
+  cut out, fold and glue, sized by how tall it stands or by its edge. The net is worked
+  out from the die itself, its folds scored and a glue tab on one of each pair of edges
+  that meet, where it doesn't cover a face. The numbers print (and each die is cut out
+  where it printed, as many as you like on a page), are drawn with the pen, or are left
+  off. Opposite faces add up to one more than the sides; a d10 is numbered 0 to 9, its
+  even numbers round one point, and a d4 at its corners, the roll being the number on top.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

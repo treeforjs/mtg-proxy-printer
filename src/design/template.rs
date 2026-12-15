@@ -5,12 +5,14 @@
 //! grouped with it. Card dividers and counters print, then cut (see [`games`]), and so can a
 //! deck box (see [`deck_box`](super::deck_box)). A jigsaw puzzle is cut as lines between its
 //! pieces (see [`jigsaw`]). A QR code or barcode prints, or is cut from vinyl (see
-//! [`codes`]). A monogram is letters welded into one piece (see [`monogram`]).
+//! [`codes`]). A monogram is letters welded into one piece (see [`monogram`]). Paper dice
+//! are nets worked out from the solid, their numbers printed or drawn (see [`dice`]).
 
 use std::f64::consts::PI;
 
 use super::boolean::{self, Area};
 use super::codes::{self, Code, Codes, Finish};
+use super::dice::{self, Dice};
 use super::games;
 use super::geom::{self, Bounds, El, Point};
 use super::jigsaw::{self, Jigsaw};
@@ -53,10 +55,11 @@ pub enum Which {
     QrCode,
     Barcode,
     Monogram,
+    Dice,
 }
 
 impl Which {
-    pub const ALL: [Which; 13] = [
+    pub const ALL: [Which; 14] = [
         Which::TuckBox,
         Which::LidBox,
         Which::Envelope,
@@ -70,6 +73,7 @@ impl Which {
         Which::QrCode,
         Which::Barcode,
         Which::Monogram,
+        Which::Dice,
     ];
 
     /// Whether it always prints, then cuts, laid out on a page: see [`Templates::make_on`].
@@ -93,6 +97,7 @@ impl Which {
             Which::QrCode => "QR code",
             Which::Barcode => "Barcode",
             Which::Monogram => "Monogram",
+            Which::Dice => "Paper dice",
         }
     }
 
@@ -133,6 +138,9 @@ impl Which {
             }
             Which::Monogram => {
                 "One to three initials: first name, surname, middle name, the surname's in the middle and bigger when there are three. Alone, in a frame, or one big letter split by a band with a word in it. Welded, it cuts as one piece."
+            }
+            Which::Dice => {
+                "A die laid flat, to cut out and fold, with a glue tab on one of each pair of edges that meet. Opposite faces add up to one more than the sides; a d10 is numbered 0 to 9, and a d4 at its corners, the number at the top being the roll. Fold every scored line with the numbers outside, then glue the tabs inside, the last face closing over them."
             }
         }
     }
@@ -246,6 +254,8 @@ pub struct Templates {
     pub codes: Codes,
     /// A monogram's initials, font and style.
     pub monogram: Monogram,
+    /// Paper dice: which, how big, and how they're numbered.
+    pub dice: Dice,
 }
 
 impl Default for Templates {
@@ -275,6 +285,7 @@ impl Default for Templates {
             jigsaw: Jigsaw::default(),
             codes: Codes::default(),
             monogram: Monogram::default(),
+            dice: Dice::default(),
         }
     }
 }
@@ -296,19 +307,24 @@ impl Templates {
             Which::DeckBox => games::deck_box(&self.deck, material_w)?,
             Which::Jigsaw => vec![jigsaw::make(&self.jigsaw)?],
             Which::Monogram => vec![monogram::make(&self.monogram)?],
+            Which::Dice if !self.prints() => dice::on_sheet(&self.dice, &games::Sheet::across(material_w))?.parts(),
             Which::QrCode if !self.prints() => vec![codes::make(&self.codes, Code::Qr)?],
             Which::Barcode if !self.prints() => vec![codes::make(&self.codes, Code::Bar)?],
-            Which::Dividers | Which::Counters | Which::QrCode | Which::Barcode => self.make_on(&games::Sheet::across(material_w))?.parts(),
+            Which::Dividers | Which::Counters | Which::QrCode | Which::Barcode | Which::Dice => {
+                self.make_on(&games::Sheet::across(material_w))?.parts()
+            }
         })
     }
 
     /// Whether the template chosen prints, then cuts, laid out on a page: card dividers and
-    /// counters always do, a deck box does when its front is printed, and a QR code or
-    /// barcode when it's printed rather than cut from vinyl. See [`Templates::make_on`].
+    /// counters always do, a deck box does when its front is printed, a QR code or barcode
+    /// when it's printed rather than cut from vinyl, and dice when their numbers are printed.
+    /// See [`Templates::make_on`].
     pub fn prints(&self) -> bool {
         self.which.prints()
             || (self.which == Which::DeckBox && self.face.print)
             || (matches!(self.which, Which::QrCode | Which::Barcode) && self.codes.finish == Finish::Print)
+            || (self.which == Which::Dice && self.dice.numbers == dice::Numbers::Printed)
     }
 }
 

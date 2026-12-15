@@ -282,8 +282,15 @@ pub const PRINTED_GAP_MM: f64 = 4.0;
 /// Lay `pieces` out in rows `gap` apart, in the middle of the sheet clear of its marks, a
 /// page full at a time. `what` names one, to say when not even one fits.
 pub(super) fn lay_out(pieces: Vec<Shape>, sheet: &Sheet, gap: f64, what: &str) -> Result<Pages, String> {
-    let total = pieces.len();
-    let (cw, ch) = pieces.iter().filter_map(Shape::bounds).fold((0.0_f64, 0.0_f64), |(w, h), b| (w.max(b.w()), h.max(b.h())));
+    lay_out_parts(pieces.into_iter().map(|p| vec![p]).collect(), sheet, gap, what)
+}
+
+/// [`lay_out`] for parts of more than one shape (a piece and its folds, say), each moved as
+/// one and grouped, when it's more than one shape, when it's added.
+pub(super) fn lay_out_parts(parts: Vec<Vec<Shape>>, sheet: &Sheet, gap: f64, what: &str) -> Result<Pages, String> {
+    let total = parts.len();
+    let boxes: Vec<Option<Bounds>> = parts.iter().map(|p| geom::union_all(p.iter().filter_map(Shape::bounds))).collect();
+    let (cw, ch) = boxes.iter().flatten().fold((0.0_f64, 0.0_f64), |(w, h), b| (w.max(b.w()), h.max(b.h())));
     let a = sheet.area;
     let inside = if sheet.page.is_some() { " inside the registration marks" } else { "" };
     let too_big = || format!("{what} doesn't fit on {}{inside}. Make it smaller.", sheet.label);
@@ -305,15 +312,14 @@ pub(super) fn lay_out(pieces: Vec<Shape>, sheet: &Sheet, gap: f64, what: &str) -
     }
     let per_page = cells.len();
     let mut pages: Vec<Vec<Shape>> = Vec::new();
-    for (k, mut s) in pieces.into_iter().enumerate() {
+    for (k, (part, b)) in parts.into_iter().zip(boxes).enumerate() {
         let Some(&(x, y)) = cells.get(k % per_page) else { continue };
-        if let Some(b) = s.bounds() {
-            s.x += x + (cw - b.w()) / 2.0 - b.x0;
-            s.y += y + (ch - b.h()) / 2.0 - b.y0;
-        }
+        let (dx, dy) = b.map_or((0.0, 0.0), |b| (x + (cw - b.w()) / 2.0 - b.x0, y + (ch - b.h()) / 2.0 - b.y0));
+        let group = (part.len() > 1).then_some(k as u64 + 1);
+        let moved = part.into_iter().map(|s| Shape { x: s.x + dx, y: s.y + dy, group: group.or(s.group), ..s });
         match pages.last_mut() {
-            Some(page) if k % per_page != 0 => page.push(s),
-            _ => pages.push(vec![s]),
+            Some(page) if k % per_page != 0 => page.extend(moved),
+            _ => pages.push(moved.collect()),
         }
     }
     Ok(Pages { pages, per_page, total, note: None })
@@ -718,9 +724,10 @@ pub fn counters(c: &Counters, sheet: &Sheet) -> Result<Pages, String> {
 }
 
 impl Templates {
-    /// A printed template (card dividers, counters, a deck box printed on the outside, or a
-    /// QR code or barcode to print), laid out on the sheet, page after page. Other templates
-    /// are made with [`Templates::make`].
+    /// A printed template (card dividers, counters, a deck box printed on the outside, a QR
+    /// code or barcode to print, or dice), laid out on the sheet, page after page. Other
+    /// templates are made with [`Templates::make`]; dice that don't print are laid out in
+    /// rows across the material here too.
     pub fn make_on(&self, sheet: &Sheet) -> Result<Pages, String> {
         match self.which {
             Which::Dividers => dividers(&self.deck, &self.dividers, sheet),
@@ -728,6 +735,7 @@ impl Templates {
             Which::DeckBox if self.face.print => super::deck_box::printed(&self.deck, &self.face, sheet),
             Which::QrCode => super::codes::on_sheet(&self.codes, super::codes::Code::Qr, sheet),
             Which::Barcode => super::codes::on_sheet(&self.codes, super::codes::Code::Bar, sheet),
+            Which::Dice => super::dice::on_sheet(&self.dice, sheet),
             _ => Err("This template isn't printed.".into()),
         }
     }

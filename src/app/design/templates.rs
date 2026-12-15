@@ -4,7 +4,8 @@
 //! new design. Dividers and counters print: they're laid out on the page the design prints,
 //! page after page, and added all at once. A jigsaw puzzle goes over the selected picture,
 //! when there's one. A QR code or barcode prints like them, or is cut from vinyl. A monogram
-//! is welded into one piece, or kept as letters.
+//! is welded into one piece, or kept as letters. Paper dice print their numbers like
+//! counters, or have them drawn with the pen.
 
 use egui::{Id, Ui};
 
@@ -17,6 +18,7 @@ use super::super::{App, plural};
 use super::panel::{font_picker, length, note, row};
 use crate::design::codes::{self, Code, Codes, Correction, Finish, Symbology};
 use crate::design::deck_box::{self, CardArt, Crop, DeckFace, NameAlso};
+use crate::design::dice::{self, Dice, Die, Numbers, SizeBy};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
 use crate::design::jigsaw::{self, Jigsaw};
 use crate::design::monogram::{self, Frame as MonogramFrame, Monogram, Style};
@@ -416,6 +418,42 @@ fn monogram_rows(ui: &mut Ui, m: &mut Monogram, inches: bool, t: &Tokens) {
     row(ui, "", t, |ui| ui.checkbox(&mut m.welded, "Weld into one piece"));
 }
 
+/// Paper dice: which, how big, how they're numbered and how many.
+fn dice_rows(ui: &mut Ui, d: &mut Dice, inches: bool, t: &Tokens) {
+    row(ui, "Die", t, |ui| {
+        egui::ComboBox::from_id_salt("design_template_die").selected_text(d.die.label()).width(ui.available_width()).show_ui(ui, |ui| {
+            for v in Die::ALL {
+                if ui.selectable_label(d.die == v, v.label()).clicked() {
+                    d.die = v;
+                }
+            }
+        });
+    });
+    row(ui, "Size by", t, |ui| choice(ui, &mut d.by, &SizeBy::ALL, SizeBy::label));
+    if let Some(v) = row(ui, "Size", t, |ui| length(ui, d.size, inches, 5.0)) {
+        d.size = v;
+    }
+    row(ui, "Numbers", t, |ui| choice(ui, &mut d.numbers, &Numbers::ALL, Numbers::label));
+    if d.numbers == Numbers::Printed {
+        row(ui, "Colour", t, |ui| egui::color_picker::color_edit_button_srgb(ui, &mut d.colour));
+    }
+    row(ui, "How many", t, |ui| ui.add(egui::DragValue::new(&mut d.count).range(1..=dice::MOST_DICE).speed(0.1)));
+}
+
+/// How big a die comes out, and what its numbers take.
+fn dice_note(ui: &mut Ui, d: &Dice, inches: bool, t: &Tokens) {
+    let (edge, height) = d.measures();
+    let edges = if d.die == Die::D10 { "Its long edges are" } else { "Its edges are" };
+    note(ui, &format!("{edges} {}, and it stands {} tall.", length_text(edge, inches), length_text(height, inches)), t);
+    match d.numbers {
+        Numbers::Printed => note(ui, "The numbers print, then each die is cut out where it printed and its folds are scored.", t),
+        Numbers::Pen => {
+            note(ui, &format!("The pen draws the numbers in {} before the folds are scored: put a fine pen in the other holder.", dice::PEN_FONT), t)
+        }
+        Numbers::None => {}
+    }
+}
+
 /// Which code a template is, if it's one.
 fn code_of(which: Which) -> Option<Code> {
     match which {
@@ -447,6 +485,7 @@ fn printed_noun(which: Which) -> (&'static str, &'static str) {
         Which::Counters => ("counter", "counters"),
         Which::QrCode => ("QR code", "QR codes"),
         Which::Barcode => ("barcode", "barcodes"),
+        Which::Dice => ("die", "dice"),
         _ => ("divider", "dividers"),
     }
 }
@@ -619,6 +658,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::QrCode => code_rows(ui, &mut s.codes, Code::Qr, inches, t),
             Which::Barcode => code_rows(ui, &mut s.codes, Code::Bar, inches, t),
             Which::Monogram => monogram_rows(ui, &mut s.monogram, inches, t),
+            Which::Dice => dice_rows(ui, &mut s.dice, inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
@@ -636,6 +676,9 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         }
         if let Some(code) = code_of(s.which) {
             code_note(ui, &s.codes, code, inches, t);
+        }
+        if s.which == Which::Dice {
+            dice_note(ui, &s.dice, inches, t);
         }
         let sheet = s.prints().then(|| Sheet::for_design(design, &doc.project.layout));
         let m = made(ui.ctx(), &making, design.material.w, sheet);
