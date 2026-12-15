@@ -11,6 +11,7 @@ mod doc;
 mod grooves;
 mod inspector;
 mod jobs;
+mod keyboard;
 mod materials;
 mod measure;
 mod playtest;
@@ -675,6 +676,10 @@ impl App {
             "edit.undo" => self.doc().is_some_and(Doc::can_undo),
             "edit.delete" => self.doc().is_some_and(|d| d.selected.is_some()),
             "edit.redo" => self.doc().is_some_and(Doc::can_redo),
+            "app.next_tab" | "app.prev_tab" => !self.docs.is_empty(),
+            "mode.cards" | "mode.print" | "mode.cut" => {
+                self.docs.is_empty() || Mode::ALL.into_iter().find(|m| m.command() == id).is_some_and(|m| self.modes().contains(&m))
+            }
             "sheet.next" => self.doc().is_some_and(|d| d.sheet + 1 < d.sheets()),
             "sheet.prev" => self.doc().is_some_and(|d| d.sheet > 0),
             _ => true,
@@ -706,20 +711,6 @@ impl App {
         }
         items.extend(self.library_items());
         items
-    }
-
-    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
-            return; // typing in a field
-        }
-        for c in COMMANDS {
-            if let Some(s) = c.shortcut
-                && self.command_enabled(c.id)
-                && ctx.input_mut(|i| i.consume_shortcut(&s))
-            {
-                self.pending.push(c.id.to_owned());
-            }
-        }
     }
 
     fn run(&mut self, ctx: &egui::Context, id: &str) {
@@ -781,6 +772,8 @@ impl App {
                 }
             }
             "app.home" => self.home = true,
+            "app.next_tab" => self.next_tab(false),
+            "app.prev_tab" => self.next_tab(true),
             "edit.undo" => {
                 if let Some(d) = self.doc_mut() {
                     d.undo();
@@ -2189,6 +2182,7 @@ impl App {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
                 let home = craft_ui::button(ui, "Home", if self.home { Variant::Secondary } else { Variant::Ghost });
+                let home = craft_ui::with_tip(home, &craft_ui::Tip::new("Home").shortcut(&shortcut_text("app.home")));
                 if home.clicked() {
                     self.home = true;
                 }
@@ -2376,6 +2370,23 @@ fn shortcut_text(id: &str) -> String {
     commands::find(id).and_then(|c| c.shortcut).map(|s| format_shortcut(&s)).unwrap_or_default()
 }
 
+/// A key as it's written on it, or its name.
+fn key_name(key: egui::Key) -> &'static str {
+    use egui::Key;
+    match key {
+        Key::PageUp => "Page Up",
+        Key::PageDown => "Page Down",
+        Key::Escape => "Esc",
+        Key::OpenBracket => "[",
+        Key::CloseBracket => "]",
+        Key::Comma => ",",
+        Key::Slash => "/",
+        Key::Questionmark => "?",
+        Key::Equals => "=",
+        k => k.name(),
+    }
+}
+
 /// "Ctrl+S" on Linux; the palette and tooltips use the same text.
 fn format_shortcut(s: &egui::KeyboardShortcut) -> String {
     let mut parts = Vec::new();
@@ -2388,7 +2399,7 @@ fn format_shortcut(s: &egui::KeyboardShortcut) -> String {
     if s.modifiers.shift {
         parts.push("Shift".to_owned());
     }
-    parts.push(s.logical_key.name().to_owned());
+    parts.push(key_name(s.logical_key).to_owned());
     parts.join("+")
 }
 
@@ -2455,6 +2466,10 @@ impl App {
         self.handle_messages(&ctx);
         self.handle_drops(&ctx);
         self.palette.handle_shortcut(&ctx);
+        // Escape closes the palette, before the canvas takes it to let go of the selection.
+        if self.palette.open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.palette.close();
+        }
         if !self.palette.open && self.add_dialog.is_none() {
             self.handle_shortcuts(&ctx);
         }
@@ -2470,7 +2485,6 @@ impl App {
         let top = Rect::from_min_size(full.min, vec2(full.width(), TOP_BAR_H));
         let status = Rect::from_min_max(egui::pos2(full.left(), full.bottom() - STATUS_H), full.max);
         self.top_bar(ui, top, &t);
-        self.status_bar(ui, status, &t);
         let body = Rect::from_min_max(egui::pos2(full.left(), top.bottom()), egui::pos2(full.right(), status.top()));
         if self.home || self.docs.is_empty() {
             self.home_view(ui, body, &t);
@@ -2507,6 +2521,8 @@ impl App {
             ui.painter().vline(insp.left() + 0.5, insp.y_range(), egui::Stroke::new(1.0, t.divider));
             ui.scope_builder(UiBuilder::new().max_rect(insp.shrink2(vec2(space::MD, space::SM))), |ui| self.inspector(ui, &t));
         }
+        // After the body, so Tab comes to it last.
+        self.status_bar(ui, status, &t);
 
         self.dialogs(&ctx, &t);
         if let Some(cmd) = self.toasts.show(&ctx, STATUS_H + space::SM) {
@@ -2543,6 +2559,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
         }
+        keyboard::focus_ring(&ctx, &t);
         self.quit_guard(&ctx);
         self.screenshot_step(&ctx);
     }
@@ -2653,6 +2670,12 @@ impl App {
                 let generation = self.search.generation;
                 self.search.receive(generation, page, false);
             }
+        }
+        // Tab pressed N times, a frame apart, to see the focus ring.
+        if let Some(tabs) = std::env::var("MTGPP_TABS").ok().and_then(|v| v.parse::<u32>().ok())
+            && (10..10 + tabs).contains(&frame)
+        {
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::Next));
         }
         if frame == 7
             && let (Some(d), Ok(text)) = (&mut self.add_dialog, std::env::var("MTGPP_DECK"))

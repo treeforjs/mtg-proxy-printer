@@ -304,9 +304,14 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         doc.view.fit_next = false;
     }
 
-    let id = ui.id().with(("design", doc.id));
+    let id = canvas_id(ui, doc);
     let resp = ui.interact(draw, id, Sense::click_and_drag());
     crate::app::access::canvas(&resp, || describe(&design, &doc.view.selection));
+    if resp.has_focus() {
+        // Tabbed to: the arrows nudge and Escape lets go, rather than moving the focus on.
+        let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, escape: true, tab: false };
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, filter));
+    }
     zoom_and_scroll(ui, &mut doc.view, draw, &resp);
     let m = Mapping { origin: draw.min + doc.view.pan, zoom: doc.view.zoom };
     doc.view.origin = m.origin;
@@ -379,6 +384,17 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         action_bar(ui, doc, &design, &f, m, draw, t, &mut commands);
     }
     commands
+}
+
+/// The canvas's id, which takes the keyboard focus when it's tabbed to.
+fn canvas_id(ui: &Ui, doc: &Doc) -> egui::Id {
+    ui.id().with(("design", doc.id))
+}
+
+/// Whether the keys are the canvas's: nothing has the focus, or the canvas has.
+pub(super) fn keys_here(ui: &Ui, doc: &Doc) -> bool {
+    let canvas = canvas_id(ui, doc);
+    ui.memory(|m| m.focused().is_none_or(|f| f == canvas))
 }
 
 /// What's on the mat and what's selected, for a screen reader.
@@ -488,7 +504,8 @@ fn pointer(ui: &Ui, doc: &mut Doc, design: &Design, resp: &egui::Response, m: Ma
     let (shift, alt, origin) = ui.input(|i| (i.modifiers.shift || i.modifiers.command, i.modifiers.alt, i.pointer.press_origin()));
     let selected_frame = frame(design, &doc.view.selection);
 
-    if resp.clicked() {
+    // Clicked with the pointer: Enter on the canvas picks nothing out.
+    if resp.clicked_by(PointerButton::Primary) {
         let p = resp.interact_pointer_pos().map(|p| m.mm(p));
         let hit = p.and_then(|p| design.hit(p, slop));
         match hit {
@@ -686,7 +703,7 @@ fn resized(base: &Design, ids: &[u64], f: &Frame, handle: (i8, i8), p: Point, fr
 /// Arrows nudge the selection; Escape lets it go; copy, cut and paste go through the
 /// clipboard as text, so shapes can go from one design to another.
 fn keys(ui: &Ui, doc: &mut Doc, design: &Design) {
-    if ui.ctx().egui_wants_keyboard_input() {
+    if !keys_here(ui, doc) {
         return;
     }
     let now = ui.input(|i| i.time);
@@ -1007,35 +1024,44 @@ fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, tool: draw::Tool, commands: &m
             ];
             for (b, icon) in tools {
                 let tip = format!("Add a {}", b.label().to_lowercase());
-                if craft_ui::icon_button(ui, icon, &Tip::new(&tip), false).clicked() {
+                if rail_button(ui, icon, &tip, b.command(), false) {
                     commands.push(b.command().into());
                 }
             }
-            if craft_ui::icon_button(ui, "type", &Tip::new("Add text"), false).clicked() {
+            if rail_button(ui, "type", "Add text", "design.add_text", false) {
                 commands.push("design.add_text".into());
             }
             library::rail_button(ui, t, commands);
-            if craft_ui::icon_button(ui, "package", &Tip::new("Templates: boxes, envelopes, cards, tags and cake toppers"), false).clicked() {
-                commands.push("design.templates".into());
-            }
-            if craft_ui::icon_button(ui, "file-up", &Tip::new("Import an SVG, DXF or picture"), false).clicked() {
-                commands.push("design.import".into());
-            }
-            if craft_ui::icon_button(ui, "file-output", &Tip::new("Export the design as SVG, DXF, PDF or PNG"), false).clicked() {
-                commands.push("file.export_design".into());
+            let more = [
+                ("package", "Templates: boxes, envelopes, cards, tags and cake toppers", "design.templates"),
+                ("file-up", "Import an SVG, DXF or picture", "design.import"),
+                ("file-output", "Export the design as SVG, DXF, PDF or PNG", "file.export_design"),
+            ];
+            for (icon, tip, command) in more {
+                if rail_button(ui, icon, tip, command, false) {
+                    commands.push(command.into());
+                }
             }
             ui.add_space(space::MD);
-            if craft_ui::icon_button(ui, "zoom-in", &Tip::new("Zoom in"), false).clicked() {
-                commands.push("view.zoom_in".into());
-            }
-            if craft_ui::icon_button(ui, "zoom-out", &Tip::new("Zoom out"), false).clicked() {
-                commands.push("view.zoom_out".into());
-            }
-            if craft_ui::icon_button(ui, "maximize", &Tip::new("Fit the mat in the window"), false).clicked() {
-                commands.push("view.fit".into());
+            let view = [
+                ("zoom-in", "Zoom in", "view.zoom_in"),
+                ("zoom-out", "Zoom out", "view.zoom_out"),
+                ("maximize", "Fit the mat in the window", "view.fit"),
+            ];
+            for (icon, tip, command) in view {
+                if rail_button(ui, icon, tip, command, false) {
+                    commands.push(command.into());
+                }
             }
         });
     });
+}
+
+/// A button on the rail, its tip giving its command's keys. True when pressed.
+fn rail_button(ui: &mut Ui, icon: &str, name: &str, command: &str, lit: bool) -> bool {
+    let keys = crate::app::shortcut_text(command);
+    let tip = Tip { name, shortcut: (!keys.is_empty()).then_some(keys.as_str()), detail: None };
+    craft_ui::icon_button(ui, icon, &tip, lit).clicked()
 }
 
 fn floating_frame(ui: &Ui, rect: Rect, t: &Tokens) {

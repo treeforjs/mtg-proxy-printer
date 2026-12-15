@@ -220,7 +220,7 @@ pub(super) fn pointer(ui: &Ui, doc: &mut Doc, design: &Design, resp: &egui::Resp
     let Some(inv) = shape.matrix().invert() else { return false };
     let (shift, alt, origin, now) = ui.input(|i| (i.modifiers.shift || i.modifiers.command, i.modifiers.alt, i.pointer.press_origin(), i.time));
 
-    if resp.clicked() {
+    if resp.clicked_by(egui::PointerButton::Primary) {
         let Some(at) = resp.interact_pointer_pos() else { return true };
         let selected = ed.selected.clone();
         match target(&outline, &selected, &screen, at) {
@@ -378,7 +378,7 @@ pub(super) fn pointer(ui: &Ui, doc: &mut Doc, design: &Design, resp: &egui::Resp
 /// arrows nudge them.
 pub(super) fn keys(ui: &Ui, doc: &mut Doc, design: &Design) {
     let Some(ed) = &doc.view.points else { return };
-    if ui.ctx().egui_wants_keyboard_input() {
+    if !super::keys_here(ui, doc) {
         return;
     }
     let any = !ed.selected.is_empty();

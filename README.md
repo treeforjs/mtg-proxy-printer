@@ -671,8 +671,9 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
 
 ![A design on the 12 × 12 in mat, with the star selected](docs/images/design-light.jpg)
 
-- **Add shapes** from the rail on the left: squares, circles, triangles, stars,
-  hearts and lines. Each comes in a colour of its own, in the middle of the material.
+- **Add shapes** from the rail on the left, or with the keys 1 to 6: squares,
+  circles, triangles, stars, hearts and lines. Each comes in a colour of its own, in
+  the middle of the material.
 - **The shape library**, under the shapes button on the rail, has a hundred more:
   basic shapes (rounded rectangles, semicircles, arches, rings, crescents, crosses,
   teardrops and more), arrows, hearts, stars and bursts, badges and labels, banners
@@ -786,7 +787,7 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   grouped with its folds, which are scored; folds show on the mat as dashed lines a
   shade darker than the piece. Once added it's shapes like any other: to change the
   size, add it again.
-- **Add text** with the T on the rail, and type straight away. Any font installed
+- **Add text** with the T on the rail (or the T key), and type straight away. Any font installed
   on your computer can be used (search for it by name), in bold or italic where the
   font has them, with its own kerning and ligatures. Set the font size, the space
   between letters and between lines, line the lines up left, centre or right, and
@@ -845,7 +846,8 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   done. Any shape but a picture can be edited: a square or a star becomes an outline
   of its own, where it was, once you change it, and text is turned into a shape
   first.
-- **Draw with the pen or freehand**, from the tools at the top of the rail. With
+- **Draw with the pen or freehand**, from the tools at the top of the rail (P and
+  F). With
   the **pen**, click to put down a corner, or drag to put down a smooth point and
   pull out the handles of its curve. Click the first point again to close the shape,
   or press Enter or double-click to finish it as a line; Backspace takes back the
@@ -855,7 +857,7 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   becomes a few smooth curves that keep close to it, with a corner wherever it turns
   sharply, and a closed shape when it ends where it started. Each new shape is
   selected, in the design's next colour, and the tool stays on to draw another;
-  press Escape, or the arrow at the top of the rail, to go back to selecting.
+  press Escape, V, or the arrow at the top of the rail, to go back to selecting.
 - **Import SVG and DXF files** with the import button on the rail, by dropping
   them on the window, or by opening them with MagicCraft from your file manager. An
   SVG comes in a shape for each path (and its text as outlines), in its own colours,
@@ -1246,6 +1248,26 @@ empty holder, or a tool it can't name (a pen in an adapter, the punch tool, the
 Heat Pen), isn't questioned.
 
 ## Keyboard and screen readers
+
+**The keyboard.** Everything can be done without a mouse. Tab and Shift+Tab go
+through the buttons, fields and lists in order: the tabs and steps along the top, a
+design's rail, the sheet or the mat, the panel on the right, then the status bar. A
+ring shows which has the focus, and Enter or Space presses it. Escape closes any
+dialog and the command palette (Ctrl+K), where every command can be found by name.
+The keys work wherever the focus is, except while you type in a field or a dialog
+is open.
+
+- Alt+1, Alt+2 and Alt+3 go to the Cards (or Design), Print and Cut steps, and
+  Alt+Home goes Home. Ctrl+Page Down and Ctrl+Page Up, or Ctrl+Tab and
+  Ctrl+Shift+Tab, go to the next and previous tab.
+- With the sheet of cards focused, the arrow keys choose the cards on it: left and
+  right through the sheet, up and down a row. Delete removes the chosen card, and
+  Page Up and Page Down go to the previous and next sheet.
+- With a design's mat focused, the arrow keys nudge the selection (further with
+  Shift) and Escape lets it go. While a design is showing, V, P and F choose the
+  select, pen and freehand tools; 1 to 6 add a square, circle, triangle, star, heart
+  and line, and T adds text. Ctrl+I imports a drawing or picture, and Ctrl+Shift+E
+  exports the design.
 
 **Screen readers.** Turn on Orca (Super+Alt+S in GNOME) and it reads MagicCraft:
 each button, field, list row and tick box by its name, including the buttons that

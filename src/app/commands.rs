@@ -47,10 +47,12 @@ pub struct Command {
     pub keywords: &'static str,
     pub icon: Option<&'static str>,
     pub shortcut: Option<KeyboardShortcut>,
+    /// Other keys that run it too, such as Ctrl+Tab beside Ctrl+Page Down.
+    pub also: &'static [KeyboardShortcut],
 }
 
 const fn cmd(id: &'static str, label: &'static str, detail: &'static str, icon: Option<&'static str>) -> Command {
-    Command { id, label, detail, keywords: "", icon, shortcut: None }
+    Command { id, label, detail, keywords: "", icon, shortcut: None, also: &[] }
 }
 
 const CMD_SHIFT: Modifiers = Modifiers { alt: false, ctrl: false, shift: true, mac_cmd: false, command: true };
@@ -65,6 +67,23 @@ const fn kw(mut c: Command, keywords: &'static str) -> Command {
     c
 }
 
+const fn also(mut c: Command, keys: &'static [KeyboardShortcut]) -> Command {
+    c.also = keys;
+    c
+}
+
+/// A key on its own, for the design's tools and shapes.
+const fn key(c: Command, key: Key) -> Command {
+    with_key(c, Modifiers::NONE, key)
+}
+
+const CTRL_SHIFT_TAB: KeyboardShortcut = KeyboardShortcut::new(CMD_SHIFT, Key::Tab);
+
+/// Commands that share their keys, because only one of each pair can run at a time: the
+/// sheets' PDF for cards, the design's export for a design.
+#[cfg(test)]
+const SAME_KEYS: &[(&str, &str)] = &[("file.export", "file.export_design")];
+
 pub const COMMANDS: &[Command] = &[
     with_key(cmd("file.new", "New project", "File", Some("file-plus")), Modifiers::COMMAND, Key::N),
     with_key(
@@ -76,12 +95,24 @@ pub const COMMANDS: &[Command] = &[
     with_key(cmd("file.save", "Save", "File", Some("save")), Modifiers::COMMAND, Key::S),
     with_key(cmd("file.save_as", "Save as", "File", None), CMD_SHIFT, Key::S),
     with_key(kw(cmd("file.export", "Save sheets as PDF", "File", Some("file-down")), "export pdf"), CMD_SHIFT, Key::E),
-    kw(
-        cmd("file.export_design", "Export the design…", "File", Some("file-output")),
-        "save svg dxf pdf png picture vector inkscape illustrator cricut design space laser cad",
+    with_key(
+        kw(
+            cmd("file.export_design", "Export the design…", "File", Some("file-output")),
+            "save svg dxf pdf png picture vector inkscape illustrator cricut design space laser cad",
+        ),
+        CMD_SHIFT,
+        Key::E,
     ),
     with_key(cmd("file.close", "Close project", "File", Some("x")), Modifiers::COMMAND, Key::W),
-    cmd("app.home", "Home", "View", Some("house")),
+    with_key(cmd("app.home", "Home", "View", Some("house")), Modifiers::ALT, Key::Home),
+    also(
+        with_key(kw(cmd("app.next_tab", "Next tab", "View", Some("chevron-right")), "project switch"), Modifiers::COMMAND, Key::PageDown),
+        &[KeyboardShortcut::new(Modifiers::COMMAND, Key::Tab)],
+    ),
+    also(
+        with_key(kw(cmd("app.prev_tab", "Previous tab", "View", Some("chevron-left")), "project switch"), Modifiers::COMMAND, Key::PageUp),
+        &[CTRL_SHIFT_TAB],
+    ),
     kw(cmd("cards.import_collection", "Import your collection", "Cards", Some("folder-open")), "own owned have manabox moxfield deckbox csv skip"),
     kw(cmd("cards.forget_collection", "Forget your collection", "Cards", Some("x")), "own owned have"),
     kw(cmd("cards.low_ink_copy", "Make a low-ink copy", "Cards", Some("file-plus")), "text proxies playtest save ink cheap black white draft plain"),
@@ -96,16 +127,16 @@ pub const COMMANDS: &[Command] = &[
     with_key(cmd("edit.redo", "Redo", "Edit", Some("redo-2")), CMD_SHIFT, Key::Z),
     with_key(kw(cmd("edit.delete", "Delete the selection", "Edit", Some("trash-2")), "remove"), Modifiers::NONE, Key::Delete),
     with_key(cmd("edit.select_all", "Select all", "Edit", None), Modifiers::COMMAND, Key::A),
-    kw(cmd("design.add_square", "Add a square", "Design › Shapes", Some("square")), "rectangle box shape"),
-    kw(cmd("design.add_circle", "Add a circle", "Design › Shapes", Some("circle")), "ellipse oval round shape"),
-    kw(cmd("design.add_triangle", "Add a triangle", "Design › Shapes", Some("triangle")), "shape"),
+    key(kw(cmd("design.add_square", "Add a square", "Design › Shapes", Some("square")), "rectangle box shape"), Key::Num1),
+    key(kw(cmd("design.add_circle", "Add a circle", "Design › Shapes", Some("circle")), "ellipse oval round shape"), Key::Num2),
+    key(kw(cmd("design.add_triangle", "Add a triangle", "Design › Shapes", Some("triangle")), "shape"), Key::Num3),
     kw(cmd("design.add_pentagon", "Add a pentagon", "Design › Shapes", Some("pentagon")), "polygon shape"),
     kw(cmd("design.add_hexagon", "Add a hexagon", "Design › Shapes", Some("hexagon")), "polygon shape"),
     kw(cmd("design.add_octagon", "Add an octagon", "Design › Shapes", Some("octagon")), "polygon shape"),
-    kw(cmd("design.add_star", "Add a star", "Design › Shapes", Some("star")), "shape"),
-    kw(cmd("design.add_heart", "Add a heart", "Design › Shapes", Some("heart")), "love valentine shape"),
-    kw(cmd("design.add_line", "Add a line", "Design › Shapes", Some("minus")), "score fold straight"),
-    kw(cmd("design.add_text", "Add text", "Design", Some("type")), "words letters font type write"),
+    key(kw(cmd("design.add_star", "Add a star", "Design › Shapes", Some("star")), "shape"), Key::Num4),
+    key(kw(cmd("design.add_heart", "Add a heart", "Design › Shapes", Some("heart")), "love valentine shape"), Key::Num5),
+    key(kw(cmd("design.add_line", "Add a line", "Design › Shapes", Some("minus")), "score fold straight"), Key::Num6),
+    key(kw(cmd("design.add_text", "Add text", "Design", Some("type")), "words letters font type write"), Key::T),
     kw(
         cmd("design.shapes", "Find a shape…", "Design › Shapes", Some("shapes")),
         "library more arrow speech bubble frame banner ribbon badge label flower leaf holiday christmas halloween",
@@ -114,9 +145,13 @@ pub const COMMANDS: &[Command] = &[
         cmd("design.templates", "Templates…", "Design", Some("package")),
         "box tuck lid envelope folded card gift tag cake topper net deck sleeves dividers tabs counters tokens punch jigsaw puzzle pieces qr code barcode ean code 128 link monogram initials split letter frame",
     ),
-    kw(
-        cmd("design.import", "Import a drawing or picture…", "Design", Some("file-up")),
-        "open outline vector cut file svg dxf inkscape illustrator cad png jpg jpeg photo image picture",
+    with_key(
+        kw(
+            cmd("design.import", "Import a drawing or picture…", "Design", Some("file-up")),
+            "open outline vector cut file svg dxf inkscape illustrator cad png jpg jpeg photo image picture",
+        ),
+        Modifiers::COMMAND,
+        Key::I,
     ),
     kw(cmd("design.trace", "Trace the picture", "Design › Pictures", Some("spline")), "outline cut round contour print then cut vector"),
     kw(
@@ -146,12 +181,15 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.points_curved", "Make the lines between the points curved", "Design › Points", Some("spline")), "segments nodes bezier bend"),
     kw(cmd("design.points_split", "Split the outline at the points", "Design › Points", Some("unlink-2")), "break open cut nodes"),
     kw(cmd("design.points_join", "Join the two end points", "Design › Points", Some("link-2")), "close connect nodes"),
-    kw(cmd("design.select_tool", "Select tool", "Design › Tools", Some("mouse-pointer-2")), "arrow pointer move pick"),
-    kw(
-        cmd("design.pen", "Pen", "Design › Tools", Some("pen-tool")),
-        "draw line curve bezier path points nodes polygon outline own shape cricut silhouette inkscape",
+    key(kw(cmd("design.select_tool", "Select tool", "Design › Tools", Some("mouse-pointer-2")), "arrow pointer move pick"), Key::V),
+    key(
+        kw(
+            cmd("design.pen", "Pen", "Design › Tools", Some("pen-tool")),
+            "draw line curve bezier path points nodes polygon outline own shape cricut silhouette inkscape",
+        ),
+        Key::P,
     ),
-    kw(cmd("design.freehand", "Freehand", "Design › Tools", Some("signature")), "draw sketch pencil hand doodle stroke scribble line"),
+    key(kw(cmd("design.freehand", "Freehand", "Design › Tools", Some("signature")), "draw sketch pencil hand doodle stroke scribble line"), Key::F),
     kw(cmd("design.weld", "Weld", "Design › Combine", Some("merge")), "join fuse union merge outline overlap cricut silhouette"),
     kw(cmd("design.unite", "Unite", "Design › Combine", Some("blend")), "join union merge combine"),
     kw(cmd("design.subtract", "Subtract", "Design › Combine", Some("copy-minus")), "cut out punch knock minus difference remove"),
@@ -211,11 +249,14 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.pattern_picture", "Fill with a picture, repeated", "Design", Some("image")), "pattern tile texture print"),
     kw(cmd("design.fill_sheet", "Fill the page with copies of the selection", "Print", Some("layout-grid")), "sticker sheet grid repeat copies"),
     with_key(cmd("view.fit", "Fit the mat in the window", "View", Some("maximize")), Modifiers::COMMAND, Key::Num0),
-    with_key(cmd("view.zoom_in", "Zoom in", "View", Some("zoom-in")), Modifiers::COMMAND, Key::Plus),
+    also(
+        with_key(cmd("view.zoom_in", "Zoom in", "View", Some("zoom-in")), Modifiers::COMMAND, Key::Plus),
+        &[KeyboardShortcut::new(Modifiers::COMMAND, Key::Equals)],
+    ),
     with_key(cmd("view.zoom_out", "Zoom out", "View", Some("zoom-out")), Modifiers::COMMAND, Key::Minus),
-    cmd("mode.cards", "Cards", "Step 1", Some("layout-grid")),
-    cmd("mode.print", "Print", "Step 2", Some("printer")),
-    cmd("mode.cut", "Cut", "Step 3", Some("scissors")),
+    with_key(kw(cmd("mode.cards", "Cards", "Step 1", Some("layout-grid")), "design"), Modifiers::ALT, Key::Num1),
+    with_key(cmd("mode.print", "Print", "Step 2", Some("printer")), Modifiers::ALT, Key::Num2),
+    with_key(cmd("mode.cut", "Cut", "Step 3", Some("scissors")), Modifiers::ALT, Key::Num3),
     kw(
         cmd("cards.add_deck", "Add cards from a deck list or link", "Cards", Some("clipboard-paste")),
         "scryfall moxfield cube cobra url paste import decklist",
@@ -405,11 +446,15 @@ mod tests {
 
     #[test]
     fn ids_and_shortcuts_are_unique() {
+        let keys = |c: &Command| c.shortcut.into_iter().chain(c.also.iter().copied()).collect::<Vec<_>>();
         for (i, a) in COMMANDS.iter().enumerate() {
             for b in COMMANDS.iter().skip(i + 1) {
                 assert_ne!(a.id, b.id);
-                if a.shortcut.is_some() {
-                    assert_ne!(a.shortcut, b.shortcut, "{} and {}", a.id, b.id);
+                if SAME_KEYS.contains(&(a.id, b.id)) {
+                    continue;
+                }
+                for k in keys(a) {
+                    assert!(!keys(b).contains(&k), "{} and {}", a.id, b.id);
                 }
             }
         }

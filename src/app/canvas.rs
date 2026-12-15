@@ -188,8 +188,17 @@ pub fn show(
             painter.add(egui::Shape::line(pts, stroke));
         }
     }
-    if resp.clicked() {
+    // Clicked with the pointer: Enter on the sheet leaves the card chosen.
+    if resp.clicked_by(egui::PointerButton::Primary) {
         actions.push(Action::Select(hovered_slot.map(|(_, e)| e)));
+    }
+    if resp.has_focus() {
+        // Tabbed to: the arrows go from card to card, rather than moving the focus on.
+        let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, escape: false, tab: false };
+        ui.memory_mut(|mem| mem.set_focus_lock_filter(resp.id, filter));
+        if let Some(e) = arrowed(ui, doc, layout, m) {
+            actions.push(Action::Select(Some(e)));
+        }
     }
     if let Some((_, e)) = hovered_slot {
         let name = doc.project.cards.get(e).map(|c| c.name.clone()).unwrap_or_default();
@@ -205,6 +214,39 @@ pub fn show(
         action_bar(ui, doc, e, card_rect, full, t, &mut actions);
     }
     actions
+}
+
+/// The card an arrow key goes to from the one chosen. Left and right go back and on through
+/// the sheet past the chosen card's other copies; up and down go to the nearest card above or
+/// below. With no card on this sheet chosen, any arrow chooses the first.
+fn arrowed(ui: &Ui, doc: &Doc, layout: &crate::layout::PageLayout, m: Mapping) -> Option<usize> {
+    use egui::{Key, Modifiers};
+    let pressed = ui.input_mut(|i| {
+        [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown].into_iter().filter(|k| i.consume_key(Modifiers::NONE, *k)).last()
+    })?;
+    let cards: Vec<(usize, Pos2)> =
+        layout.slots.iter().enumerate().filter_map(|(j, slot)| Some((doc.entry_at(j)?, m.rect(&slot.trim).center()))).collect();
+    let Some((at, &(chosen, from))) = cards.iter().enumerate().find(|(_, (e, _))| Some(*e) == doc.selected) else {
+        return cards.first().map(|(e, _)| *e);
+    };
+    let other = |(e, _): &&(usize, Pos2)| *e != chosen;
+    match pressed {
+        Key::ArrowRight => cards.iter().skip(at).find(other).map(|(e, _)| *e),
+        Key::ArrowLeft => cards.iter().take(at).rev().find(other).map(|(e, _)| *e),
+        _ => {
+            let down = if pressed == Key::ArrowDown { 1.0 } else { -1.0 };
+            let half = cards.iter().map(|(_, p)| (p.y - from.y).abs()).filter(|d| *d > 1.0).fold(f32::MAX, f32::min) / 2.0;
+            cards
+                .iter()
+                .filter(other)
+                .filter(|(_, p)| (p.y - from.y) * down > half)
+                .min_by(|(_, a), (_, b)| {
+                    let score = |p: &Pos2| (p.y - from.y).abs() + 2.0 * (p.x - from.x).abs();
+                    score(a).total_cmp(&score(b))
+                })
+                .map(|(e, _)| *e)
+        }
+    }
 }
 
 /// The proxy mark, as the PDF draws it: a small white label at the bottom of the card.
@@ -243,7 +285,7 @@ fn pager(ui: &mut Ui, doc: &Doc, sheets: usize, top_centre: Pos2, t: &Tokens, ac
     ui.scope_builder(UiBuilder::new().max_rect(rect.shrink2(vec2(space::XS, 4.0))), |ui| {
         ui.horizontal_centered(|ui| {
             ui.add_enabled_ui(doc.sheet > 0, |ui| {
-                if craft_ui::icon_button(ui, "chevron-left", &Tip::new("Previous sheet").shortcut("PgUp"), false).clicked() {
+                if craft_ui::icon_button(ui, "chevron-left", &Tip::new("Previous sheet").shortcut("Page Up"), false).clicked() {
                     actions.push(Action::Sheet(doc.sheet.saturating_sub(1)));
                 }
             });
@@ -251,7 +293,7 @@ fn pager(ui: &mut Ui, doc: &Doc, sheets: usize, top_centre: Pos2, t: &Tokens, ac
             ui.label(egui::RichText::new(label).font(font).color(t.text));
             ui.add_space(space::XS);
             ui.add_enabled_ui(doc.sheet + 1 < sheets, |ui| {
-                if craft_ui::icon_button(ui, "chevron-right", &Tip::new("Next sheet").shortcut("PgDn"), false).clicked() {
+                if craft_ui::icon_button(ui, "chevron-right", &Tip::new("Next sheet").shortcut("Page Down"), false).clicked() {
                     actions.push(Action::Sheet(doc.sheet + 1));
                 }
             });

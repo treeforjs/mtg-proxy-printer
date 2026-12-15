@@ -5,7 +5,6 @@
 
 use egui::{Align2, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use craft_ui::Tip;
 use craft_ui::Tokens;
 use craft_ui::tokens::{space, type_size};
 
@@ -131,7 +130,7 @@ fn pen(doc: &mut Doc, design: &Design, resp: &egui::Response, m: Mapping, alt: b
         }
         return;
     }
-    if resp.clicked()
+    if resp.clicked_by(egui::PointerButton::Primary)
         && let Some(at) = resp.interact_pointer_pos()
     {
         let (p, _) = snapped(design, dr.line.as_ref(), m.mm(at), m, alt);
@@ -232,7 +231,7 @@ fn add(doc: &mut Doc, path: &[El], closed: bool, now: f64) {
 /// Enter finishes the pen's line, Backspace takes its last point back, and Escape lets go
 /// of what's being drawn, or, with nothing drawn, goes back to selecting.
 pub(super) fn keys(ui: &Ui, doc: &mut Doc) {
-    if !doc.view.drawing.on() || ui.ctx().egui_wants_keyboard_input() {
+    if !doc.view.drawing.on() || !super::keys_here(ui, doc) {
         return;
     }
     let drawing = doc.view.drawing.line.is_some();
@@ -356,7 +355,7 @@ pub(super) fn rail_buttons(ui: &mut Ui, tool: Tool, commands: &mut Commands) {
         (Tool::Freehand, "signature", "Freehand: drag to draw", "design.freehand"),
     ];
     for (t, icon, tip, command) in tools {
-        if craft_ui::icon_button(ui, icon, &Tip::new(tip), t == tool).clicked() {
+        if super::rail_button(ui, icon, tip, command, t == tool) {
             commands.push(command.into());
         }
     }

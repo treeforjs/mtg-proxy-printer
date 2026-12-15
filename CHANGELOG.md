@@ -394,6 +394,27 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 
 ### Keyboard and screen readers
 
+- **Everything from the keyboard.** Tab and Shift+Tab go through the buttons,
+  fields and lists in order: the tabs and steps along the top, a design's rail, the
+  sheet or the mat, the panel on the right, then the status bar. A ring in the
+  appearance's focus colour shows which has the focus, and Enter or Space presses
+  it. Escape closes any dialog and the command palette.
+- **The sheet of cards** takes the focus too: the arrow keys then choose the cards
+  on it, left and right through the sheet, up and down a row; Delete removes the
+  chosen card.
+- **A design's mat** takes the focus too: the arrow keys then nudge the selection
+  (further with Shift) and Escape lets it go, rather than moving the focus on.
+- **New keys**: V, P and F for the select, pen and freehand tools; 1 to 6 to add a
+  square, circle, triangle, star, heart and line, and T for text, while a design is
+  showing; Ctrl+I imports into a design and Ctrl+Shift+E exports it; Alt+1, Alt+2
+  and Alt+3 go to the Cards (or Design), Print and Cut steps; Alt+Home goes Home;
+  Ctrl+Page Down and Ctrl+Page Up (or Ctrl+Tab and Ctrl+Shift+Tab) go to the next
+  and previous tab; Ctrl+= zooms in on the mat as Ctrl+Plus does. The tips on a
+  design's rail give each button's key.
+- Fixed: Ctrl+Shift+N made a new project rather than a new design, Ctrl+Shift+S
+  ran Save rather than Save as, and Ctrl+Shift+Z undid rather than redid.
+- Fixed: the keys stopped working once a button had been tabbed to. Now only typing
+  in a field, or a dialog being open, holds them back.
 - **Screen readers** can read the app: Orca reads every button, field, list row and
   tick box by its name, the buttons that only show an icon too. A field is read with
   the label beside it, and the sheet of cards, a design's mat and the mats to cut say
