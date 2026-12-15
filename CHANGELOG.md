@@ -500,6 +500,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   it's back on screen. Scrolled through from end to end, a collection of 1,000 cards keeps
   240 thumbnails (216 MB) rather than all 1,000 (900 MB). Search previews are let go of the
   same way, those drawn least recently first rather than those found first.
+- **After a fast scroll** the thumbnails of the rows on screen load first: rows scrolled
+  past before theirs had started no longer hold them up, and load once they're back on
+  screen, and search results the same. Scrolled quickly through a 540-card cube or a
+  1,000-card collection, the thumbnails on screen are all there in 0.05 s rather than 0.15.
 
 ### Cards
 
