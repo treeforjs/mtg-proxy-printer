@@ -2,7 +2,7 @@
 //! card, a box for a deck of cards), gift tags and cake toppers, made to the size asked
 //! rather than stretched to it, so flaps and tabs stay the size they work at. Each is an
 //! outline to cut and, where it folds, its folds as a shape of their own set to Score,
-//! grouped with it. Card dividers print, then cut (see [`games`]).
+//! grouped with it. Card dividers and counters print, then cut (see [`games`]).
 
 use std::f64::consts::PI;
 
@@ -42,15 +42,16 @@ pub enum Which {
     Topper,
     DeckBox,
     Dividers,
+    Counters,
 }
 
 impl Which {
-    pub const ALL: [Which; 8] =
-        [Which::TuckBox, Which::LidBox, Which::Envelope, Which::Card, Which::Tags, Which::Topper, Which::DeckBox, Which::Dividers];
+    pub const ALL: [Which; 9] =
+        [Which::TuckBox, Which::LidBox, Which::Envelope, Which::Card, Which::Tags, Which::Topper, Which::DeckBox, Which::Dividers, Which::Counters];
 
     /// Whether it prints, then cuts, laid out on a page: see [`Templates::make_on`].
     pub fn prints(self) -> bool {
-        matches!(self, Which::Dividers)
+        matches!(self, Which::Dividers | Which::Counters)
     }
 
     pub fn label(self) -> &'static str {
@@ -63,6 +64,7 @@ impl Which {
             Which::Topper => "Cake topper",
             Which::DeckBox => "Deck box",
             Which::Dividers => "Card dividers",
+            Which::Counters => "Counters and tokens",
         }
     }
 
@@ -88,6 +90,9 @@ impl Which {
             }
             Which::Dividers => {
                 "To sort cards in a box: each the size of a sleeved card, with a tab on top, the tabs stepping across so they don't hide each other. A label a line; one that names a colour (White, Blue, Black, Red, Green, Multicolour or Colourless) prints in it. They print, then cut."
+            }
+            Which::Counters => {
+                "To punch out and put on cards: each a plain colour with its name in words, as big as fits, as many of each as you like. They print, then cut."
             }
         }
     }
@@ -191,6 +196,8 @@ pub struct Templates {
     pub deck: games::Deck,
     /// Card dividers' labels and tabs.
     pub dividers: games::Dividers,
+    /// Counters and tokens: how many of each, and their size.
+    pub counters: games::Counters,
 }
 
 impl Default for Templates {
@@ -215,6 +222,7 @@ impl Default for Templates {
             stake: 80.0,
             deck: games::Deck::default(),
             dividers: games::Dividers::default(),
+            counters: games::Counters::default(),
         }
     }
 }
@@ -234,7 +242,7 @@ impl Templates {
             Which::Tags => tags(self.tag, self.hole, self.tag_shape, self.tags, material_w)?,
             Which::Topper => vec![topper(&self.words, &self.font, self.topper_w, self.stake)?],
             Which::DeckBox => games::deck_box(&self.deck, material_w)?,
-            Which::Dividers => self.make_on(&games::Sheet::across(material_w))?.parts(),
+            Which::Dividers | Which::Counters => self.make_on(&games::Sheet::across(material_w))?.parts(),
         })
     }
 }

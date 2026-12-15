@@ -64,6 +64,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   print, then cut: each prints its face, tab and label and is cut round its outline,
   laid out inside the registration marks of a Letter or A4 page, a page at a time
   when they don't all fit.
+- **Counters and tokens**, under Templates: round or rounded-square counters to punch
+  out, as many of each as you like, of +1/+1, −1/−1, poison, life, loyalty, energy,
+  experience, charge, shield, stun, oil and lore counters, and of Treasure, Food,
+  Clue, Blood and Map tokens, the monarch, the initiative, the city's blessing and
+  day and night, or words of your own. Each prints a plain colour with its name on it,
+  as big as fits, and is cut round its edge, laid out in rows on the page like the
+  dividers.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

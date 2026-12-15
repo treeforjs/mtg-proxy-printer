@@ -721,6 +721,15 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     registration marks of the page the design prints on (the project's Letter or A4
     paper, on a mat, when the material isn't paper already), and when they don't all
     fit, **Page** picks the page of them to add.
+  - **counters and tokens** to punch out and put on cards, round or rounded squares
+    18 mm across to start with (8 mm at the least): +1/+1, −1/−1, poison, life,
+    loyalty, energy, experience, charge, shield, stun, oil and lore counters;
+    Treasure, Food, Clue, Blood and Map tokens; the monarch, the initiative, the
+    city's blessing and day and night; and one of your own words. Choose how many of
+    each, up to 99. Each prints in a plain colour with its name in words, as big as
+    fits inside it (on two lines when that's bigger), and is cut round its edge:
+    words and colours only, no game's artwork or symbols. Like dividers, they're laid
+    out in rows inside the registration marks of the page, a page at a time.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour, each piece

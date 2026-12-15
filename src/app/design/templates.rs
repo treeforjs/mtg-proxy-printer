@@ -1,7 +1,8 @@
 //! The Templates section of the design inspector: a box, an envelope, a folded card, gift
-//! tags, a cake topper, a deck box or card dividers, made to the size typed in and added to
-//! the design. A card project can make a deck box or dividers for its deck, in a new design.
-//! Dividers print: they're laid out on the page the design prints, a page at a time.
+//! tags, a cake topper, a deck box, card dividers or counters, made to the size typed in and
+//! added to the design. A card project can make a deck box or dividers for its deck, in a
+//! new design. Dividers and counters print: they're laid out on the page the design prints,
+//! a page at a time.
 
 use egui::{Id, Ui};
 
@@ -12,7 +13,7 @@ use super::super::doc::Doc;
 use super::super::jobs::Msg;
 use super::super::{App, plural};
 use super::panel::{font_picker, length, note, row};
-use crate::design::games::{self, Deck, DeckLabels, DeckStyle, Pages, Sheet, Sleeves};
+use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
 use crate::design::template::{self, BoxSize, CARD_SIZES, Flap, Fold, TagShape, Templates, Which};
 use crate::design::{Design, Shape, length_text};
 use crate::layout::LayoutSettings;
@@ -175,6 +176,48 @@ fn divider_rows(ui: &mut Ui, s: &mut Templates, inches: bool, t: &Tokens) {
     }
 }
 
+/// Counters: their size and shape, and how many of each.
+fn counter_rows(ui: &mut Ui, c: &mut Counters, inches: bool, t: &Tokens) {
+    if let Some(v) = row(ui, "Size", t, |ui| length(ui, c.size, inches, 8.0)) {
+        c.size = v;
+    }
+    row(ui, "Shape", t, |ui| choice(ui, &mut c.shape, &CounterShape::ALL, CounterShape::label));
+    egui::Grid::new("design_template_counters").num_columns(4).spacing([8.0, 4.0]).show(ui, |ui| {
+        for (k, ((name, _), n)) in COUNTERS.iter().zip(c.counts.iter_mut()).enumerate() {
+            ui.label(*name);
+            ui.add(egui::DragValue::new(n).range(0..=MOST_OF_EACH).speed(0.1));
+            if k % 2 == 1 {
+                ui.end_row();
+            }
+        }
+    });
+    row(ui, "Your own", t, |ui| {
+        ui.add(egui::TextEdit::singleline(&mut c.own).hint_text("Words").desired_width(120.0));
+        ui.add(egui::DragValue::new(&mut c.own_count).range(0..=MOST_OF_EACH).speed(0.1));
+    });
+}
+
+/// The page of a printed template to add, and what one of it is called.
+fn printed_page(s: &mut Templates) -> (&mut usize, (&'static str, &'static str)) {
+    match s.which {
+        Which::Counters => (&mut s.counters.page, ("counter", "counters")),
+        _ => (&mut s.dividers.page, ("divider", "dividers")),
+    }
+}
+
+/// Add what the template made to the design, as one undo step: a printed one where it is on
+/// its page, the design taking the page to print it, and the others in the middle of the
+/// material. Returns the ids of what was added.
+fn add_made(doc: &mut Doc, m: &Made, now: f64) -> Vec<u64> {
+    let Ok(parts) = m.parts.clone() else { return Vec::new() };
+    let mut ids = Vec::new();
+    match &m.sheet {
+        Some(Ok(sheet)) => doc.edit_design("", now, |d| ids = d.add_printed(parts.into_iter().flatten().collect(), sheet)),
+        _ => doc.edit_design("", now, |d| ids = d.add_template(parts)),
+    }
+    ids
+}
+
 /// What a printed template comes to on its page, the page of it to add when it takes more
 /// than one, and what adding it does to the material.
 fn page_rows(ui: &mut Ui, page: &mut usize, p: &Pages, sheet: &Sheet, design: &Design, (one, many): (&str, &str), t: &Tokens) {
@@ -308,6 +351,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             }
             Which::DeckBox => deck_rows(ui, &mut s.deck, inches, t),
             Which::Dividers => divider_rows(ui, &mut s, inches, t),
+            Which::Counters => counter_rows(ui, &mut s.counters, inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
@@ -315,17 +359,15 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         }
         let sheet = s.which.prints().then(|| Sheet::for_design(design, &doc.project.layout));
         let m = made(ui.ctx(), &s, design.material.w, sheet);
-        let mut add = None;
+        let mut add = false;
         match (&m.parts, &m.sheet, &m.pages) {
             (Err(e), _, _) => super::super::inspector::warning(ui, e, t),
-            (Ok(parts), Some(Ok(sheet)), Some(p)) => {
-                let noun = ("divider", "dividers");
-                page_rows(ui, &mut s.dividers.page, p, sheet, design, noun, t);
+            (Ok(_), Some(Ok(sheet)), Some(p)) => {
                 let what = s.which.label().to_lowercase();
+                let (page, noun) = printed_page(&mut s);
+                page_rows(ui, page, p, sheet, design, noun, t);
                 let label = if p.pages > 1 { format!("Add page {} of the {what}", p.page + 1) } else { format!("Add the {what}") };
-                if craft_ui::button(ui, &label, Variant::Primary).clicked() {
-                    add = Some(parts.clone());
-                }
+                add = craft_ui::button(ui, &label, Variant::Primary).clicked();
             }
             (Ok(parts), _, _) => {
                 if let Some(b) = template::bounds(parts) {
@@ -357,19 +399,12 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
                         t,
                     );
                 }
-                if craft_ui::button(ui, &format!("Add the {}", s.which.label().to_lowercase()), Variant::Primary).clicked() {
-                    add = Some(parts.clone());
-                }
+                add = craft_ui::button(ui, &format!("Add the {}", s.which.label().to_lowercase()), Variant::Primary).clicked();
             }
         }
         ui.data_mut(|d| d.insert_temp(settings_id(), s));
-        if let Some(parts) = add {
-            let mut ids = Vec::new();
-            match &m.sheet {
-                Some(Ok(sheet)) => doc.edit_design("", now, |d| ids = d.add_printed(parts.into_iter().flatten().collect(), sheet)),
-                _ => doc.edit_design("", now, |d| ids = d.add_template(parts)),
-            }
-            doc.view.selection = ids;
+        if add {
+            doc.view.selection = add_made(doc, &m, now);
         }
     });
 }
@@ -645,5 +680,35 @@ mod tests {
         app.deck_labels_found(&ctx, id, DeckLabels { sets: vec!["ICE".into()], ..labels }, Some("No network.".into()));
         assert!(app.toasts.items().iter().any(|t| t.message.contains("go by their codes and their colours aren\u{2019}t known: No network.")));
         assert_eq!(kept(&ctx).dividers.labels(), ["ICE"]);
+    }
+
+    #[test]
+    fn counters_go_on_a_page_to_print_in_one_undo_step() {
+        use crate::design::{Material, print};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        app.pending.push("design.templates".into());
+        frame(&ctx, &mut app, &mut time);
+        let mut counters = Counters::default();
+        counters.counts[2] = 5;
+        ctx.data_mut(|d| d.insert_temp(settings_id(), Templates { which: Which::Counters, counters, ..Templates::default() }));
+        frame(&ctx, &mut app, &mut time);
+        let m = ctx.data(|d| d.get_temp::<Made>(Id::new("design_template_made"))).unwrap();
+        assert_eq!(m.pages.as_ref().map(|p| (p.total, p.pages)), Some((15, 1)));
+        let Some(Ok(sheet)) = &m.sheet else { panic!("{:?}", m.sheet.as_ref().map(|s| s.as_ref().err())) };
+        assert_eq!(sheet.label, "a Letter portrait page", "the 12 in material isn't paper");
+        // Added as the button adds them: on a Letter page, to print.
+        let doc = app.doc_mut().unwrap();
+        let ids = add_made(doc, &m, 1.0);
+        assert_eq!(ids.len(), 15);
+        let design = doc.design().unwrap();
+        assert_eq!(design.material, Material { w: 215.9, h: 279.4 });
+        assert!(print::check(design, &doc.project.layout).is_ok());
+        assert_eq!(design.shapes.iter().filter(|s| s.name.starts_with("Poison")).count(), 5);
+        // And taken away again in one go, the material and all.
+        assert!(doc.undo());
+        assert!(doc.design().unwrap().shapes.is_empty() && doc.design().unwrap().material == Material::default());
+        assert!(!doc.can_undo());
     }
 }

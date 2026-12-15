@@ -1,7 +1,8 @@
-//! Things for card games: a deck box sized for a deck and the sleeves it's in, and card
-//! dividers with tabs, labelled by set or colour. The dividers print, then cut: each is a
-//! piece made as Flatten makes one, its face, tab and label printed and only its outline
-//! cut, laid out inside the registration marks of a page a page full at a time.
+//! Things for card games: a deck box sized for a deck and the sleeves it's in, card
+//! dividers with tabs, labelled by set or colour, and counters and tokens to punch out.
+//! Dividers and counters print, then cut: each is a piece made as Flatten makes one, its
+//! face and words printed and only its outline cut, laid out inside the registration marks
+//! of a page a page full at a time.
 
 use std::collections::BTreeSet;
 
@@ -542,12 +543,141 @@ fn colour_index(letters: &str) -> usize {
     }
 }
 
+/// The counters and markers there are, and the ink each prints in: words and plain colours,
+/// nothing of any game's artwork or symbols.
+pub const COUNTERS: [(&str, [u8; 3]); 21] = [
+    ("+1/+1", [0x2F, 0x80, 0x46]),
+    ("\u{2212}1/\u{2212}1", [0x8E, 0x2B, 0x2B]),
+    ("Poison", [0x4A, 0x6B, 0x22]),
+    ("Life", [0xC8, 0x37, 0x4F]),
+    ("Loyalty", [0x4B, 0x4F, 0x5C]),
+    ("Energy", [0xF2, 0xC1, 0x2E]),
+    ("Experience", [0x6B, 0x4C, 0x9A]),
+    ("Charge", [0x1E, 0x6B, 0xB8]),
+    ("Shield", [0x9A, 0xA9, 0xB8]),
+    ("Stun", [0xE0, 0x7B, 0x26]),
+    ("Oil", [0x33, 0x3A, 0x40]),
+    ("Lore", [0xC8, 0xA9, 0x6E]),
+    ("Treasure", [0xD2, 0xA6, 0x3C]),
+    ("Food", [0xC9, 0x8B, 0x4B]),
+    ("Clue", [0x5B, 0x7C, 0x99]),
+    ("Blood", [0x8B, 0x1A, 0x2B]),
+    ("Map", [0x7F, 0xA9, 0x8B]),
+    ("Monarch", [0x7A, 0x3E, 0x9D]),
+    ("Initiative", [0x2F, 0x4F, 0x6F]),
+    ("City\u{2019}s Blessing", [0xF0, 0xE6, 0xC8]),
+    ("Day/Night", [0xF4, 0xD3, 0x5E]),
+];
+/// The ink of a counter of your own.
+pub const OWN_INK: [u8; 3] = [0x5B, 0x63, 0x70];
+/// The most of each counter there can be.
+pub const MOST_OF_EACH: u32 = 99;
+/// The room left between counters on the page: enough for the blade to go round each.
+const COUNTER_GAP_MM: f64 = 3.0;
+
+/// A counter's shape.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CounterShape {
+    #[default]
+    Round,
+    Square,
+}
+
+impl CounterShape {
+    pub const ALL: [CounterShape; 2] = [CounterShape::Round, CounterShape::Square];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CounterShape::Round => "Round",
+            CounterShape::Square => "Rounded square",
+        }
+    }
+}
+
+/// Counters and tokens to punch out: how many of each, and how big they are.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Counters {
+    /// How many of each of [`COUNTERS`].
+    pub counts: [u32; COUNTERS.len()],
+    /// A counter of your own: its words, and how many.
+    pub own: String,
+    pub own_count: u32,
+    /// How big each is across, in millimetres.
+    pub size: f64,
+    pub shape: CounterShape,
+    /// Which page of them to add (from 0), when they take more than one.
+    pub page: usize,
+}
+
+impl Default for Counters {
+    fn default() -> Self {
+        let mut counts = [0; COUNTERS.len()];
+        // Ten +1/+1 counters, to start with.
+        if let Some(n) = counts.first_mut() {
+            *n = 10;
+        }
+        Self { counts, own: String::new(), own_count: 0, size: 18.0, shape: CounterShape::Round, page: 0 }
+    }
+}
+
+impl Counters {
+    /// How many there are in all.
+    pub fn total(&self) -> u32 {
+        let own = if self.own.trim().is_empty() { 0 } else { self.own_count.min(MOST_OF_EACH) };
+        self.counts.iter().map(|n| (*n).min(MOST_OF_EACH)).sum::<u32>() + own
+    }
+}
+
+/// One counter `size` across: its face printed in `ink`, its words printed as big as fits
+/// inside it, and cut round its edge.
+pub fn counter(label: &str, ink: [u8; 3], size: f64, shape: CounterShape) -> Shape {
+    let kind = match shape {
+        CounterShape::Round => Kind::Ellipse { w: size, h: size },
+        CounterShape::Square => Kind::Rect { w: size, h: size, corner: size * 0.2 },
+    };
+    let mut piece = Shape { name: label.to_owned(), ..Shape::new(kind.clone(), (0.0, 0.0)) };
+    let mut parts = vec![Shape { colour: ink, ..Shape::new(kind, (0.0, 0.0)) }];
+    // The words keep a little in from the edge: inside a circle, or a square, this wide.
+    let room = size * 0.78;
+    let scale = |w: f64, h: f64| match shape {
+        CounterShape::Round => room / w.hypot(h),
+        CounterShape::Square => (room / w).min(room / h),
+    };
+    if let Some(words) = fitted(label, size * 0.3, scale) {
+        parts.push(Shape { colour: lettering(ink), ..Shape::new(Kind::Text(words), (0.0, 0.0)) });
+    }
+    piece.parts = parts;
+    piece.colour = ink;
+    piece.print = true;
+    piece
+}
+
+/// As many of each counter as asked for, in rows on the sheet.
+pub fn counters(c: &Counters, sheet: &Sheet) -> Result<Pages, String> {
+    if c.size.is_nan() || c.size < 8.0 {
+        return Err("A counter needs to be at least 8 mm across.".into());
+    }
+    let own = c.own.trim();
+    let wanted =
+        COUNTERS.iter().zip(c.counts).map(|(&(label, ink), n)| (label, ink, n)).chain((!own.is_empty()).then_some((own, OWN_INK, c.own_count)));
+    let mut pieces = Vec::new();
+    for (label, ink, n) in wanted.filter(|w| w.2 > 0) {
+        let one = counter(label, ink, c.size, c.shape);
+        pieces.extend(std::iter::repeat_n(one, n.min(MOST_OF_EACH) as usize));
+    }
+    if pieces.is_empty() {
+        return Err("Choose how many of each counter to make.".into());
+    }
+    lay_out(pieces, sheet, COUNTER_GAP_MM, c.page, "A counter")
+}
+
 impl Templates {
-    /// A printed template (card dividers), laid out on the sheet: the page of them asked
-    /// for. Other templates are made with [`Templates::make`].
+    /// A printed template (card dividers or counters), laid out on the sheet: the page of
+    /// them asked for. Other templates are made with [`Templates::make`].
     pub fn make_on(&self, sheet: &Sheet) -> Result<Pages, String> {
         match self.which {
             Which::Dividers => dividers(&self.deck, &self.dividers, sheet),
+            Which::Counters => counters(&self.counters, sheet),
             _ => Err("This template isn't printed.".into()),
         }
     }
@@ -807,5 +937,92 @@ mod tests {
         let on = t.make_on(&sheet_of(&letter())).unwrap();
         assert_eq!(on.pieces.len(), 4);
         assert!(Templates { which: Which::DeckBox, ..t }.make_on(&sheet_of(&letter())).is_err());
+    }
+
+    #[test]
+    fn counters_come_as_many_as_asked_with_their_words_inside() {
+        let mut c = Counters { counts: [0; COUNTERS.len()], own: " Rad ".into(), own_count: 2, ..Counters::default() };
+        c.counts[0] = 3;
+        c.counts[2] = 2;
+        c.counts[19] = 1;
+        assert_eq!(c.total(), 8);
+        let pages = counters(&c, &Sheet::across(304.8)).unwrap();
+        assert_eq!(pages.total, 8);
+        let names: Vec<&str> = pages.pieces.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["+1/+1", "+1/+1", "+1/+1", "Poison", "Poison", "City\u{2019}s Blessing", "Rad", "Rad"]);
+        for shape in CounterShape::ALL {
+            let all = Counters { counts: [1; COUNTERS.len()], shape, ..c.clone() };
+            for p in counters(&all, &Sheet::across(304.8)).unwrap().pieces {
+                let b = p.bounds().unwrap();
+                assert!(near(b.w(), 18.0) && near(b.h(), 18.0), "{}: {b:?}", p.name);
+                let [face, words] = p.parts.as_slice() else { panic!("{}: {:?}", p.name, p.parts) };
+                assert_eq!(face.colour, p.colour);
+                let Kind::Text(t) = &words.kind else { panic!() };
+                // Every point of the words is inside the counter, clear of its edge.
+                let polys = words.polys();
+                assert!(!polys.is_empty(), "{}", t.text);
+                for q in polys.iter().flat_map(|poly| &poly.pts) {
+                    let inside = match shape {
+                        CounterShape::Round => q.0.hypot(q.1) < 9.0 * 0.8,
+                        CounterShape::Square => q.0.abs() < 9.0 * 0.8 && q.1.abs() < 9.0 * 0.8,
+                    };
+                    assert!(inside, "{} reaches {q:?}", t.text);
+                }
+                // Short words are kept a sensible size.
+                assert!(t.size <= 18.0 * 0.3 + 1e-9);
+            }
+        }
+        let Kind::Text(blessing) = &pages.pieces[5].parts[1].kind else { panic!() };
+        assert_eq!(blessing.text, "City\u{2019}s\nBlessing");
+        // Nothing to make, or too small to cut.
+        assert!(counters(&Counters { counts: [0; COUNTERS.len()], ..Counters::default() }, &Sheet::across(304.8)).is_err());
+        assert!(
+            counters(&Counters { own_count: 5, own: "  ".into(), counts: [0; COUNTERS.len()], ..Counters::default() }, &Sheet::across(304.8))
+                .is_err()
+        );
+        assert!(counters(&Counters { size: 5.0, ..c }, &Sheet::across(304.8)).is_err());
+    }
+
+    #[test]
+    fn counters_print_and_cut_a_page_at_a_time() {
+        let layout = LayoutSettings::default();
+        let sheet = sheet_of(&letter());
+        let mut c = Counters::default();
+        c.counts[12] = 190;
+        assert_eq!(c.total(), 10 + MOST_OF_EACH);
+        c.counts[12] = 95;
+        c.counts[13] = 95;
+        let first = counters(&c, &sheet).unwrap();
+        assert_eq!(first.total, 200);
+        assert!(first.pages >= 2 && first.pieces.len() == first.per_page, "{} a page", first.per_page);
+        // Every page of them, all on the page clear of the marks, and all of them in the end.
+        let mut all = 0;
+        for page in 0..first.pages {
+            let on = counters(&Counters { page, ..c.clone() }, &sheet).unwrap();
+            assert_eq!(on.page, page);
+            for p in &on.pieces {
+                let b = p.bounds().unwrap();
+                assert!(sheet.area.contains_bounds(&b) && !sheet.zones.iter().any(|z| z.intersects(&b)), "{b:?}");
+            }
+            all += on.pieces.len();
+        }
+        assert_eq!(all, 200);
+        // Rows of them, packed: across the page and down it.
+        let rows: BTreeSet<i64> = first.pieces.iter().map(|p| p.y.round() as i64).collect();
+        let across = first.pieces.iter().filter(|p| (p.y - first.pieces[0].y).abs() < 1e-6).count();
+        assert!(rows.len() > 5 && across > 5, "{} rows, {across} across", rows.len());
+        // They print, each cut round once.
+        let mut d = letter();
+        let ids = d.add_printed(first.pieces, &sheet);
+        assert_eq!(ids.len(), first.per_page);
+        assert!(print::check(&d, &layout).is_ok());
+        assert_eq!(cut::pieces(&d).len(), first.per_page);
+        assert!(print::job(&d, &layout, &CutSettings::default()).unwrap().iter().all(|s| s.job.marks.is_some()));
+        // A treasure is gold, with dark words; a +1/+1 counter green, with white ones.
+        let treasure = d.shapes.iter().find(|s| s.name.starts_with("Treasure")).unwrap();
+        assert_eq!((treasure.parts[0].colour, treasure.parts[1].colour), (COUNTERS[12].1, [0x1C, 0x1C, 0x1E]));
+        assert_eq!(d.shapes[0].parts[1].colour, [0xFF; 3]);
+        assert!(Which::Counters.prints());
+        assert_eq!(Templates { which: Which::Counters, ..Templates::default() }.make(304.8).unwrap().len(), 10);
     }
 }
