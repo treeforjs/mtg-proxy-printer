@@ -691,6 +691,13 @@ impl App {
         let cost = self.docs.get(self.active).and_then(|d| crate::cost::run_cost(&d.project, &self.settings.print, ink_pages));
         // The sheets printing the fronts takes, to say if there aren't that many.
         let fronts = self.docs.get(self.active).map(|d| u32::try_from(d.print_range().len()).unwrap_or(u32::MAX));
+        // A project cut from a material of its own, not the paper's.
+        let project_material = self
+            .docs
+            .get(self.active)
+            .and_then(|d| d.project.cut_material.as_deref())
+            .and_then(|id| crate::materials::find(&self.settings.materials, id))
+            .map(|m| m.name);
         let print = &mut self.settings.print;
         let printer_before = print.printer.clone();
         let queue = if print.printer.is_empty() {
@@ -791,6 +798,9 @@ impl App {
             }
             changed |= paper_type(ui, &mut print.paper, info, t);
             changed |= super::materials::cut_as_row(ui, &mut print.paper, &self.settings.materials, t);
+            if let Some(name) = &project_material {
+                note(ui, &format!("This project is cut as {name}, its own, in the Cut step."), t);
+            }
             changed |= super::stock::paper_rows(ui, &mut print.paper, fronts, t);
             note(ui, "Each paper keeps its own colour settings. Sheets always print at 100%: scaling would move every cut.", t);
         });
@@ -1345,7 +1355,9 @@ impl App {
         let Some(doc) = self.docs.get_mut(self.active) else { return };
         let before = doc.project.texture.clone();
         let mut texture = before.clone();
-        let paper_material = self.settings.print.paper.material.clone();
+        let paper = self.settings.print.paper.name.clone();
+        let job_material = doc.project.cut_material.clone().or_else(|| self.settings.print.paper.material.clone());
+        let own_material = doc.project.cut_material.is_some();
         let material_name = |id: &str| crate::materials::find(&self.settings.materials, id).map_or_else(String::new, |m| m.name);
         let cut_as_names: Vec<(Foil, String)> = Foil::ALL.into_iter().map(|f| (f, material_name(f.material()))).collect();
         let stylus = &mut self.settings.stylus;
@@ -1472,14 +1484,16 @@ impl App {
             let id = tx.foil.material();
             if tx.foil.method() == Method::Sticker {
                 note(ui, &format!("The foil cards are cut as {name}."), t);
-            } else if paper_material.as_deref() != Some(id) && !name.is_empty() {
+            } else if job_material.as_deref() != Some(id) && !name.is_empty() {
                 note(ui, &format!("With the {} on it, the sheet cuts best as {name}.", tx.foil.label().to_lowercase()), t);
                 if craft_ui::button(ui, &format!("Cut as {name}"), Variant::Secondary)
-                    .on_hover_text("Cut the paper in the printer as this material, here and under Cut as in the Print panel")
+                    .on_hover_text(format!("Cut this project's sheets as {name}. {paper} stays cut as it was for other projects."))
                     .clicked()
                 {
                     cut_as = Some(id);
                 }
+            } else if own_material && !name.is_empty() {
+                note(ui, &format!("This project's sheets are cut as {name}, for this project only: {paper} stays cut as it was for others."), t);
             }
             note(
                 ui,
@@ -1524,7 +1538,7 @@ impl App {
             self.pending.push("cut.foil_cards".into());
         }
         if let Some(id) = cut_as {
-            self.choose_material(Some(id.to_owned()), now);
+            self.cut_project_as(Some(id.to_owned()), now);
         }
     }
 }

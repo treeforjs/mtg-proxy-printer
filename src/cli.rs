@@ -471,7 +471,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                     own
                 }
                 Some(d) => d.cut_material.clone(),
-                None => settings.print.paper.material.clone(),
+                None => card_material(&p, &settings),
             };
             use_material(&mut settings, a.value("--material"), own.as_deref())?;
             if let Some(whole) = &p.design {
@@ -1508,8 +1508,13 @@ fn mat_number(n: &str, count: usize) -> Result<usize, String> {
     }
 }
 
+/// The material a card project is cut from: its own, or the paper in the printer's.
+fn card_material(p: &Project, settings: &Settings) -> Option<String> {
+    p.cut_material.clone().or_else(|| settings.print.paper.material.clone())
+}
+
 /// Fill in the blade settings from the material named on the command line, or else from the
-/// job's own (its design's, or the paper's), and say which it is.
+/// job's own (its design's, its project's, or the paper's), and say which it is.
 fn use_material(settings: &mut Settings, named: Option<&str>, own: Option<&str>) -> Result<(), String> {
     let m = match named {
         Some(n) => Some(
@@ -2085,6 +2090,13 @@ mod tests {
         assert_eq!(run(&s(&["test-cut", "--material", "cheese", "--dry-run"])), 1);
         assert_eq!(run(&s(&["test-cut", "--material", "sticker-paper", "--kiss", "--dry-run"])), 0);
         assert!(USAGE.contains("[--kiss]"));
+        // A card project cut as a material of its own, rather than as the paper is.
+        let mut settings = Settings::default();
+        settings.print.paper.material = Some("card-stock".into());
+        let mut p = Project::default();
+        assert_eq!(card_material(&p, &settings).as_deref(), Some("card-stock"));
+        p.cut_material = Some("card-stock-laminated".into());
+        assert_eq!(card_material(&p, &settings).as_deref(), Some("card-stock-laminated"));
     }
 
     #[test]

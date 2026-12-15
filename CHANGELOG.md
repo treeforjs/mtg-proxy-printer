@@ -384,7 +384,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   the mat's corner with **Cut the foil cards**: gold or silver mirror card, or
   holographic card. Each foil starts with its own stylus force, speed and passes,
   and keeps them as you set them; a laminate offers to cut the sheet as the new
-  **Card stock, laminated** material, and foil cards are cut as foil card stock.
+  **Card stock, laminated** material, for that project only (the paper in the
+  printer is still cut as it was for other projects, and the Cut step says which),
+  and foil cards are cut as foil card stock.
   `texture --foil NAME` chooses one (the old `laminate`, `stock` and `sticker` still
   work), and `foils` lists them.
 - **Wait after reading the marks**, under Cut › Cutter (`cut --pause` on the command

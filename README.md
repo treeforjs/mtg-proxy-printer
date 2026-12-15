@@ -635,8 +635,10 @@ force dents the foil without tearing it. What you set is kept for that foil, and
 arrow beside **Stylus** takes it back to where it started. A laminate or
 sticker paper on top makes the sheet tougher to cut, so for those the section offers
 to cut the sheet as **Card stock, laminated** (a material of its own, deeper and
-harder than card stock alone); the foil cards under a sticker are cut as foil card
-stock. On the command line: `magiccraft texture PROJECT --sheet 1 --look gold --foil
+harder than card stock alone). That's for this project only, and kept with it: the
+paper in the printer is still cut as its **Cut as** says for your other projects, and
+the Material section says so, with **Cut as the paper is** to go back. The foil
+cards under a sticker are cut as foil card stock. On the command line: `magiccraft texture PROJECT --sheet 1 --look gold --foil
 holo-laminate`, `--test-press` for a test press, and `magiccraft foils` lists the
 foils with their stylus settings.
 
@@ -652,7 +654,8 @@ built-in settings are starting points; change them for your stock and the change
 kept with the material (**Back to its starting settings** undoes it), or make a
 material of your own from the blade settings with **+**. Link each paper to its
 material with **Cut as** in the Print panel, and choosing the paper you print on
-chooses how its cards are cut. `magiccraft materials` lists them all.
+chooses how its cards are cut, unless the project has a material of its own (from
+Textured foil, above). `magiccraft materials` lists them all.
 
 **Stock.** To keep count of what you have, choose **Keep count** under Cut › **Stock**
 with the material chosen, and say whether it comes as **Sheets** or **A roll**, and

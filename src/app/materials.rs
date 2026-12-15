@@ -6,7 +6,7 @@
 
 use egui::Ui;
 
-use craft_ui::{Tip, Tokens};
+use craft_ui::{Tip, Tokens, Variant};
 
 use super::App;
 use super::inspector::{combo, note, row, warning};
@@ -60,12 +60,33 @@ pub(super) fn cut_as_row(ui: &mut Ui, paper: &mut Paper, own: &[Material], t: &T
 
 impl App {
     /// The material the job in front of you is cut from: that of the design's mat to cut, or
-    /// of the paper in the printer for cards.
+    /// for cards the project's own, or the paper in the printer's.
     pub(super) fn job_material(&self) -> Option<String> {
-        match self.doc().and_then(|d| Some((d, d.design()?))) {
+        let doc = self.doc();
+        match doc.and_then(|d| Some((d, d.design()?))) {
             Some((d, design)) => crate::design::mats::mat_material(design, &d.mat_plans(), d.mat_to_cut().0),
-            None => self.settings.print.paper.material.clone(),
+            None => doc.and_then(|d| d.project.cut_material.clone()).or_else(|| self.settings.print.paper.material.clone()),
         }
+    }
+
+    /// Whether the card project in front of you is cut from a material of its own, not the
+    /// paper's.
+    fn project_material(&self) -> bool {
+        self.doc().is_some_and(|d| d.design().is_none() && d.project.cut_material.is_some())
+    }
+
+    /// Cut this card project's sheets from material `id`, leaving the paper in the printer
+    /// cut as it was for other projects; None to go back to the paper's.
+    pub(super) fn cut_project_as(&mut self, id: Option<String>, now: f64) {
+        if let Some(d) = self.doc_mut() {
+            d.edit(|p| p.cut_material = id);
+        }
+        if self.job_material().is_none() {
+            // A paper with no material: the blade settings stay as they are, from no material.
+            self.settings.cut_material = None;
+            self.settings_touched(now);
+        }
+        self.sync_cut_material(now);
     }
 
     /// Fill in the blade settings from the job's material, when they're another material's.
@@ -94,6 +115,11 @@ impl App {
             {
                 d.edit_design("", now, |design| design.cut_material = id);
             }
+        } else if self.project_material() {
+            // The project's own, chosen for it: it stays the project's.
+            if let Some(d) = self.doc_mut() {
+                d.edit(|p| p.cut_material = id);
+            }
         } else {
             self.settings.print.paper.material = id;
         }
@@ -118,8 +144,10 @@ impl App {
         let designing = self.designing();
         let (mat, mats) = self.doc().map_or((0, 0), |d| d.mat_to_cut());
         let paper = self.settings.print.paper.name.clone();
+        let own = self.project_material();
+        let paper_material = self.settings.print.paper.material.as_deref().and_then(|id| all.iter().find(|m| m.id == id)).map(|m| m.name.clone());
         let mut chosen: Choice = None;
-        let (mut add, mut forget, mut reset) = (false, false, false);
+        let (mut add, mut forget, mut reset, mut as_paper) = (false, false, false, false);
         let mut edited: Option<Material> = None;
         craft_ui::section(ui, "material", "Material", true, |ui| {
             row(ui, "Material", t, |ui| {
@@ -176,15 +204,26 @@ impl App {
             let whose = match (designing, mats) {
                 (true, 2..) => format!("For {word} {} of {mats}, kept with the design.", mat + 1),
                 (true, _) => "Kept with the design.".to_owned(),
+                (false, _) if own => match &paper_material {
+                    Some(m) => format!("For this project only: {paper}, the paper in the printer, is still cut as {m} for others."),
+                    None => format!("For this project only, not for {paper}, the paper in the printer."),
+                },
                 (false, _) => format!("Kept with {paper}, the paper in the printer."),
             };
             note(ui, &whose, t);
+            if own {
+                as_paper = craft_ui::button(ui, "Cut as the paper is", Variant::Ghost)
+                    .on_hover_text(format!("Cut this project as {paper}'s Cut as in the Print panel says"))
+                    .clicked();
+            }
             if new != *m {
                 edited = Some(new);
             }
         });
         if let Some(id) = chosen {
             self.choose_material(id, now);
+        } else if as_paper {
+            self.cut_project_as(None, now);
         } else if add {
             let m = materials::new_own(&self.settings.materials, &self.settings.cut);
             let id = m.id.clone();
@@ -352,6 +391,42 @@ mod tests {
         assert_eq!(app.settings.cut.tools.score_force, 7);
         let stages = app.design_jobs().and_then(Result::ok).map(|(_, stages, _)| stages).unwrap_or_default();
         assert_eq!(stages.first().map(|s| s.job.settings.force), Some(7), "the fold scored with it");
+    }
+
+    #[test]
+    fn cut_as_from_textured_foil_is_for_this_project_only() {
+        let ctx = egui::Context::default();
+        let mut app = fresh(&ctx);
+        let mut time = 0.0;
+        app.settings.print.paper.material = Some("card-stock".into());
+        app.pending.push("file.new".into());
+        frame(&ctx, &mut app, &mut time);
+        app.mode = Mode::Cut;
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!(app.settings.cut_material.as_deref(), Some("card-stock"));
+        app.cut_project_as(Some("card-stock-laminated".into()), 0.0);
+        assert_eq!(app.settings.print.paper.material.as_deref(), Some("card-stock"), "the paper is cut as it was");
+        assert_eq!((app.settings.cut_material.as_deref(), app.settings.cut.depth), (Some("card-stock-laminated"), 8));
+        frame(&ctx, &mut app, &mut time);
+        // Choosing another material for it keeps it the project's.
+        app.choose_material(Some("card-stock-heavy".into()), 0.0);
+        let own = |app: &super::super::App| app.doc().and_then(|d| d.project.cut_material.clone());
+        assert_eq!((own(&app).as_deref(), app.settings.print.paper.material.as_deref()), (Some("card-stock-heavy"), Some("card-stock")));
+        let json = serde_json::to_string(&app.doc().unwrap().project).unwrap();
+        assert!(json.contains(r#""cut_material":"card-stock-heavy""#), "saved with the project: {json}");
+        // Another project on the same paper is cut as the paper is.
+        app.pending.push("file.new".into());
+        frame(&ctx, &mut app, &mut time);
+        app.mode = Mode::Cut;
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!(app.settings.cut_material.as_deref(), Some("card-stock"));
+        assert!(!serde_json::to_string(&app.doc().unwrap().project).unwrap().contains("cut_material"));
+        // Back to the first, its own; and then as the paper is again.
+        app.active = 0;
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!(app.settings.cut_material.as_deref(), Some("card-stock-heavy"));
+        app.cut_project_as(None, 0.0);
+        assert_eq!((app.settings.cut_material.as_deref(), own(&app)), (Some("card-stock"), None));
     }
 
     #[test]

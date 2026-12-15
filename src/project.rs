@@ -96,6 +96,10 @@ pub struct Project {
     /// Grooves pressed into foil over the printed cards, when they're textured foil.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture: Option<crate::texture::Texture>,
+    /// The material the cards are cut from, by id, when it isn't the one the paper in the
+    /// printer is cut as: laminated card stock for a textured foil project, say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_material: Option<String>,
     /// What a file saved by a newer version of the app had that this one doesn't know, to save
     /// with the rest.
     #[serde(skip)]
@@ -164,6 +168,7 @@ impl Default for Project {
             source: None,
             design: None,
             texture: None,
+            cut_material: None,
             unknown: Unknown::default(),
         }
     }

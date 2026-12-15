@@ -79,7 +79,7 @@ change the version in `Kind::current`, describe the change here and in
 | Project 1 | 0.1.0 | The first: `cards`, `layout`, `cut_lines`. |
 | Project 1 | 0.2.0 | Added `two_sided_faces`, `proxy_mark`, `progress`, `source` and each card's `playtest`. |
 | Project 1 | 0.3.0, before it was released | Added `design` (`.mcdesign` files) and `texture`. |
-| Project 2 | 0.3.0 | Added `format_minor`. The step from 1: a textured-foil project from before there was a choice of foils named only how the foil went on (`laminate`, `stock` or `sticker`), and is given the foil it was (`holo-laminate`, `metallic-stock` or `gold-mirror`). Nothing else changes. |
+| Project 2 | 0.3.0 | Added `format_minor`, and `cut_material` for a card project. The step from 1: a textured-foil project from before there was a choice of foils named only how the foil went on (`laminate`, `stock` or `sticker`), and is given the foil it was (`holo-laminate`, `metallic-stock` or `gold-mirror`). Nothing else changes. |
 | Settings 1 | 0.1.0 on | `format` and `format_minor` written from 0.3.0. Fields are added with defaults, so every version reads every other's. |
 | Settings 1.1 | 0.3.0 | Added `stock`, and each paper's `stock`. |
 | Collection 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0. |
@@ -124,6 +124,7 @@ in it, saved as `.mcdesign`.
 | `source` | [deck source](#deck-source) | none, *left out when* none | The deck the cards came from. |
 | `design` | [design](#designs) | none, *left out when* none | A design of your own: the file is a design rather than cards. |
 | `texture` | [texture](#texture) | none, *left out when* none | Grooves pressed into foil over the printed cards. |
+| `cut_material` | text | none, *left out when* none | The [material](#materials) a card project is cut from, by id, when it isn't the one the paper in the printer is cut as: set by **Cut as** under Textured foil. A design's is in the design. |
 
 ### Cards
 
