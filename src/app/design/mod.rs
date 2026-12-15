@@ -108,6 +108,12 @@ impl View {
         self.zoom / (96.0 / 25.4) * 100.0
     }
 
+    /// Where a point on the mat is on screen, as of the last frame.
+    #[cfg(test)]
+    pub(in crate::app) fn screen(&self, (x, y): Point) -> Pos2 {
+        self.origin + vec2(x as f32 * self.zoom, y as f32 * self.zoom)
+    }
+
     fn set_preview(&mut self, d: Design) {
         self.preview = Some(d);
         self.preview_generation += 1;

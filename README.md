@@ -1928,6 +1928,21 @@ cargo fmt --check
 GitHub Actions runs these on every push to main and every pull request, and checks that the app
 still builds with the oldest Rust it supports (`rust-version` in `Cargo.toml`).
 
+To see how long the app takes with a big cube (540 cards), a collection (1,000 cards) and a
+design of 2,000 shapes, run the speed check. It times opening and saving them, drawing each
+view, moving shapes, the PDF, the cuts and undo, and prints a table. It makes up its own card
+images, the size of Scryfall's, without the network, and keeps them in `MTGPP_SPEED_DIR` for
+the next run. Point `XDG_CACHE_HOME` somewhere of its own too, so it leaves your image cache
+alone:
+
+```sh
+mkdir -p /tmp/magiccraft-speed
+XDG_CACHE_HOME=/tmp/magiccraft-speed/cache MTGPP_SPEED_DIR=/tmp/magiccraft-speed/files \
+  cargo test --release --lib speed -- --ignored --nocapture
+```
+
+`MTGPP_SPEED_ONLY=cards` or `MTGPP_SPEED_ONLY=design` times just those.
+
 To make a release: set the version in `Cargo.toml`, put the date in that version's
 heading in `CHANGELOG.md`, commit, and push a tag such as `v0.1.0`, or publish a
 release for a new tag on GitHub's website (leave its notes empty to get the

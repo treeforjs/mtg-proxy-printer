@@ -129,6 +129,12 @@ impl Thumbs {
         *self.sizes.entry(path.to_path_buf()).or_insert_with(|| crate::images::pixel_size(path))
     }
 
+    /// How many thumbnails are still loading.
+    #[cfg(test)]
+    pub fn loading(&self) -> usize {
+        self.map.values().filter(|t| matches!(t, Thumb::Loading)).count()
+    }
+
     /// Forget a thumbnail so it reloads (after the file changed).
     pub fn forget(&mut self, path: &Path) {
         self.map.remove(path);

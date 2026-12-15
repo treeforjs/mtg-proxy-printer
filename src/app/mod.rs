@@ -19,6 +19,8 @@ mod playtest;
 mod printings;
 mod search;
 mod setup;
+#[cfg(test)]
+mod speed;
 mod stock;
 mod thumbs;
 mod updates;
