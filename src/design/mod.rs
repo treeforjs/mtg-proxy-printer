@@ -36,6 +36,7 @@ pub mod print;
 pub mod render;
 pub mod repeat;
 pub mod rhinestone;
+pub mod rolled;
 pub mod separation;
 pub mod stencil;
 pub mod sticker;

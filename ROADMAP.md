@@ -45,7 +45,7 @@ Ticked off as each one is done:
 - [ ] Scan to cut: a drawing scanned on the printer's scanner, traced into a design
 - [ ] PDF, EPS and AI import
 - [x] Paper dice: d4 to d20 nets with glue tabs and printed numbers
-- [ ] Cones and cylinders unrolled: lampshades, party hats and cup sleeves
+- [x] Cones and cylinders unrolled: lampshades, party hats and cup sleeves
 - [ ] Pop-up cards: V-folds, parallel folds and a pop-up from a picture
 - [ ] Shadow boxes: a picture in stacked layers of card, with spacer frames
 - [ ] Papercraft from 3D models: an OBJ or STL unfolded into nets with numbered tabs

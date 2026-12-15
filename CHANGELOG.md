@@ -163,6 +163,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   where it printed, as many as you like on a page), are drawn with the pen, or are left
   off. Opposite faces add up to one more than the sides; a d10 is numbered 0 to 9, its
   even numbers round one point, and a d4 at its corners, the roll being the number on top.
+- **Cones and cylinders**, under Templates: a lampshade, a party hat, a cup sleeve
+  (from the cup's measurements) or a cylinder, its side unrolled flat, the arcs as long as
+  the circles round its top and bottom, joined with an overlap or a glue tab whose fold is
+  scored. Too big for the material, it comes in as few pieces as fit, each with its own
+  overlap or tab, to join in a ring.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

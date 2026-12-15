@@ -5,7 +5,8 @@
 //! page after page, and added all at once. A jigsaw puzzle goes over the selected picture,
 //! when there's one. A QR code or barcode prints like them, or is cut from vinyl. A monogram
 //! is welded into one piece, or kept as letters. Paper dice print their numbers like
-//! counters, or have them drawn with the pen.
+//! counters, or have them drawn with the pen. A cone or cylinder is split to fit the
+//! design's material.
 
 use egui::{Id, Ui};
 
@@ -22,6 +23,7 @@ use crate::design::dice::{self, Dice, Die, Numbers, SizeBy};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
 use crate::design::jigsaw::{self, Jigsaw};
 use crate::design::monogram::{self, Frame as MonogramFrame, Monogram, Style};
+use crate::design::rolled::{self, Form, Join, Rolled};
 use crate::design::template::{self, BoxSize, CARD_SIZES, Flap, Fold, TagShape, Templates, Which};
 use crate::design::{Design, Op, Shape, length_text};
 use crate::layout::LayoutSettings;
@@ -454,6 +456,75 @@ fn dice_note(ui: &mut Ui, d: &Dice, inches: bool, t: &Tokens) {
     }
 }
 
+/// A cone or cylinder: what it is, its measurements, and how its ends join.
+fn rolled_rows(ui: &mut Ui, r: &mut Rolled, inches: bool, t: &Tokens) {
+    row(ui, "Shape", t, |ui| {
+        egui::ComboBox::from_id_salt("design_template_rolled").selected_text(r.form.label()).width(ui.available_width()).show_ui(ui, |ui| {
+            for v in Form::ALL {
+                if ui.selectable_label(r.form == v, v.label()).clicked() {
+                    r.form = v;
+                }
+            }
+        });
+    });
+    let min = rolled::MIN_MM;
+    let mut lengths: Vec<(&str, &mut f64, f64)> = match r.form {
+        Form::Lampshade => vec![("Top", &mut r.shade.0, 0.0), ("Bottom", &mut r.shade.1, min), ("Height", &mut r.shade.2, min)],
+        Form::Hat => vec![("Bottom", &mut r.hat.0, min), ("Height", &mut r.hat.1, min)],
+        Form::Sleeve => vec![
+            ("Cup rim", &mut r.cup.0, min),
+            ("Cup base", &mut r.cup.1, min),
+            ("Cup height", &mut r.cup.2, min),
+            ("Sleeve", &mut r.sleeve.0, min),
+            ("Below rim", &mut r.sleeve.1, 0.0),
+        ],
+        Form::Cylinder => vec![("Diameter", &mut r.tube.0, min), ("Height", &mut r.tube.1, min)],
+    };
+    for (label, v, least) in &mut lengths {
+        if let Some(n) = row(ui, label, t, |ui| length(ui, **v, inches, *least)) {
+            **v = n;
+        }
+    }
+    if r.form == Form::Sleeve {
+        note(ui, "Measure across the cup's rim and its base, and how tall it is. The sleeve is as tall as you say, from as far below the rim.", t);
+    }
+    row(ui, "Join", t, |ui| choice(ui, &mut r.join, &Join::ALL, Join::label));
+    if let Some(v) = row(ui, "Width", t, |ui| length(ui, r.join_w, inches, 2.0)) {
+        r.join_w = v;
+    }
+}
+
+/// What a cone or cylinder unrolls to, how many pieces it takes, and how they join.
+fn rolled_note(ui: &mut Ui, r: &Rolled, inches: bool, t: &Tokens) {
+    let Ok(made) = rolled::make(r) else { return };
+    let flat = match made.flat {
+        rolled::Flat::Ring { inner, outer, sweep } if inner > 1e-9 => format!(
+            "It unrolls to {:.0}° of a ring, {} and {} from its middle.",
+            sweep.to_degrees(),
+            length_text(inner, inches),
+            length_text(outer, inches)
+        ),
+        rolled::Flat::Ring { outer, sweep, .. } => {
+            format!("It unrolls to {:.0}° of a circle {} across.", sweep.to_degrees(), length_text(2.0 * outer, inches))
+        }
+        rolled::Flat::Band { length, height } => {
+            format!("It unrolls to a strip {} long and {} tall.", length_text(length, inches), length_text(height, inches))
+        }
+    };
+    note(ui, &flat, t);
+    if made.pieces > 1 {
+        note(ui, &format!("It's too big for the material in one piece, so it's in {}.", made.pieces), t);
+    }
+    note(ui, &rolled::joining(r, made.pieces), t);
+    if !made.together {
+        note(
+            ui,
+            "The pieces don't all fit on the material together. Turn on A mat for each colour in the Cut step and they go on as many mats as they need.",
+            t,
+        );
+    }
+}
+
 /// Which code a template is, if it's one.
 fn code_of(which: Which) -> Option<Code> {
     match which {
@@ -659,6 +730,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::Barcode => code_rows(ui, &mut s.codes, Code::Bar, inches, t),
             Which::Monogram => monogram_rows(ui, &mut s.monogram, inches, t),
             Which::Dice => dice_rows(ui, &mut s.dice, inches, t),
+            Which::Cone => rolled_rows(ui, &mut s.rolled, inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
@@ -671,6 +743,8 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         if let Some((_, size)) = over {
             making.jigsaw.size = size;
         }
+        // A cone or cylinder is split to fit the material it's cut from.
+        making.rolled.room = (design.material.w, design.material.h);
         if s.which == Which::Jigsaw {
             jigsaw_note(ui, &making.jigsaw, over.is_some(), design, doc, t);
         }
@@ -679,6 +753,9 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         }
         if s.which == Which::Dice {
             dice_note(ui, &s.dice, inches, t);
+        }
+        if s.which == Which::Cone {
+            rolled_note(ui, &making.rolled, inches, t);
         }
         let sheet = s.prints().then(|| Sheet::for_design(design, &doc.project.layout));
         let m = made(ui.ctx(), &making, design.material.w, sheet);
@@ -694,7 +771,11 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             (Ok(parts), _, _) => {
                 if let Some(b) = template::bounds(parts) {
                     let size = format!("{} × {}", crate::design::length_text(b.w(), inches), crate::design::length_text(b.h(), inches));
-                    if b.w() > design.material.w + 1e-6 || b.h() > design.material.h + 1e-6 {
+                    // Pieces of a cone that each fit but not together go on mats of their own.
+                    let pieces_fit = s.which == Which::Cone && rolled::make(&making.rolled).is_ok_and(|m| !m.together);
+                    if pieces_fit {
+                        note(ui, &format!("It comes out {size} with its pieces in rows."), t);
+                    } else if b.w() > design.material.w + 1e-6 || b.h() > design.material.h + 1e-6 {
                         let material = format!(
                             "{} × {}",
                             crate::design::length_text(design.material.w, inches),

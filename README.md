@@ -862,6 +862,21 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     dice that have both. Make as many as you like, up to 30. Fold every scored line
     with the numbers outside, then glue the tabs inside, closing the last face over
     them.
+  - a **cone or cylinder**, its side unrolled flat to cut out and roll up: a
+    **lampshade** by the diameters round its top and bottom and its height, a **party
+    hat** (a cone) by the diameter round its bottom and its height, a **cup sleeve**
+    from the cup's measurements (across its rim and its base, and how tall it is) and
+    how tall the sleeve is and how far below the rim it starts, or a **cylinder** by
+    its diameter and height. Diameters are across the outside. A cone's side unrolls
+    to part of a ring (of a circle, for a party hat) whose arcs are as long as the
+    circles round its top and bottom, and a cylinder's to a strip as long as the circle
+    round it; the section says how much of a ring it is and its radii. **Join** sets
+    how the ends meet: an **Overlap**, the piece that much longer at its wide edge to
+    glue under the other end, or a **Glue tab** along one end, its fold scored. Too big
+    for the material, it's cut in as few pieces as each fit, turned to take the least
+    room, each with its own overlap or tab, to join in a ring; when they don't all fit
+    on the material together, turn on **A mat for each colour** in the Cut step and they
+    go on as many mats as they need.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour, each piece

@@ -6,7 +6,9 @@
 //! deck box (see [`deck_box`](super::deck_box)). A jigsaw puzzle is cut as lines between its
 //! pieces (see [`jigsaw`]). A QR code or barcode prints, or is cut from vinyl (see
 //! [`codes`]). A monogram is letters welded into one piece (see [`monogram`]). Paper dice
-//! are nets worked out from the solid, their numbers printed or drawn (see [`dice`]).
+//! are nets worked out from the solid, their numbers printed or drawn (see [`dice`]). A cone
+//! or cylinder is its side unrolled, in pieces when it's too big for the material (see
+//! [`rolled`]).
 
 use std::f64::consts::PI;
 
@@ -17,6 +19,7 @@ use super::games;
 use super::geom::{self, Bounds, El, Point};
 use super::jigsaw::{self, Jigsaw};
 use super::monogram::{self, Monogram};
+use super::rolled::{self, Rolled};
 use super::text::{self, Text};
 use super::{Design, Kind, Op, Shape};
 
@@ -56,10 +59,11 @@ pub enum Which {
     Barcode,
     Monogram,
     Dice,
+    Cone,
 }
 
 impl Which {
-    pub const ALL: [Which; 14] = [
+    pub const ALL: [Which; 15] = [
         Which::TuckBox,
         Which::LidBox,
         Which::Envelope,
@@ -74,6 +78,7 @@ impl Which {
         Which::Barcode,
         Which::Monogram,
         Which::Dice,
+        Which::Cone,
     ];
 
     /// Whether it always prints, then cuts, laid out on a page: see [`Templates::make_on`].
@@ -98,6 +103,7 @@ impl Which {
             Which::Barcode => "Barcode",
             Which::Monogram => "Monogram",
             Which::Dice => "Paper dice",
+            Which::Cone => "Cone or cylinder",
         }
     }
 
@@ -141,6 +147,9 @@ impl Which {
             }
             Which::Dice => {
                 "A die laid flat, to cut out and fold, with a glue tab on one of each pair of edges that meet. Opposite faces add up to one more than the sides; a d10 is numbered 0 to 9, and a d4 at its corners, the number at the top being the roll. Fold every scored line with the numbers outside, then glue the tabs inside, the last face closing over them."
+            }
+            Which::Cone => {
+                "The side of a lampshade, a party hat, a cup sleeve or a tube, unrolled flat, its arcs as long as the circles round its top and bottom. Diameters are across the outside. Too big for the material, it comes in pieces that join in a ring."
             }
         }
     }
@@ -256,6 +265,8 @@ pub struct Templates {
     pub monogram: Monogram,
     /// Paper dice: which, how big, and how they're numbered.
     pub dice: Dice,
+    /// A cone or cylinder to unroll, and how its ends join.
+    pub rolled: Rolled,
 }
 
 impl Default for Templates {
@@ -286,6 +297,7 @@ impl Default for Templates {
             codes: Codes::default(),
             monogram: Monogram::default(),
             dice: Dice::default(),
+            rolled: Rolled::default(),
         }
     }
 }
@@ -307,6 +319,7 @@ impl Templates {
             Which::DeckBox => games::deck_box(&self.deck, material_w)?,
             Which::Jigsaw => vec![jigsaw::make(&self.jigsaw)?],
             Which::Monogram => vec![monogram::make(&self.monogram)?],
+            Which::Cone => rolled::make(&self.rolled)?.parts,
             Which::Dice if !self.prints() => dice::on_sheet(&self.dice, &games::Sheet::across(material_w))?.parts(),
             Which::QrCode if !self.prints() => vec![codes::make(&self.codes, Code::Qr)?],
             Which::Barcode if !self.prints() => vec![codes::make(&self.codes, Code::Bar)?],
