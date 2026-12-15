@@ -3,17 +3,9 @@
 What's planned on the way to 1.0. MagicCraft is for Linux. A release is done when its
 list is: the dates follow the work. What's already out is in [CHANGELOG.md](CHANGELOG.md).
 
-## 0.3.0: design and cut anything, tried on real hardware
+## 0.3.0: design and cut anything
 
-After the first runs on a Silhouette Cameo 5 and an Epson ET-2980:
-
-- Fixes from those runs: the test cut, reading the registration marks, calibration,
-  margins, lining up the backs and measuring the colour.
-- Default blade settings for card stock, from real cuts.
-- Stylus settings for each foil, and the cut for laminated sheets, from real presses.
-- Troubleshooting written from what actually goes wrong.
-
-And designs of your own, not only cards: paper crafts, vinyl, iron-on and stickers.
+Designs of your own, not only cards: paper crafts, vinyl, iron-on and stickers.
 Ticked off as each one is done:
 
 ### Designing
@@ -83,7 +75,18 @@ Ticked off as each one is done:
 - [x] Weeding lines and boxes
 - [x] Registration marks for layered vinyl, so each colour lines up on the one below
 
-## 0.4.0: publishing
+## 0.4.0: tried on real hardware
+
+After the first runs on a Silhouette Cameo 5 and an Epson ET-2980, going through
+[the hardware checklist](docs/hardware-checklist.md):
+
+- Fixes from those runs: the test cut, reading the registration marks, calibration,
+  margins, lining up the backs and measuring the colour.
+- Default blade settings for card stock, from real cuts.
+- Stylus settings for each foil, and the cut for laminated sheets, from real presses.
+- Troubleshooting written from what actually goes wrong.
+
+## 0.5.0: publishing
 
 - Signed releases, checked by the in-app updater, so a download is known to come from
   this project and not only to have arrived whole.
@@ -91,7 +94,7 @@ Ticked off as each one is done:
 - `magiccraft` and `magiccraft-bin` on the AUR, updated with each release.
 - An easier way to install the cutter's udev rule alongside the Flatpak.
 
-## 0.5.0: ready for 1.0
+## 0.6.0: ready for 1.0
 
 - The project file format settled.
 - Large decks and cubes stay quick.
