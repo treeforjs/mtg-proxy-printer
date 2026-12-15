@@ -675,7 +675,7 @@ mod tests {
     /// Two squares in the first colour and a red circle, in the Cut step.
     fn two_colours(ctx: &egui::Context, time: &mut f64) -> (App, [u64; 3]) {
         let mut app = App::new(ctx, Vec::new());
-        app.dry_run = true;
+        app.pretend_cutter = true;
         app.settings.materials.clear();
         app.settings.cut_material = None;
         app.settings.cut = crate::cutter::gpgl::CutSettings::default();

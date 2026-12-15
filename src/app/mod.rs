@@ -117,6 +117,10 @@ pub struct App {
     cutters_checked_at: f64,
     cutter_info: Option<CutterInfo>,
     dry_run: bool,
+    /// The tests' stand-in for a cutter: cuts go to a pretend one, as in a dry run, but count as
+    /// done, as a real cut's do.
+    #[cfg(test)]
+    pretend_cutter: bool,
     add_dialog: Option<AddDialog>,
     search: search::Search,
     /// Choosing a card's printing, in the Cards panel.
@@ -191,6 +195,20 @@ enum CutKind {
     Texture,
     /// The active sheet's cards cut out of foil card stock, from the mat's corner, for stickers.
     FoilCards,
+}
+
+/// Whether a cut, once it's done, ticks something off: Try a test cut on Home, or a sheet, a
+/// mat, a page or a tile.
+fn ticks_off(done: &Msg) -> bool {
+    matches!(done, Msg::TestCut | Msg::SheetCut { sheet: Some(_), .. } | Msg::MatCut { .. } | Msg::TileCut { .. } | Msg::PageCut { .. })
+}
+
+/// What to say when a dry run of `what` is done in place of a cut that would tick it off.
+fn dry_run_done(kind: CutKind, what: &str) -> String {
+    match kind {
+        CutKind::Test => "Dry run of the test cut done. Nothing was sent to a cutter, so Try a test cut isn't ticked off.".to_owned(),
+        _ => format!("Dry run of {what} done. Nothing was sent to a cutter, so it isn't ticked off."),
+    }
 }
 
 /// Open the window. Returns the process exit code.
@@ -272,6 +290,8 @@ impl App {
             cutters_checked_at: f64::NEG_INFINITY,
             cutter_info: None,
             dry_run: false,
+            #[cfg(test)]
+            pretend_cutter: false,
             add_dialog: None,
             search: search::Search::default(),
             picker: None,
@@ -1710,6 +1730,10 @@ impl App {
             self.toasts.push(Toast::info(put));
         }
         let dry = self.dry_run;
+        #[cfg(test)]
+        let pretend = self.pretend_cutter;
+        #[cfg(not(test))]
+        let pretend = false;
         let what = match (kind, sheet) {
             (CutKind::Test, _) => "the test card".to_owned(),
             (CutKind::Design, _) => match (&mat, tile, &page) {
@@ -1791,14 +1815,14 @@ impl App {
             };
             let cancel = r.cancel.clone();
             let go_on = go_on.as_deref();
-            let result = if dry {
+            let result = if dry || pretend {
                 cutter::run_stages_pausing(DryRunTransport::for_stages(&stages), &stages, &cancel, go_on, report)
             } else {
                 let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
                 cutter::run_stages_pausing(t, &stages, &cancel, go_on, report)
             };
             result.map_err(|e| e.to_string())?;
-            r.send(match kind {
+            let done = match kind {
                 CutKind::Test => Msg::TestCut,
                 CutKind::Texture if foil == Some(crate::texture::Method::Sticker) => {
                     Msg::Saved { message: "Texture pressed. Leave the mat where it is and cut the foil cards.".into() }
@@ -1822,7 +1846,10 @@ impl App {
                     Msg::Saved { message: "Reference card cut out. Lay it on the scanner glass with your real cards, a little apart.".into() }
                 }
                 _ => Msg::SheetCut { doc, sheet },
-            });
+            };
+            // A dry run cuts nothing, so it ticks nothing off: not Try a test cut on Home, nor a
+            // sheet, mat, page or tile, as the command line's --dry-run doesn't either.
+            r.send(if dry && ticks_off(&done) { Msg::Saved { message: dry_run_done(kind, &what) } } else { done });
             Ok(())
         });
         // A dry run isn't real: it takes nothing, and isn't kept in the history.
@@ -3002,7 +3029,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = App::new(&ctx, vec![project]);
         app.settings_changed_at = None;
-        app.dry_run = true;
+        app.pretend_cutter = true;
         app.mode = Mode::Cut;
         let size = vec2(1280.0, 800.0);
         frames(&ctx, &mut app, size, 2);
@@ -3058,6 +3085,46 @@ mod tests {
         frames(&ctx, &mut app, size, 1);
         let toasts: Vec<String> = app.toasts.items().iter().map(|t| t.message.clone()).collect();
         assert!(toasts.iter().any(|m| m.starts_with("Foil cards cut.")), "{toasts:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_dry_run_ticks_nothing_off() {
+        let dir = std::env::temp_dir().join(format!("mtgpp-ui-dry-{}", std::process::id()));
+        let project = demo_project(&dir);
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, vec![project]);
+        app.settings_changed_at = None;
+        app.settings.setup = crate::settings::Setup::default();
+        app.dry_run = true;
+        app.mode = Mode::Cut;
+        let size = vec2(1280.0, 800.0);
+        frames(&ctx, &mut app, size, 2);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        // Never saving the settings of whoever runs the tests.
+        let cut = |app: &mut App, command: &str| {
+            app.toasts.clear();
+            app.run(&ctx, command);
+            while app.cutting() && std::time::Instant::now() < deadline {
+                frames(&ctx, app, size, 1);
+                app.settings_changed_at = None;
+            }
+            frames(&ctx, app, size, 1);
+            app.settings_changed_at = None;
+            app.toasts.items().iter().map(|t| t.message.clone()).collect::<Vec<String>>()
+        };
+        let toasts = cut(&mut app, "cut.test");
+        assert!(toasts.iter().any(|m| m.starts_with("Dry run of the test cut done.")), "{toasts:?}");
+        assert!(!app.settings.setup.test_cut, "Try a test cut isn't ticked off");
+        let toasts = cut(&mut app, "cut.sheet");
+        assert!(toasts.iter().any(|m| m.starts_with("Dry run of sheet 1 done.")), "{toasts:?}");
+        assert!(app.docs.get(app.active).is_some_and(|d| !d.project.marks(0).cut && d.sheet == 0), "nor is the sheet");
+        // A real cut ticks them off, as ever.
+        (app.dry_run, app.pretend_cutter) = (false, true);
+        cut(&mut app, "cut.test");
+        assert!(app.settings.setup.test_cut);
+        cut(&mut app, "cut.sheet");
+        assert!(app.docs.get(app.active).is_some_and(|d| d.project.marks(0).cut));
         let _ = std::fs::remove_dir_all(dir);
     }
 

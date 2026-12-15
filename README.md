@@ -91,8 +91,9 @@ recognised too.
 
 > **Status.** The cutter protocol is tested against a simulated cutter. It hasn't
 > been run on a real machine yet. Use **Dry run** (Cut view) to try the whole flow
-> without a cutter, and a **Test cut** (below) for the first real cut: it needs no
-> printer. Please report how it goes. [The hardware checklist](docs/hardware-checklist.md)
+> without a cutter (a dry run ticks nothing off: not *Try a test cut* on Home, nor a
+> sheet, mat, page or tile), and a **Test cut** (below) for the first real cut: it
+> needs no printer. Please report how it goes. [The hardware checklist](docs/hardware-checklist.md)
 > goes through the first runs on a Cameo 5 and an Epson ET-2980 step by step.
 
 **Printers.** Any printer that CUPS can drive. Epson EcoTank and Expression models

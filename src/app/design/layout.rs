@@ -530,7 +530,7 @@ mod tests {
     fn a_design_in_tiles_cuts_a_tile_at_a_time() {
         let ctx = egui::Context::default();
         let mut app = App::new(&ctx, Vec::new());
-        app.dry_run = true;
+        app.pretend_cutter = true;
         let mut time = 0.0;
         run(&ctx, &mut app, &mut time, &["design.add_square", "design.add_square", "design.add_circle"]);
         let ids: Vec<u64> = design(&app).shapes.iter().map(|s| s.id).collect();

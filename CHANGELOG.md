@@ -391,6 +391,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   can come off before the cut. Troubleshooting explains why the note helps the cutter
   find the marks.
 
+### Cut
+
+- A **Dry run** in the app no longer ticks anything off as done: not *Try a test
+  cut* on Home, nor a sheet, mat, page or tile it went through. It says so when it's
+  done instead, as `--dry-run` on the command line never ticked anything.
+
 ### Files
 
 - Every file says which version of its format it's in, and the app checks it when
