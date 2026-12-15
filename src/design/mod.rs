@@ -21,6 +21,7 @@ pub mod pattern;
 pub mod picture;
 pub mod print;
 pub mod render;
+pub mod repeat;
 pub mod rhinestone;
 pub mod stencil;
 pub mod sticker;
@@ -645,7 +646,9 @@ impl Design {
     /// "Square 2" when there's already a Square.
     fn fresh_name(&self, base: &str) -> String {
         let base = base_name(base);
-        let taken = |n: &str| self.shapes.iter().any(|s| s.name == n);
+        // Looked up rather than searched, so hundreds of copies are named quickly.
+        let names: std::collections::HashSet<&str> = self.shapes.iter().map(|s| s.name.as_str()).collect();
+        let taken = |n: &str| names.contains(n);
         if !taken(base) {
             return base.to_owned();
         }

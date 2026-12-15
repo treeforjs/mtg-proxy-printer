@@ -803,6 +803,19 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   change, so the warp can be changed or taken off whenever you like; warped text is
   still text, bent as a word, and keeps its warp when it's turned into a shape (as
   letters, each keeps its place in the bend). Straight sides bend smoothly too.
+- **Repeat** makes copies of the selection, from the inspector (or **Repeat the
+  selection…** in the command palette). **In a grid**: set the columns and rows, and
+  how far apart they are, as the gap between one copy's edge and the next or the
+  distance from middle to middle (a gap below nothing overlaps them). **Move every
+  other row across by half** lays them like bricks, or hexagons in a honeycomb.
+  **Round a circle**: set how many, the radius, and where on the circle the
+  selection is (0° at the top, going clockwise); each copy is turned to face
+  outward, or keeps the selection's turn. **Round its own middle** turns the copies
+  about the selection itself, with no circle between them: petals into a flower, a
+  line into a star. Go all the way round, or along an arc of so many degrees for a
+  wreath or a border. The copies show in pink on the mat while the section is open;
+  **Make the copies** adds them as shapes, grouped with the selection, in one step
+  to undo. Several shapes, or a group, repeat as one.
 - **Layers** lists every shape, the topmost first, with groups together. Hide a
   shape to leave it out, or lock it to keep it where it is. Attached shapes (see
   below) have a link beside them.

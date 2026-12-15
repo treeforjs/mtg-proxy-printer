@@ -11,6 +11,7 @@ pub(super) mod print;
 
 pub(in crate::app) use ops::tools_section;
 mod picture;
+mod repeat;
 mod templates;
 
 pub use mats::MatCut;
@@ -69,6 +70,8 @@ pub struct View {
     /// The selected picture's Trace section is open, so its trace is shown on the mat.
     trace_open: bool,
     trace: Option<picture::TracePreview>,
+    /// The Repeat section is open, so the copies it would make are shown on the mat.
+    repeat_open: bool,
     /// The mats of the Cut step.
     pub mats: mats::MatsView,
     /// Open the Templates section, and scroll to it, on the next frame.
@@ -321,6 +324,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     }
     overlay(ui, &painter, doc, &shown, &resp, m, t);
     picture::trace_preview(&painter, doc, &shown, m);
+    repeat::preview(&painter, doc, &shown, m);
 
     rulers(ui, area, draw, m, &design, t);
     if design.shapes.is_empty() {

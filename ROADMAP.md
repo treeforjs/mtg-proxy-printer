@@ -35,7 +35,7 @@ Ticked off as each one is done:
 - [ ] Point editing: move, add and delete a shape's points and curves, and split and
       join outlines
 - [ ] Pen and freehand tools, to draw lines and curves straight on the canvas
-- [ ] Repeats: copies of a shape in a grid or round a circle
+- [x] Repeats: copies of a shape in a grid or round a circle
 - [ ] Export a design as SVG, DXF, PDF or PNG
 - [ ] A deck box sized for the deck in a project and the sleeves it's in
 - [ ] Card dividers with tabs, by set or colour, printed and cut

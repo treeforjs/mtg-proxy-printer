@@ -47,6 +47,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("flip-vertical-2", include_bytes!("../../assets/icons/flip-vertical-2.svg")),
     ("folder-open", include_bytes!("../../assets/icons/folder-open.svg")),
     ("gauge", include_bytes!("../../assets/icons/gauge.svg")),
+    ("grid-3x3", include_bytes!("../../assets/icons/grid-3x3.svg")),
     ("group", include_bytes!("../../assets/icons/group.svg")),
     ("heart", include_bytes!("../../assets/icons/heart.svg")),
     ("hexagon", include_bytes!("../../assets/icons/hexagon.svg")),

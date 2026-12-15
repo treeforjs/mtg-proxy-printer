@@ -124,6 +124,10 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.offset", "Offset", "Design", Some("square-square")), "outline border sticker shadow grow shrink inset outset layer"),
     kw(cmd("design.stencil", "Stencil: add bridges", "Design", Some("spray-can")), "bridges islands middles letters hold sheet spray paint"),
     kw(
+        cmd("design.repeat", "Repeat the selection…", "Design", Some("grid-3x3")),
+        "array copies grid rows columns circle radial round mandala wreath border pattern brick honeycomb step",
+    ),
+    kw(
         cmd("design.show_every_piece", "Show every piece of the outline", "Design › Contour", Some("eye")),
         "contour left out hidden holes bring back restore",
     ),
@@ -335,6 +339,7 @@ pub const ICONS_USED: &[&str] = &[
     "link",
     "unlink",
     "package",
+    "grid-3x3",
 ];
 
 #[cfg(test)]

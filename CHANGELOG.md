@@ -69,6 +69,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   pinch, a wave, a flag or a rise, by as much as you like. The shape stays as it
   was underneath, so the bend can be changed or taken off at any time, and text
   stays text you can type in while it's warped.
+- **Repeat**, in the inspector (or **Repeat the selection…** in the command palette):
+  copies of the selection in a grid, so many rows and columns with the gap or the
+  distance between them, and every other row moved across by half for bricks or a
+  honeycomb; or round a circle, of a given radius or about the selection's own
+  middle, all the way round or along an arc, each copy turned to face outward or
+  keeping its turn. The copies show in pink on the mat until they're made, as shapes
+  grouped with the selection, in one step to undo.
 - **Cut the design** from its Cut step. The mat shows each cut in the order it's
   made, numbered, with the moves between them dashed. Cuts inside a shape go before
   the shape itself, so a piece never comes loose before its holes are cut; then the

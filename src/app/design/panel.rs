@@ -189,6 +189,9 @@ impl App {
         if self.run_geometry(ctx, id) {
             return true;
         }
+        if self.run_repeat(ctx, id) {
+            return true;
+        }
         let Some(d) = self.doc_mut() else { return false };
         let sel = d.view.selection.clone();
         match id {
@@ -418,6 +421,7 @@ impl App {
         if !sel.is_empty() {
             selection_section(ui, doc, &design, &sel, now, t, &mut self.pending);
             super::geometry::sections(ui, doc, &design, &sel, now, t, &mut self.pending);
+            super::repeat::section(ui, doc, &design, &sel, now, t);
             super::picture::sections(ui, doc, &design, &sel, now, t, &mut self.pending);
             arrange_section(ui, &design, &sel, t, &mut self.pending);
             super::ops::rhinestone_section(ui, doc, &design, &sel, now, t);
