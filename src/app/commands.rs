@@ -314,6 +314,7 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("cut.sheet", "Cut sheet", "Cut", Some("scissors")), "cameo silhouette"),
     kw(cmd("cut.design", "Cut the design", "Cut", Some("scissors")), "cameo silhouette shapes vinyl"),
     kw(cmd("cut.texture", "Press the texture", "Cut", Some("stamp")), "textured foil emboss stylus grooves gold"),
+    kw(cmd("cut.test_press", "Test press on a spare piece", "Cut", Some("stamp")), "textured foil swatch try stylus force"),
     kw(cmd("cut.foil_cards", "Cut the foil cards", "Cut", Some("scissors")), "textured foil sticker card stock"),
     cmd("cut.stop", "Stop cutting", "Cut", Some("x")),
     kw(cmd("cut.go_on", "Continue cutting after the marks", "Cut", Some("check")), "sticky note pause resume"),

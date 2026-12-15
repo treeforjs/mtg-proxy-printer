@@ -1065,6 +1065,81 @@ pub fn sheet_job(project: &Project, sheet: usize, cut: &CutSettings, stylus: &St
     Ok(CutJob { paths, marks, settings: job_settings(cut, stylus) })
 }
 
+/// The side of a test press's square swatch, in millimetres.
+pub const SWATCH_MM: f64 = 30.0;
+
+/// A test press: the texture of the sheet's first card (the project's, when the sheet has
+/// none), the square of it with the most grooves, pressed into a spare piece from the mat's
+/// corner, as far in as a test cut, with no marks to read. With the card's name.
+pub fn test_press_job(project: &Project, sheet: usize, cut: &CutSettings, stylus: &Stylus) -> Result<(CutJob, String), String> {
+    let Some(t) = &project.texture else { return Err("Textured foil isn't on for this project.".into()) };
+    let layout = project.layout().map_err(|e| e.to_string())?;
+    let flat = project.flat_cards();
+    let first = layout.cards_on_sheet(sheet, flat.len()).start;
+    let entry =
+        flat.get(first).or(flat.first()).and_then(|e| project.cards.get(*e)).ok_or("Add a card first: the test press takes its texture from one.")?;
+    let (w, h) = (layout.card.width, layout.card.height);
+    let art = CardArt::load(&entry.image, w, h).ok();
+    let grooves = card_grooves(art.as_ref(), w, h, layout.corner_radius, t, seed_for(&entry.image));
+    let side = SWATCH_MM.min(w).min(h);
+    let (x0, y0) = busiest(&grooves, w, h, side);
+    let mut window = Grid::new(((w * RES).round() as usize).max(1), ((h * RES).round() as usize).max(1));
+    for y in 0..window.h {
+        for x in 0..window.w {
+            let (px, py) = ((x as f64 + 0.5) / RES, (y as f64 + 0.5) / RES);
+            window.set(x, y, (x0..=x0 + side).contains(&px) && (y0..=y0 + side).contains(&py));
+        }
+    }
+    let inset = cutpaths::TEST_CUT_INSET_MM;
+    let mut paths = Vec::new();
+    for g in order(clip(&grooves, &window)) {
+        let placed: Path = g.iter().map(|&(x, y)| (x - x0 + inset, y - y0 + inset)).collect();
+        for _ in 0..stylus.passes.max(1) {
+            paths.push(placed.clone());
+        }
+    }
+    if paths.is_empty() {
+        return Err(format!("There's nothing to press: no part of {} is in the area chosen.", entry.name));
+    }
+    Ok((CutJob { paths, marks: None, settings: job_settings(cut, stylus) }, entry.name.clone()))
+}
+
+/// Where the `side` millimetre square with the most groove in it starts, on a `w` × `h` card.
+fn busiest(paths: &[Path], w: f64, h: f64, side: f64) -> Point {
+    // How much groove there is in each millimetre square, summed from the corner.
+    let (cw, ch) = (w.ceil() as usize, h.ceil() as usize);
+    let mut sum: Grid<f64> = Grid::new(cw + 1, ch + 1);
+    for seg in paths.iter().flat_map(|p| p.windows(2)) {
+        let [a, b] = seg else { continue };
+        let n = (a.0 - b.0).hypot(a.1 - b.1).ceil().max(1.0) as usize;
+        let piece = (a.0 - b.0).hypot(a.1 - b.1) / n as f64;
+        for i in 0..n {
+            let f = (i as f64 + 0.5) / n as f64;
+            let (x, y) = (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f);
+            let (x, y) = ((x.max(0.0) as usize).min(cw - 1) + 1, (y.max(0.0) as usize).min(ch - 1) + 1);
+            sum.set(x, y, sum.at(x as i64, y as i64) + piece);
+        }
+    }
+    for y in 1..=ch {
+        for x in 1..=cw {
+            let (xi, yi) = (x as i64, y as i64);
+            sum.set(x, y, sum.at(xi, yi) + sum.at(xi - 1, yi) + sum.at(xi, yi - 1) - sum.at(xi - 1, yi - 1));
+        }
+    }
+    let n = side.round() as i64;
+    let mut best = (f64::MIN, (0.0, 0.0));
+    for y in 0..=((h - side).floor().max(0.0) as i64) {
+        for x in 0..=((w - side).floor().max(0.0) as i64) {
+            let (x1, y1) = ((x + n).min(cw as i64), (y + n).min(ch as i64));
+            let total = sum.at(x1, y1) - sum.at(x, y1) - sum.at(x1, y) + sum.at(x, y);
+            if total > best.0 + 1e-9 {
+                best = (total, (x as f64, y as f64));
+            }
+        }
+    }
+    best.1
+}
+
 /// The job that cuts out the foil cards a sticker goes on: the sheet's cards, from the mat's
 /// corner, with no marks to read, cut as the foil's material (with your changes to it, in
 /// `own`).
@@ -1231,6 +1306,53 @@ mod tests {
         foil_stock.force = 31;
         assert_eq!(foil_cards_job(&p, 0, &cut, &[foil_stock]).unwrap().settings.force, 31);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_test_press_is_a_small_swatch_of_the_first_card_from_the_corner() {
+        let mut p = Project::default();
+        let dir = std::env::temp_dir().join(format!("texture-swatch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("gold.png");
+        card().save(&image).unwrap();
+        let cut = CutSettings::default();
+        p.texture = Some(Texture::gleaming_gold());
+        assert!(test_press_job(&p, 0, &cut, &Stylus::default()).is_err(), "no card to take it from");
+        p.cards.push(crate::project::CardEntry { copies: 2, ..crate::project::CardEntry::from_image(&image) });
+        let stylus = Stylus { force: 17, passes: 2, ..Stylus::default() };
+        let (job, name) = test_press_job(&p, 0, &cut, &stylus).unwrap();
+        assert_eq!(name, p.cards[0].name);
+        assert!(job.marks.is_none(), "from the mat's corner, with nothing printed");
+        assert_eq!((job.settings.force, job.settings.tool_holder, job.settings.blade_offset_mm), (17, 2, 0.0));
+        // Inside the swatch, 10 mm in from the corner.
+        let inset = cutpaths::TEST_CUT_INSET_MM;
+        assert!(all_inside(&job.paths, |(x, y)| (inset - 0.3..=inset + SWATCH_MM + 0.3).contains(&x)
+            && (inset - 0.3..=inset + SWATCH_MM + 0.3).contains(&y)));
+        // The same grooves as on the card, moved, each pressed as many times as the stylus says.
+        let (w, h) = (p.layout().unwrap().card.width, p.layout().unwrap().card.height);
+        let whole = card_grooves(
+            CardArt::load(&image, w, h).ok().as_ref(),
+            w,
+            h,
+            p.layout().unwrap().corner_radius,
+            &Texture::gleaming_gold(),
+            seed_for(&image),
+        );
+        let (pressed, _) = measure(&job.paths);
+        assert!(pressed > 0.0 && pressed / 2.0 < measure(&whole).0, "a part of the card, twice over");
+        assert_eq!(job.paths.len() % 2, 0);
+        // Only the texture is on: no sheet is needed, nor is the texture pressed anywhere else.
+        p.texture = None;
+        assert!(test_press_job(&p, 0, &cut, &stylus).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_busiest_square_is_found() {
+        // Grooves only in the bottom-right: the swatch goes there.
+        let paths = vec![vec![(40.0, 70.0), (60.0, 70.0)], vec![(40.0, 80.0), (60.0, 80.0)], vec![(2.0, 2.0), (4.0, 2.0)]];
+        let (x, y) = busiest(&paths, 63.0, 88.0, 30.0);
+        assert!(x <= 40.0 && x + 30.0 >= 60.0 && y <= 70.0 && y + 30.0 >= 80.0, "{x} {y}");
     }
 
     #[test]

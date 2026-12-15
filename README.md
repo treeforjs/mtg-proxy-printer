@@ -627,13 +627,18 @@ a textured foil card does. Open **Textured foil** in the Cut view and turn on
   stickers. The cutter reads the marks again and cuts the cards out.
 
 Each foil starts with its own stylus force, speed and passes. Try them on a spare
-piece first: enough to dent the foil without tearing it. What you set is kept for that
-foil, and the arrow beside **Stylus** takes it back to where it started. A laminate or
+piece first, with **Test press**: it presses a 30 mm square of the first card's
+texture (where it has the most grooves) into a spare piece, 10 mm in from the mat's
+top-left corner, with no marks to read and no sheet printed. For a laminate, smooth
+it over a scrap of card stock; for the other foils, use a scrap of the foil. Enough
+force dents the foil without tearing it. What you set is kept for that foil, and the
+arrow beside **Stylus** takes it back to where it started. A laminate or
 sticker paper on top makes the sheet tougher to cut, so for those the section offers
 to cut the sheet as **Card stock, laminated** (a material of its own, deeper and
 harder than card stock alone); the foil cards under a sticker are cut as foil card
 stock. On the command line: `magiccraft texture PROJECT --sheet 1 --look gold --foil
-holo-laminate`, and `magiccraft foils` lists the foils with their stylus settings.
+holo-laminate`, `--test-press` for a test press, and `magiccraft foils` lists the
+foils with their stylus settings.
 
 **Blade starting points (AutoBlade).** Depth 7, force 30, speed 10 and 2 passes is
 a careful start for 65–80 lb (175–215 gsm) card stock. For heavier stock raise the
@@ -1524,13 +1529,15 @@ magiccraft cut DRAWING.svg|.dxf [--dry-run] [--svg OUT.svg] [--material NAME]
                                     Cut a drawing's outlines: an SVG where its
                                     page puts them, a DXF in the middle of the mat
 magiccraft texture PROJECT --sheet N [--look gold|foil|off] [--foil FOIL]
-                  [--cut-foil] [--dry-run] [--pause] [--svg OUT.svg]
+                  [--cut-foil] [--test-press] [--dry-run] [--pause] [--svg OUT.svg]
                                     Press textured foil's grooves with the
                                     stylus, then cut without moving the mat.
                                     --look and --foil set the project's texture
                                     and save it. Foil card under a sticker is
                                     pressed from the mat's corner, and
-                                    --cut-foil cuts its cards out
+                                    --cut-foil cuts its cards out.
+                                    --test-press presses a 30 mm square of the
+                                    sheet's first card into a spare piece
 magiccraft foils                    List the foils, how each goes on, and the
                                     stylus and material each is pressed and
                                     cut with

@@ -1352,6 +1352,7 @@ impl App {
         let tuned = &mut self.settings.foil_stylus;
         let mut stylus_changed = false;
         let mut press = false;
+        let mut test_press = false;
         let mut cut_foil = false;
         let mut cut_as: Option<&'static str> = None;
         craft_ui::section(ui, "texture", "Textured foil", before.is_some(), |ui| {
@@ -1480,9 +1481,22 @@ impl App {
                     cut_as = Some(id);
                 }
             }
+            note(
+                ui,
+                &format!(
+                    "A test press presses a {:.0} mm square of the first card's texture into a spare piece, {:.0} mm in from the mat's \
+                     top-left corner, with this stylus: no sheet needed.",
+                    texture::SWATCH_MM,
+                    cutpaths::TEST_CUT_INSET_MM
+                ),
+                t,
+            );
             ui.add_enabled_ui(!cutting, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::XS;
+                    test_press = craft_ui::button_with_icon(ui, Some("stamp"), "Test press", Variant::Secondary)
+                        .on_hover_text("Press a swatch of the texture into a spare piece")
+                        .clicked();
                     press = craft_ui::button_with_icon(ui, Some("stamp"), "Press the texture", Variant::Secondary)
                         .on_hover_text(format!("Press the texture into sheet {}", doc.sheet + 1))
                         .clicked();
@@ -1502,6 +1516,9 @@ impl App {
         }
         if press {
             self.pending.push("cut.texture".into());
+        }
+        if test_press {
+            self.pending.push("cut.test_press".into());
         }
         if cut_foil {
             self.pending.push("cut.foil_cards".into());

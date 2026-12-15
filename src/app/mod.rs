@@ -195,6 +195,8 @@ enum CutKind {
     Design,
     /// The textured foil's grooves on the active sheet, pressed by the stylus.
     Texture,
+    /// A small swatch of the texture pressed into a spare piece, from the mat's corner.
+    TestPress,
     /// The active sheet's cards cut out of foil card stock, from the mat's corner, for stickers.
     FoilCards,
 }
@@ -659,7 +661,7 @@ impl App {
             && (id.starts_with("cards.")
                 || id.starts_with("print.")
                 || id.starts_with("sheet.")
-                || matches!(id, "file.export" | "cut.sheet" | "cut.texture" | "cut.foil_cards"))
+                || matches!(id, "file.export" | "cut.sheet" | "cut.texture" | "cut.test_press" | "cut.foil_cards"))
         {
             return false;
         }
@@ -672,7 +674,7 @@ impl App {
             "file.combine" => self.docs.iter().filter(|d| !d.project.is_design()).count() >= 2,
             "cards.forget_collection" => self.collection.is_some(),
             "cut.sheet" => has_cards && !self.cutting(),
-            "cut.texture" => has_cards && self.doc().is_some_and(|d| d.project.texture.is_some()) && !self.cutting(),
+            "cut.texture" | "cut.test_press" => has_cards && self.doc().is_some_and(|d| d.project.texture.is_some()) && !self.cutting(),
             "cut.foil_cards" => {
                 has_cards
                     && self.doc().is_some_and(|d| d.project.texture.as_ref().is_some_and(|t| t.foil.method() == crate::texture::Method::Sticker))
@@ -967,6 +969,7 @@ impl App {
             "cut.sheet" => self.cut(ctx, CutKind::Sheet),
             "cut.design" => self.cut(ctx, CutKind::Design),
             "cut.texture" => self.cut(ctx, CutKind::Texture),
+            "cut.test_press" => self.cut(ctx, CutKind::TestPress),
             "cut.foil_cards" => self.cut(ctx, CutKind::FoilCards),
             "cut.go_on" => {
                 self.go_on.store(true, Ordering::Relaxed);
@@ -1701,6 +1704,13 @@ impl App {
                 let (project, sheet, cut) = (d.project.clone(), d.sheet, self.settings.cut.clone());
                 (d.id, Some(sheet), Box::new(move || crate::texture::sheet_job(&project, sheet, &cut, &stylus).map(pressing)))
             }
+            CutKind::TestPress => {
+                let Some(d) = self.doc() else { return };
+                let foil = d.project.texture.as_ref().map(|t| t.foil).unwrap_or_default();
+                let stylus = crate::texture::stylus_for(foil, &self.settings.stylus, &self.settings.foil_stylus);
+                let (project, sheet, cut) = (d.project.clone(), d.sheet, self.settings.cut.clone());
+                (d.id, None, Box::new(move || crate::texture::test_press_job(&project, sheet, &cut, &stylus).map(|(job, _)| pressing(job))))
+            }
             CutKind::FoilCards => {
                 let Some(d) = self.doc() else { return };
                 match crate::texture::foil_cards_job(&d.project, d.sheet, &self.settings.cut, &self.settings.materials) {
@@ -1760,11 +1770,12 @@ impl App {
             },
             (CutKind::Reference, _) => "the reference card".to_owned(),
             (CutKind::Texture, Some(s)) => format!("the texture into sheet {}", s + 1),
+            (CutKind::TestPress, _) => "the test swatch".to_owned(),
             (CutKind::FoilCards, Some(s)) => format!("sheet {}'s foil cards", s + 1),
             (_, Some(s)) => format!("sheet {}", s + 1),
             (_, None) => "the calibration sheet".to_owned(),
         };
-        let doing = if kind == CutKind::Texture { "Pressing" } else { "Cutting" };
+        let doing = if matches!(kind, CutKind::Texture | CutKind::TestPress) { "Pressing" } else { "Cutting" };
         let logged = what.clone();
         // Which printed page to load, when the design printed on several.
         let load_page = page.as_ref().map(|p| {
@@ -1805,6 +1816,16 @@ impl App {
                             None if roll => ("Load the roll", "Load the material from the roll, with no mat: square against the guide."),
                             None => ("Load the mat with the material", "Load the mat with the material in its top-left corner, against the guide."),
                         },
+                        CutKind::TestPress => (
+                            "Load the mat with a spare piece",
+                            match foil {
+                                Some(crate::texture::Method::Laminate) => {
+                                    "Load the mat with a spare piece of card stock, the foil smoothed over it as on the cards, in the top-left corner \
+                                     against the guide. Nothing needs to be printed on it."
+                                }
+                                _ => "Load the mat with a spare piece of the foil in the top-left corner, against the guide. Nothing needs to be printed on it.",
+                            },
+                        ),
                         CutKind::Texture | CutKind::FoilCards if foil == Some(crate::texture::Method::Sticker) => (
                             "Load the mat with the foil card stock",
                             "Load the mat with the foil card stock in its top-left corner, against the guide.",
@@ -1853,6 +1874,11 @@ impl App {
                 }
                 CutKind::Texture => Msg::Saved {
                     message: "Texture pressed. Leave the mat where it is and cut the sheet: the blade finds the marks again.".into(),
+                },
+                CutKind::TestPress => Msg::Saved {
+                    message: "Test press done. Tilt the swatch in the light: the grooves should catch it without tearing the foil. \
+                              Change the stylus's force or passes to suit, and press another."
+                        .into(),
                 },
                 CutKind::FoilCards => Msg::Saved {
                     message: "Foil cards cut. Print the sheet on clear sticker paper, cut it, and stick each card on its foil card.".into(),
@@ -3078,6 +3104,17 @@ mod tests {
         let toasts: Vec<String> = app.toasts.items().iter().map(|t| t.message.clone()).collect();
         assert!(toasts.iter().any(|m| m.starts_with("Texture pressed.")), "{toasts:?}");
         assert!(app.docs.get(app.active).is_some_and(|d| !d.project.marks(0).cut), "pressing isn't cutting");
+        // A test press: a swatch on a spare piece, with no sheet to tick off.
+        assert!(app.command_enabled("cut.test_press"));
+        app.toasts.clear();
+        app.run(&ctx, "cut.test_press");
+        while app.cutting() && std::time::Instant::now() < deadline {
+            frames(&ctx, &mut app, size, 1);
+        }
+        frames(&ctx, &mut app, size, 1);
+        let toasts: Vec<String> = app.toasts.items().iter().map(|t| t.message.clone()).collect();
+        assert!(toasts.iter().any(|m| m.starts_with("Test press done.")), "{toasts:?}");
+        assert!(app.docs.get(app.active).is_some_and(|d| !d.project.marks(0).cut));
 
         // Waiting after the marks, for the sticky note to come off.
         app.settings.pause_after_marks = true;
