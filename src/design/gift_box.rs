@@ -9,11 +9,15 @@
 //! A gable box has four walls in a row, as the tuck box has, and a bottom of glued flaps. Over
 //! the front and the back, a roof slopes up to a handle with a hole through it, and the ends
 //! over the sides are gables, closed by flaps that fold in under the roof.
+//!
+//! A box with a hinged lid has the same walls and bottom, and a lid on the top of the back,
+//! folding over on a scored hinge, with a tuck flap at its front that tucks in behind the
+//! front wall over a dust flap on each side.
 
 use std::f64::consts::SQRT_2;
 
 use super::geom::{self, Affine, El, Point};
-use super::template;
+use super::template::{self, BoxSize};
 use super::{Op, Shape, length_text};
 
 /// A pillow box's size closed, in millimetres.
@@ -199,8 +203,7 @@ impl Walls {
     fn bottom(&self) -> Vec<Point> {
         let [x0, x1, x2, x3, x4] = self.x;
         let (d, h, w) = (self.d, self.h, x1 - x0);
-        let dust = (w * 0.4).min(d).min(25.0);
-        let slant = (dust * 0.35).min(d * 0.3);
+        let (dust, slant) = self.dust();
         let back = d - BOTTOM_PLAY_MM;
         let clip = (back * 0.15).min(w / 4.0).min(4.0);
         vec![
@@ -220,6 +223,14 @@ impl Walls {
             (0.0, h - self.taper),
             (0.0, self.taper),
         ]
+    }
+
+    /// How far the small flaps on the sides reach, and how much their edges slant in, so they
+    /// fold in clear of the flaps beside them: as a tuck box's.
+    fn dust(&self) -> (f64, f64) {
+        let (d, w) = (self.d, self.x[1] - self.x[0]);
+        let dust = (w * 0.4).min(d).min(25.0);
+        (dust, (dust * 0.35).min(d * 0.3))
     }
 
     /// The folds between the walls and the tab, and along the bottom.
@@ -343,6 +354,50 @@ pub fn gable_box(g: &Gable) -> Result<Vec<Shape>, String> {
     }
     let valleys = [((x0, -s), (x1, -s)), ((x2, -s), (x3, -s))];
     Ok(vec![Shape::from_path(&outline, "Gable box"), template::folds("Gable box folds", &lines), template::folds("Gable box valley folds", &valleys)])
+}
+
+/// How thick the card a box is cut from is taken to be, in millimetres. Materials don't say how
+/// thick they are, so it's heavy card stock's (100–110 lb cover is about 0.35 mm), a little
+/// over: on thinner card a lid only closes a little looser.
+pub const CARD_MM: f64 = 0.4;
+
+/// How much deeper a hinged lid is than its box: a card's thickness for the back wall and one
+/// for the front, so it closes over the tops of both and its tuck flap folds down round the
+/// front wall's edge, behind it, rather than catching on it.
+pub const LID_OVER_MM: f64 = 2.0 * CARD_MM;
+
+/// How long a hinged lid's tuck flap is, for a box `b`: no longer than the front wall it tucks
+/// in behind.
+pub fn tuck_flap(b: &BoxSize) -> f64 {
+    (b.d * 0.5).clamp(8.0, 25.0).min(b.h * 0.8)
+}
+
+/// A box with a hinged lid laid flat: the walls in a row with a glue tab and a glued bottom; the
+/// lid on the top of the back, [`LID_OVER_MM`] deeper than the box, with a tuck flap at its
+/// front a little narrower than it, to go in between the sides; and a dust flap on top of each
+/// side, to fold in under it. Its outline and folds.
+pub fn hinged_box(b: &BoxSize) -> Result<Vec<Shape>, String> {
+    template::too_small("A box", &[b.w, b.d, b.h])?;
+    let walls = Walls::new(b.w, b.d, b.h);
+    let [x0, x1, x2, x3, x4] = walls.x;
+    let lid = b.d + LID_OVER_MM;
+    let (dust, slant) = walls.dust();
+    let tongue = tuck_flap(b);
+    let inset = 1.0;
+    let r = (tongue * 0.5).min(b.w / 2.0 - inset - 0.5);
+    // The front's top is a plain edge for the lid to close over; then a side's dust flap.
+    let mut pts = vec![(x0, 0.0), (x1, 0.0), (x1 + slant, -dust), (x2 - slant, -dust), (x2, 0.0)];
+    // The lid on the back, with its tuck flap.
+    pts.extend([(x2, -lid), (x2 + inset, -lid), (x2 + inset, -lid - tongue + r)]);
+    pts.extend(template::arc((x2 + inset + r, -lid - tongue + r), r, 180.0, 270.0));
+    pts.push((x3 - inset - r, -lid - tongue));
+    pts.extend(template::arc((x3 - inset - r, -lid - tongue + r), r, 270.0, 360.0));
+    // The other side's dust flap, and round the bottom.
+    pts.extend([(x3 - inset, -lid), (x3, -lid), (x3, 0.0), (x3 + slant, -dust), (x4 - slant, -dust), (x4, 0.0)]);
+    pts.extend(walls.bottom());
+    let mut lines = walls.folds();
+    lines.extend([((x1, 0.0), (x4, 0.0)), ((x2 + inset, -lid), (x3 - inset, -lid))]);
+    Ok(vec![template::cut("Box with a hinged lid", &pts), template::folds("Box with a hinged lid folds", &lines)])
 }
 
 #[cfg(test)]
@@ -691,5 +746,85 @@ mod tests {
             lines.extend(valleys.polys());
             folds_inside(&loops, &lines);
         }
+    }
+
+    fn hinged(b: &BoxSize) -> [Shape; 2] {
+        <[Shape; 2]>::try_from(hinged_box(b).unwrap()).unwrap()
+    }
+
+    /// The fold from `a` to `b`, if there's one.
+    fn fold(lines: &[Poly], a: Point, b: Point) -> bool {
+        lines.iter().any(|l| l.pts.len() == 2 && dist(l.pts[0], a) < 1e-9 && dist(l.pts[1], b) < 1e-9)
+    }
+
+    #[test]
+    fn a_hinged_lid_is_on_the_back_two_card_thicknesses_deeper_than_the_box() {
+        let b = BoxSize { w: 70.0, d: 50.0, h: 40.0 };
+        let [outline, folds] = hinged(&b);
+        assert_eq!((outline.op, folds.op), (Op::Cut, Op::Score));
+        assert!(near(LID_OVER_MM, 0.8, 1e-9));
+        let walls = Walls::new(b.w, b.d, b.h);
+        let [x0, x1, x2, x3, x4] = walls.x;
+        let loops = outline.polys();
+        assert_eq!(loops.len(), 1);
+        let outer = &loops[0];
+        let lid = b.d + LID_OVER_MM;
+        // The hinge on the top of the back, the dust flaps' folds either side of it, and the
+        // tuck flap's, a little narrower than the lid so it goes in between the sides.
+        let lines = folds.polys();
+        assert_eq!(lines.len(), 5 + 2);
+        assert!(fold(&lines, (x1, 0.0), (x4, 0.0)), "the hinge, and the dust flaps' folds");
+        assert!(fold(&lines, (x2 + 1.0, -lid), (x3 - 1.0, -lid)), "the tuck flap's");
+        assert!(has(outer, (x2, -lid)) && has(outer, (x3, -lid)));
+        // Down: the tuck flap, the lid, the walls and the bottom as deep as the box.
+        let ob = outline.bounds().unwrap();
+        assert!(near(ob.w(), x4, 1e-9) && near(ob.x0, 0.0, 1e-9), "{ob:?}");
+        assert!(near(ob.y0, -lid - tuck_flap(&b), 1e-9) && near(ob.y1, b.h + b.d, 1e-9), "{ob:?}");
+        // Nothing on top of the front: the lid closes over its edge.
+        assert!(outer.pts.iter().filter(|p| p.0 > x0 + 1e-9 && p.0 < x1 - 1e-9).all(|p| p.1 >= -1e-9), "the front's top is a plain edge");
+    }
+
+    #[test]
+    fn a_hinged_box_s_edges_that_meet_are_as_long_as_each_other() {
+        for b in [BoxSize { w: 70.0, d: 50.0, h: 40.0 }, BoxSize { w: 20.0, d: 60.0, h: 15.0 }, BoxSize { w: 90.0, d: 15.0, h: 80.0 }] {
+            let [outline, folds] = hinged(&b);
+            let outer = &outline.polys()[0];
+            let walls = Walls::new(b.w, b.d, b.h);
+            let [x0, x1, x2, x3, x4] = walls.x;
+            let lid = b.d + LID_OVER_MM;
+            // The hinge is the back's top, as wide as the lid; the lid's sides close over the
+            // sides' tops, a card's thickness either end longer than them.
+            assert!(has(outer, (x2, 0.0)) && has(outer, (x3, 0.0)) && has(outer, (x2, -lid)) && has(outer, (x3, -lid)));
+            assert!(near(x3 - x2, x1 - x0, 1e-9) && near(lid - (x2 - x1), 2.0 * CARD_MM, 1e-9));
+            // The dust flaps fold along the sides' tops, as deep as the box, and fit under the
+            // lid; the tuck flap goes in no further than the front is high.
+            let dust = outer.pts.iter().filter(|p| p.0 > x1 && p.0 < x2).map(|p| -p.1).fold(0.0, f64::max);
+            assert!(dust > 0.0 && dust < lid && 2.0 * dust < b.w, "{b:?}: {dust}");
+            assert!(tuck_flap(&b) < b.h);
+            // The tab is as long as the free edge of the last side it's glued under.
+            assert!(has(outer, (x4, 0.0)) && has(outer, (x4, b.h)));
+            assert!(has(outer, (0.0, walls.taper)) && has(outer, (0.0, b.h - walls.taper)));
+            // The bottom's front flap meets the back as wide as it, and the sides as deep.
+            assert!(has(outer, (x0, b.h + b.d)) && has(outer, (x1, b.h + b.d)));
+            assert!(near(x2 - x1, b.d, 1e-9) && near(x4 - x3, b.d, 1e-9));
+            assert!(fold(&folds.polys(), (x0, b.h), (x4, b.h)));
+        }
+    }
+
+    #[test]
+    fn nothing_in_a_hinged_box_overlaps() {
+        for b in [
+            BoxSize { w: 70.0, d: 50.0, h: 40.0 },
+            BoxSize { w: 15.0, d: 15.0, h: 15.0 },
+            BoxSize { w: 150.0, d: 20.0, h: 20.0 },
+            BoxSize { w: 20.0, d: 100.0, h: 30.0 },
+        ] {
+            let [outline, folds] = hinged(&b);
+            let loops = outline.polys();
+            assert_eq!(loops.len(), 1);
+            assert_eq!(all_crossings(&loops), 0, "{b:?}");
+            folds_inside(&loops, &folds.polys());
+        }
+        assert!(hinged_box(&BoxSize { w: 70.0, d: 14.0, h: 40.0 }).is_err());
     }
 }

@@ -11,8 +11,8 @@
 //! [`rolled`]). A 3D model is unfolded into pieces to fold and glue (see [`papercraft`]).
 //! A quilt block is its pieces cut from fabric, each with a seam allowance round it (see
 //! [`sewing`]). A life counter is a dial printed on two discs (see [`dial`]). A pillow box is
-//! a gift box whose ends close on curved flaps, and a gable box one with a handle on its roof
-//! (see [`gift_box`]).
+//! a gift box whose ends close on curved flaps, a gable box one with a handle on its roof, and
+//! a box with a hinged lid one whose lid folds over on the back (see [`gift_box`]).
 
 use std::f64::consts::PI;
 
@@ -59,6 +59,7 @@ pub enum Which {
     LidBox,
     PillowBox,
     GableBox,
+    HingedBox,
     Envelope,
     Card,
     Tags,
@@ -80,11 +81,12 @@ pub enum Which {
 }
 
 impl Which {
-    pub const ALL: [Which; 22] = [
+    pub const ALL: [Which; 23] = [
         Which::TuckBox,
         Which::LidBox,
         Which::PillowBox,
         Which::GableBox,
+        Which::HingedBox,
         Which::Envelope,
         Which::Card,
         Which::Tags,
@@ -117,6 +119,7 @@ impl Which {
             Which::LidBox => "Box with a lid",
             Which::PillowBox => "Pillow box",
             Which::GableBox => "Gable box",
+            Which::HingedBox => "Box with a hinged lid",
             Which::Envelope => "Envelope",
             Which::Card => "Folded card",
             Which::Tags => "Gift tags",
@@ -152,6 +155,9 @@ impl Which {
             }
             Which::GableBox => {
                 "Measured inside, its walls up to where the roof starts. Glue the tab inside the far side; fold in the bottom's small flaps, then the back's, glue it and fold the front's over it. Fold the flaps on the ends in under the roof and bring the handles together, held with a ribbon through the hole, or glued to close it for good."
+            }
+            Which::HingedBox => {
+                "Measured inside. Glue the tab inside the far side; fold in the bottom's small flaps, then the back's, glue it and fold the front's over it. Close it by folding in the small flaps at the top and tucking the lid's flap in behind the front; it opens again the same way."
             }
             Which::Envelope => {
                 "For a card of this size, with room to slide it in. Fold in the sides, glue the bottom flap over them, and close it with the top flap."
@@ -287,6 +293,8 @@ pub struct Templates {
     pub pillow: Pillow,
     /// The gable box, inside, and its handle.
     pub gable: Gable,
+    /// The box with a hinged lid, inside.
+    pub hinged: BoxSize,
     /// The card the envelope is for, and the flap it closes with.
     pub envelope: (f64, f64),
     pub flap: Flap,
@@ -344,6 +352,7 @@ impl Default for Templates {
             lid: 15.0,
             pillow: Pillow::default(),
             gable: Gable::default(),
+            hinged: BoxSize { w: 70.0, d: 50.0, h: 40.0 },
             envelope: (107.95, 139.7),
             flap: Flap::Pointed,
             card: (107.95, 139.7),
@@ -387,6 +396,7 @@ impl Templates {
             Which::LidBox => lid_box(&self.lidded, self.lid)?,
             Which::PillowBox => vec![gift_box::pillow_box(&self.pillow)?],
             Which::GableBox => vec![gift_box::gable_box(&self.gable)?],
+            Which::HingedBox => vec![gift_box::hinged_box(&self.hinged)?],
             Which::Envelope => vec![envelope(self.envelope, self.flap)?],
             Which::Card => vec![card(self.card, self.fold, self.corner)?],
             Which::Tags => tags(self.tag, self.hole, self.tag_shape, self.tags, material_w)?,

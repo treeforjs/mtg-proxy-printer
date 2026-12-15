@@ -842,6 +842,16 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     Glue the tab inside the far side first, and close the top by folding the ends' flaps
     in and bringing the handles together, held with a ribbon through the holes, or glued
     to close it for good;
+  - a **box with a hinged lid**, measured inside, in one piece: the walls in a row with
+    a tab to glue down the side, the same glued bottom as the gable box, and a lid on
+    the top of the back, joined to it by a scored hinge, with a tuck flap at its front
+    and a small flap on top of each side that folds in under it. The lid is two card
+    thicknesses deeper than the box, so it closes over the tops of the back and the
+    front and its flap folds down round the front's edge, behind it; card is taken to be
+    0.4 mm thick, a little over heavy card stock's, so on thinner card the lid only
+    closes a little looser. Glue the tab inside the far side, fold up the bottom, then
+    close it by folding in the small flaps and tucking the lid's flap in behind the
+    front;
   - an **envelope** for a card of a given size (A2, A6, A7, a 5½ in square, 3 × 4 in,
     or your own), with room to slide the card in, closing with a pointed, rounded or
     straight flap;

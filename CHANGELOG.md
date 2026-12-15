@@ -238,6 +238,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   box by, the ends closed by flaps that fold in under the roof, with a glue tab down the
   side and a bottom of glued flaps. The folds where the roof meets the handle fold the
   other way, and are a shape of their own.
+- **Boxes with a hinged lid**, under Templates, in one piece: the lid joined to the back
+  by a scored hinge, with a tuck flap at its front and dust flaps on the sides to fold
+  in under it, and a glued bottom. The lid is two card thicknesses deeper than the box,
+  so it closes over the walls.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

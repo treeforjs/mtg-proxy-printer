@@ -11,7 +11,8 @@
 //! a file (or the little house), printed like dividers or cut with its numbers drawn.
 //! A quilt block's pieces keep the colours of their fabrics. A life counter prints like
 //! dividers, with the selected picture, if there's one, on its front. A pillow box says how
-//! its arcs come out, and a gable box how its roof and handle do.
+//! its arcs come out, a gable box how its roof and handle do, and a box with a hinged lid how
+//! much deeper its lid is.
 
 use egui::{Id, Ui};
 
@@ -164,6 +165,21 @@ fn gable_note(ui: &mut Ui, g: &Gable, inches: bool, t: &Tokens) {
     note(
         ui,
         "Looking at the outside, every fold folds away from you but the two where the roof meets the handle, which fold towards you: they're a shape of their own, Gable box valley folds.",
+        t,
+    );
+}
+
+/// How deep a hinged lid is, and why, and how long its tuck flap.
+fn hinged_note(ui: &mut Ui, b: &BoxSize, inches: bool, t: &Tokens) {
+    note(
+        ui,
+        &format!(
+            "The lid is {} deep, {} deeper than the box, so it closes over the tops of the back and the front: card is taken to be {} thick. Its flap tucks {} in behind the front.",
+            length_text(b.d + gift_box::LID_OVER_MM, inches),
+            length_text(gift_box::LID_OVER_MM, inches),
+            length_text(gift_box::CARD_MM, inches),
+            length_text(gift_box::tuck_flap(b), inches)
+        ),
         t,
     );
 }
@@ -1007,6 +1023,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             }
             Which::PillowBox => pillow_rows(ui, &mut s.pillow, inches, t),
             Which::GableBox => gable_rows(ui, &mut s.gable, inches, t),
+            Which::HingedBox => box_rows(ui, &mut s.hinged, inches, t),
             Which::Envelope => {
                 row(ui, "For a card", t, |ui| card_sizes(ui, "design_template_envelope", &mut s.envelope));
                 if let Some(v) = row(ui, "", t, |ui| pair(ui, s.envelope, inches)) {
@@ -1065,6 +1082,9 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         }
         if s.which == Which::GableBox {
             gable_note(ui, &s.gable, inches, t);
+        }
+        if s.which == Which::HingedBox {
+            hinged_note(ui, &s.hinged, inches, t);
         }
         if s.which == Which::DeckBox {
             note(ui, &deck_note(&s.deck, inches), t);
@@ -1795,6 +1815,8 @@ mod tests {
             pillow(50.0, 70.0, 20.0),
             Templates { which: Which::GableBox, ..Templates::default() },
             gable,
+            Templates { which: Which::HingedBox, ..Templates::default() },
+            Templates { which: Which::HingedBox, hinged: BoxSize { w: 30.0, d: 20.0, h: 25.0 }, ..Templates::default() },
         ] {
             let which = s.which;
             ctx.data_mut(|d| d.insert_temp(settings_id(), s));
