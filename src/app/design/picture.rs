@@ -79,7 +79,7 @@ pub(super) fn sections(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64],
         return;
     };
     let Kind::Image(p) = &s.kind else { return };
-    picture_section(ui, doc, s.id, p, now, t);
+    picture_section(ui, doc, s.id, p, now, t, pending);
     let open = craft_ui::section(ui, "design_trace", "Trace a cut outline", false, |ui| trace_section(ui, doc, s.id, p, now, t, pending));
     doc.view.trace_open = open.is_some();
     let open = craft_ui::section(ui, "design_picture_layers", "Layers of vinyl, a colour each", false, |ui| {
@@ -88,8 +88,8 @@ pub(super) fn sections(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64],
     doc.view.layers.open = open.is_some();
 }
 
-/// How sharp the picture is at its size, and its background.
-fn picture_section(ui: &mut Ui, doc: &mut Doc, id: u64, p: &Picture, now: f64, t: &Tokens) {
+/// How sharp the picture is at its size, its background, and making a jigsaw of it.
+fn picture_section(ui: &mut Ui, doc: &mut Doc, id: u64, p: &Picture, now: f64, t: &Tokens, pending: &mut Vec<String>) {
     craft_ui::section(ui, "design_picture", "Picture", true, |ui| {
         let ppi = p.ppi();
         note(ui, &format!("{} × {} pixels, {:.0} to the inch at this size. It prints rather than cuts.", p.px[0], p.px[1], ppi), t);
@@ -132,6 +132,12 @@ fn picture_section(ui: &mut Ui, doc: &mut Doc, id: u64, p: &Picture, now: f64, t
             && craft_ui::button(ui, "Bring the background back", Variant::Ghost).on_hover_text("The picture itself is kept as it was").clicked()
         {
             edit_picture(doc, id, "", now, |p| p.background = Background::default());
+        }
+        if craft_ui::button_with_icon(ui, Some("puzzle"), "Make a jigsaw…", Variant::Secondary)
+            .on_hover_text("Pieces to cut over the picture, under Templates: it prints, then they're cut where it printed")
+            .clicked()
+        {
+            pending.push("design.jigsaw".into());
         }
     });
 }

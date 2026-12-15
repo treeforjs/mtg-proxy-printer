@@ -2,13 +2,15 @@
 //! card, a box for a deck of cards), gift tags and cake toppers, made to the size asked
 //! rather than stretched to it, so flaps and tabs stay the size they work at. Each is an
 //! outline to cut and, where it folds, its folds as a shape of their own set to Score,
-//! grouped with it. Card dividers and counters print, then cut (see [`games`]).
+//! grouped with it. Card dividers and counters print, then cut (see [`games`]). A jigsaw
+//! puzzle is cut as lines between its pieces (see [`jigsaw`]).
 
 use std::f64::consts::PI;
 
 use super::boolean::{self, Area};
 use super::games;
 use super::geom::{self, Bounds, El, Point};
+use super::jigsaw::{self, Jigsaw};
 use super::text::{self, Text};
 use super::{Design, Kind, Op, Shape};
 
@@ -43,11 +45,22 @@ pub enum Which {
     DeckBox,
     Dividers,
     Counters,
+    Jigsaw,
 }
 
 impl Which {
-    pub const ALL: [Which; 9] =
-        [Which::TuckBox, Which::LidBox, Which::Envelope, Which::Card, Which::Tags, Which::Topper, Which::DeckBox, Which::Dividers, Which::Counters];
+    pub const ALL: [Which; 10] = [
+        Which::TuckBox,
+        Which::LidBox,
+        Which::Envelope,
+        Which::Card,
+        Which::Tags,
+        Which::Topper,
+        Which::DeckBox,
+        Which::Dividers,
+        Which::Counters,
+        Which::Jigsaw,
+    ];
 
     /// Whether it prints, then cuts, laid out on a page: see [`Templates::make_on`].
     pub fn prints(self) -> bool {
@@ -65,6 +78,7 @@ impl Which {
             Which::DeckBox => "Deck box",
             Which::Dividers => "Card dividers",
             Which::Counters => "Counters and tokens",
+            Which::Jigsaw => "Jigsaw puzzle",
         }
     }
 
@@ -93,6 +107,9 @@ impl Which {
             }
             Which::Counters => {
                 "To punch out and put on cards: each a plain colour with its name in words, as big as fits, as many of each as you like. They print, then cut."
+            }
+            Which::Jigsaw => {
+                "Pieces with round tabs, cut as lines across and down and a border round them, so no edge is cut twice. With a picture selected it covers the picture, which prints, and the pieces are cut where it printed. Cut it from heavy card stock, or chipboard with the Kraft blade."
             }
         }
     }
@@ -198,6 +215,8 @@ pub struct Templates {
     pub dividers: games::Dividers,
     /// Counters and tokens: how many of each, and their size.
     pub counters: games::Counters,
+    /// A jigsaw puzzle's size, its pieces and their tabs.
+    pub jigsaw: Jigsaw,
 }
 
 impl Default for Templates {
@@ -223,6 +242,7 @@ impl Default for Templates {
             deck: games::Deck::default(),
             dividers: games::Dividers::default(),
             counters: games::Counters::default(),
+            jigsaw: Jigsaw::default(),
         }
     }
 }
@@ -243,6 +263,7 @@ impl Templates {
             Which::Topper => vec![topper(&self.words, &self.font, self.topper_w, self.stake)?],
             Which::DeckBox => games::deck_box(&self.deck, material_w)?,
             Which::Dividers | Which::Counters => self.make_on(&games::Sheet::across(material_w))?.parts(),
+            Which::Jigsaw => vec![jigsaw::make(&self.jigsaw)?],
         })
     }
 }

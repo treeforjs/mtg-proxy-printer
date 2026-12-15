@@ -730,6 +730,17 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     fits inside it (on two lines when that's bigger), and is cut round its edge:
     words and colours only, no game's artwork or symbols. Like dividers, they're laid
     out in rows inside the registration marks of the page, a page at a time.
+  - a **jigsaw puzzle**, as many pieces across and down as you like (each at least
+    10 mm each way), with round tabs that go in or out. **Tabs** sets how far they
+    reach into the next piece, **Varied** how much their size, place and neck differ
+    from one to the next, and **Shuffle** makes another puzzle from the same settings;
+    the same settings always make the same puzzle. The pieces are cut as lines across
+    and down the puzzle and a border round it, with square or rounded corners, so no
+    edge is cut twice, and the border is cut last. With a picture selected (or **Make
+    a jigsaw…** in its Picture settings), the puzzle is the picture's size and covers
+    it: the picture prints, and the pieces are cut where it printed. Without one, it's
+    for card that's printed already, or plain. Cut it from heavy card stock, or from
+    chipboard with the Kraft blade: choose either under **Material** in the Cut step.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour, each piece

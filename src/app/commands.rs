@@ -112,7 +112,7 @@ pub const COMMANDS: &[Command] = &[
     ),
     kw(
         cmd("design.templates", "Templates…", "Design", Some("package")),
-        "box tuck lid envelope folded card gift tag cake topper net deck sleeves dividers tabs counters tokens punch",
+        "box tuck lid envelope folded card gift tag cake topper net deck sleeves dividers tabs counters tokens punch jigsaw puzzle pieces",
     ),
     kw(
         cmd("design.import", "Import a drawing or picture…", "Design", Some("file-up")),
@@ -123,6 +123,7 @@ pub const COMMANDS: &[Command] = &[
         cmd("design.picture_layers", "Make the picture into layers of vinyl", "Design › Pictures", Some("layers")),
         "colours colors trace by colour flatten separate posterise posterize layered decal htv iron-on stack",
     ),
+    kw(cmd("design.jigsaw", "Make a jigsaw of the picture…", "Design › Pictures", Some("puzzle")), "puzzle pieces tabs photo print then cut"),
     kw(cmd("design.text_to_letters", "Turn text into letters", "Design › Text", Some("ungroup")), "split separate characters"),
     kw(cmd("design.text_to_shape", "Turn text into a shape", "Design › Text", Some("spline")), "outline convert path"),
     kw(
@@ -395,6 +396,7 @@ pub const ICONS_USED: &[&str] = &[
     "route",
     "eraser",
     "list",
+    "puzzle",
 ];
 
 #[cfg(test)]

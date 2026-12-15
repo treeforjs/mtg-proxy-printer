@@ -47,7 +47,7 @@ Ticked off as each one is done:
 - [x] Designs from a list: a copy for each name or line, for name tags, place cards and
       labels
 - [ ] A deck box printed with the deck's name and a card's art
-- [ ] Jigsaw puzzles from a picture
+- [x] Jigsaw puzzles from a picture
 - [ ] QR codes and barcodes
 - [ ] Monograms
 

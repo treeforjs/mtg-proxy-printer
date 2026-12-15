@@ -2,7 +2,7 @@
 //! tags, a cake topper, a deck box, card dividers or counters, made to the size typed in and
 //! added to the design. A card project can make a deck box or dividers for its deck, in a
 //! new design. Dividers and counters print: they're laid out on the page the design prints,
-//! a page at a time.
+//! a page at a time. A jigsaw puzzle goes over the selected picture, when there's one.
 
 use egui::{Id, Ui};
 
@@ -14,8 +14,9 @@ use super::super::jobs::Msg;
 use super::super::{App, plural};
 use super::panel::{font_picker, length, note, row};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
+use crate::design::jigsaw::{self, Jigsaw};
 use crate::design::template::{self, BoxSize, CARD_SIZES, Flap, Fold, TagShape, Templates, Which};
-use crate::design::{Design, Shape, length_text};
+use crate::design::{Design, Op, Shape, length_text};
 use crate::layout::LayoutSettings;
 
 const SECTION: &str = "design_templates";
@@ -197,6 +198,57 @@ fn counter_rows(ui: &mut Ui, c: &mut Counters, inches: bool, t: &Tokens) {
     });
 }
 
+/// A jigsaw: its size (the picture's, when it's over one), its pieces and their tabs.
+fn jigsaw_rows(ui: &mut Ui, j: &mut Jigsaw, picture: Option<(f64, f64)>, inches: bool, t: &Tokens) {
+    match picture {
+        Some((w, h)) => note(ui, &format!("Over the selected picture, {} × {}.", length_text(w, inches), length_text(h, inches)), t),
+        None => {
+            if let Some(v) = row(ui, "Size", t, |ui| pair(ui, j.size, inches)) {
+                j.size = v;
+            }
+        }
+    }
+    row(ui, "Pieces", t, |ui| {
+        ui.add(egui::DragValue::new(&mut j.across).range(1..=jigsaw::MOST_PIECES).speed(0.05).suffix(" across"));
+        ui.add(egui::DragValue::new(&mut j.down).range(1..=jigsaw::MOST_PIECES).speed(0.05).suffix(" down"));
+    });
+    let (lo, hi) = jigsaw::TAB_RANGE;
+    row(ui, "Tabs", t, |ui| {
+        ui.add(egui::Slider::new(&mut j.tab, lo..=hi).suffix("%").max_decimals(0)).on_hover_text("How far each tab reaches into the piece next to it")
+    });
+    row(ui, "Varied", t, |ui| {
+        ui.add(egui::Slider::new(&mut j.vary, 0.0..=100.0).suffix("%").max_decimals(0))
+            .on_hover_text("How much each tab's size, place and neck differ from the next")
+    });
+    if let Some(v) = row(ui, "Corners", t, |ui| length(ui, j.corner, inches, 0.0)) {
+        j.corner = v;
+    }
+    row(ui, "", t, |ui| {
+        if craft_ui::button(ui, "Shuffle", Variant::Secondary).on_hover_text("Other tabs, going other ways").clicked() {
+            j.shuffle();
+        }
+    });
+}
+
+/// How many pieces a jigsaw has and how big they are, and over a picture, whether the design
+/// can print it to cut the pieces where it printed.
+fn jigsaw_note(ui: &mut Ui, j: &Jigsaw, over: bool, design: &Design, doc: &Doc, t: &Tokens) {
+    let (w, h) = j.piece();
+    let inches = design.inches;
+    note(ui, &format!("{} pieces, each about {} × {}.", j.pieces(), length_text(w, inches), length_text(h, inches)), t);
+    if over && let Err(e) = crate::design::print::page(design, &doc.project.layout) {
+        super::super::inspector::warning(ui, &format!("The picture prints, then the pieces are cut where it printed. {e}"), t);
+    }
+}
+
+/// Open the Templates section, scrolled to, on the template `which`.
+pub(super) fn open_on(ctx: &egui::Context, doc: &mut Doc, which: Which) {
+    let mut s = kept(ctx);
+    s.which = which;
+    ctx.data_mut(|d| d.insert_temp(settings_id(), s));
+    doc.view.open_templates = true;
+}
+
 /// The page of a printed template to add, and what one of it is called.
 fn printed_page(s: &mut Templates) -> (&mut usize, (&'static str, &'static str)) {
     match s.which {
@@ -206,13 +258,18 @@ fn printed_page(s: &mut Templates) -> (&mut usize, (&'static str, &'static str))
 }
 
 /// Add what the template made to the design, as one undo step: a printed one where it is on
-/// its page, the design taking the page to print it, and the others in the middle of the
-/// material. Returns the ids of what was added.
-fn add_made(doc: &mut Doc, m: &Made, now: f64) -> Vec<u64> {
+/// its page, the design taking the page to print it, a jigsaw over the picture `over` when
+/// there's one, and the others in the middle of the material. Returns the ids of what was
+/// added, and of the picture under a jigsaw.
+fn add_made(doc: &mut Doc, m: &Made, over: Option<u64>, now: f64) -> Vec<u64> {
     let Ok(parts) = m.parts.clone() else { return Vec::new() };
     let mut ids = Vec::new();
     match &m.sheet {
         Some(Ok(sheet)) => doc.edit_design("", now, |d| ids = d.add_printed(parts.into_iter().flatten().collect(), sheet)),
+        _ if m.of.which == Which::Jigsaw => doc.edit_design("", now, |d| {
+            let added = d.add_jigsaw(parts.into_iter().flatten().collect(), over);
+            ids = d.with_groups(&added);
+        }),
         _ => doc.edit_design("", now, |d| ids = d.add_template(parts)),
     }
     ids
@@ -290,6 +347,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         ui.data_mut(|d| d.insert_persisted(id, true));
     }
     let inches = design.inches;
+    let picture = super::picture::selected_picture(design, &doc.view.selection).map(|p| (p.id, p.size()));
     craft_ui::section(ui, SECTION, "Templates", design.shapes.is_empty(), |ui| {
         if asked {
             ui.scroll_to_cursor(Some(egui::Align::TOP));
@@ -352,13 +410,23 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::DeckBox => deck_rows(ui, &mut s.deck, inches, t),
             Which::Dividers => divider_rows(ui, &mut s, inches, t),
             Which::Counters => counter_rows(ui, &mut s.counters, inches, t),
+            Which::Jigsaw => jigsaw_rows(ui, &mut s.jigsaw, picture.map(|(_, size)| size), inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
             note(ui, &deck_note(&s.deck, inches), t);
         }
+        // A jigsaw over a picture is the picture's size.
+        let over = picture.filter(|_| s.which == Which::Jigsaw);
+        let mut making = s.clone();
+        if let Some((_, size)) = over {
+            making.jigsaw.size = size;
+        }
+        if s.which == Which::Jigsaw {
+            jigsaw_note(ui, &making.jigsaw, over.is_some(), design, doc, t);
+        }
         let sheet = s.which.prints().then(|| Sheet::for_design(design, &doc.project.layout));
-        let m = made(ui.ctx(), &s, design.material.w, sheet);
+        let m = made(ui.ctx(), &making, design.material.w, sheet);
         let mut add = false;
         match (&m.parts, &m.sheet, &m.pages) {
             (Err(e), _, _) => super::super::inspector::warning(ui, e, t),
@@ -385,8 +453,10 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
                             ),
                             t,
                         );
-                    } else {
+                    } else if parts.iter().flatten().any(|s| s.op == Op::Score) {
                         note(ui, &format!("It comes out {size}. Folds are scored."), t);
+                    } else {
+                        note(ui, &format!("It comes out {size}."), t);
                     }
                 }
                 if m.loose > 0 {
@@ -404,7 +474,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         }
         ui.data_mut(|d| d.insert_temp(settings_id(), s));
         if add {
-            doc.view.selection = add_made(doc, &m, now);
+            doc.view.selection = add_made(doc, &m, over.map(|(id, _)| id), now);
         }
     });
 }
@@ -683,6 +753,44 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_is_made_into_a_jigsaw_in_one_undo_step() {
+        use crate::design::picture::{self, Picture};
+        use crate::design::{Kind, Material};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        app.pending.push("file.new_design".into());
+        frame(&ctx, &mut app, &mut time);
+        assert!(!app.command_enabled("design.jigsaw"), "no picture");
+        let img = image::RgbaImage::from_fn(240, 160, |x, y| image::Rgba([(x % 200) as u8, (y % 200) as u8, 90, 255]));
+        let p = Picture::from_bytes(picture::tests::png(&img, Some(50.8))).unwrap();
+        let doc = app.doc_mut().unwrap();
+        let mut pic = 0;
+        doc.edit_design("", 0.0, |d| {
+            d.material = Material { w: 215.9, h: 279.4 };
+            pic = d.add(Shape { x: 108.0, y: 140.0, ..picture::shape(p, "Beach") });
+        });
+        doc.view.selection = vec![pic];
+        assert!(app.command_enabled("design.jigsaw"));
+        app.pending.push("design.jigsaw".into());
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!(kept(&ctx).which, Which::Jigsaw);
+        assert_eq!(app.doc().unwrap().view.selection, [pic], "the picture stays selected");
+        frame(&ctx, &mut app, &mut time);
+        // Made the picture's size, 240 × 160 pixels at 50.8 to the inch.
+        let m = ctx.data(|d| d.get_temp::<Made>(Id::new("design_template_made"))).unwrap();
+        assert_eq!(m.of.jigsaw.size, (120.0, 80.0));
+        let doc = app.doc_mut().unwrap();
+        let ids = add_made(doc, &m, Some(pic), 1.0);
+        assert_eq!(ids.len(), 3, "the border, the picture and the lines, grouped");
+        let design = doc.design().unwrap();
+        assert!(matches!(design.shapes[1].kind, Kind::Image(_)));
+        assert!(crate::design::print::check(design, &doc.project.layout).is_ok());
+        assert!(doc.undo());
+        assert_eq!(doc.design().unwrap().shapes.len(), 1, "taken away in one go");
+    }
+
+    #[test]
     fn counters_go_on_a_page_to_print_in_one_undo_step() {
         use crate::design::{Material, print};
         let ctx = egui::Context::default();
@@ -700,7 +808,7 @@ mod tests {
         assert_eq!(sheet.label, "a Letter portrait page", "the 12 in material isn't paper");
         // Added as the button adds them: on a Letter page, to print.
         let doc = app.doc_mut().unwrap();
-        let ids = add_made(doc, &m, 1.0);
+        let ids = add_made(doc, &m, None, 1.0);
         assert_eq!(ids.len(), 15);
         let design = doc.design().unwrap();
         assert_eq!(design.material, Material { w: 215.9, h: 279.4 });

@@ -14,6 +14,7 @@ pub mod geom;
 pub mod guides;
 pub mod hatch;
 pub mod import;
+pub mod jigsaw;
 pub mod layering;
 pub mod library;
 pub mod list;

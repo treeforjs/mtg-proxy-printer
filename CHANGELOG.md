@@ -121,6 +121,14 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   day and night, or words of your own. Each prints a plain colour with its name on it,
   as big as fits, and is cut round its edge, laid out in rows on the page like the
   dividers.
+- **Jigsaw puzzles**, under Templates: as many pieces across and down as you like, with
+  round tabs that go in or out and differ a little from each other in size, place and
+  neck, as much as you choose; **Shuffle** makes another puzzle from the same settings.
+  The pieces are cut as lines across and down and a border round them (with square or
+  rounded corners), so no edge is cut twice, and the border is cut last. With a picture
+  selected, or **Make a jigsaw…** in the picture's settings, the puzzle covers the
+  picture, which prints, and the pieces are cut where it printed; without one, it's for
+  card that's printed already, or plain.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the
