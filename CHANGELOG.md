@@ -21,6 +21,15 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   round a circle, up or down. It keeps the font's kerning and ligatures. Text can be
   turned into a shape for each letter, or into one shape that no longer needs the
   font.
+- **Edit points**: double-click a shape, or **Edit points** in the inspector, to
+  move the points its outline goes through and the handles that bend the curves
+  either side of them. Click the outline to add a point, which splits a curve
+  without changing it, and Delete or Backspace takes the selected points out. Make
+  points corners or smooth, and the lines between them straight or curved, or drag a
+  line to bend it. Split an outline open at a point, or a line in two, and join two
+  ends to close a line or make two lines one. Any shape but a picture can be edited:
+  it becomes an outline of its own where it was, warp and all, and text is turned
+  into a shape first. Each drag is one step to undo.
 - **Import SVG and DXF files** into a design, from the rail, by dropping them on
   the window, or by opening them with MagicCraft. SVGs keep their size, colours and
   place on the page, text included; DXFs keep their units and layers, and loose

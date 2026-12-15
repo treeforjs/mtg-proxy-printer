@@ -32,7 +32,7 @@ Ticked off as each one is done:
 - [x] Warp
 - [x] Pattern fills for printed designs
 - [x] Templates: boxes, envelopes, gift tags, folded cards and cake toppers
-- [ ] Point editing: move, add and delete a shape's points and curves, and split and
+- [x] Point editing: move, add and delete a shape's points and curves, and split and
       join outlines
 - [ ] Pen and freehand tools, to draw lines and curves straight on the canvas
 - [x] Repeats: copies of a shape in a grid or round a circle

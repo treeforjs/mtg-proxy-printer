@@ -8,6 +8,7 @@ mod library;
 mod mats;
 mod ops;
 mod panel;
+mod points;
 pub(super) mod print;
 
 pub(in crate::app) use ops::tools_section;
@@ -77,6 +78,8 @@ pub struct View {
     pub mats: mats::MatsView,
     /// Open the Templates section, and scroll to it, on the next frame.
     pub open_templates: bool,
+    /// The shape whose points are being edited.
+    pub points: Option<points::Editing>,
 }
 
 impl View {
@@ -272,6 +275,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
 
     let Some(design) = doc.project.design.clone() else { return commands };
     doc.view.selection.retain(|id| design.get(*id).is_some_and(|s| !s.hidden));
+    points::check(&mut doc.view, &design, cut_step);
     let (mat_w, mat_h) = design.mat_size();
     if doc.view.zoom <= 0.0 || doc.view.fit_next {
         // A roll is fitted by its top: the rest of a long one is scrolled to.
@@ -290,6 +294,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
 
     if !cut_step {
         pointer(ui, doc, &design, &resp, m, slop);
+        points::keys(ui, doc, &design);
         keys(ui, doc, &design);
     }
 
@@ -337,6 +342,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
             craft_ui::fonts::regular(type_size::BODY),
             t.text_muted,
         );
+    } else if doc.view.points.is_some() {
+        points::action_bar(ui, doc, &design, m, draw, t, &mut commands);
     } else if doc.view.drag.is_none()
         && let Some(f) = frame(&design, &doc.view.selection)
     {
@@ -435,6 +442,9 @@ fn angle_of(centre: Point, p: Point) -> f64 {
 
 /// Clicks select, drags move, size or turn the selection, or draw a box to select within.
 fn pointer(ui: &Ui, doc: &mut Doc, design: &Design, resp: &egui::Response, m: Mapping, slop: f64) {
+    if points::pointer(ui, doc, design, resp, m, slop) {
+        return;
+    }
     let (shift, alt, origin) = ui.input(|i| (i.modifiers.shift || i.modifiers.command, i.modifiers.alt, i.pointer.press_origin()));
     let selected_frame = frame(design, &doc.view.selection);
 
@@ -459,13 +469,17 @@ fn pointer(ui: &Ui, doc: &mut Doc, design: &Design, resp: &egui::Response, m: Ma
         }
     }
 
-    // A double click on text is to type in it.
+    // A double click on text is to type in it; on another shape, to edit its points.
     if resp.double_clicked()
         && let Some(id) = resp.interact_pointer_pos().and_then(|p| design.hit(m.mm(p), slop))
-        && design.get(id).is_some_and(|s| matches!(s.kind, crate::design::Kind::Text(_)))
+        && let Some(s) = design.get(id)
     {
-        doc.view.selection = vec![id];
-        doc.view.edit_text = true;
+        if matches!(s.kind, crate::design::Kind::Text(_)) {
+            doc.view.selection = vec![id];
+            doc.view.edit_text = true;
+        } else if s.has_points() {
+            points::start(&mut doc.view, id);
+        }
     }
 
     if resp.drag_started_by(PointerButton::Primary)
@@ -753,7 +767,9 @@ fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, resp: &
     for s in sel.iter().filter_map(|i| design.get(*i)) {
         outline(painter, s, m, Stroke::new(1.5, t.accent));
     }
-    if let Some(f) = frame(design, sel) {
+    if let Some(f) = frame(design, sel)
+        && doc.view.points.is_none()
+    {
         let corners: Vec<Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter().map(|&(x, y)| m.pos(f.point(x, y))).collect();
         painter.add(egui::Shape::closed_line(corners, Stroke::new(1.0, t.accent.gamma_multiply(0.8))));
         if !matches!(doc.view.drag, Some(Drag::Move { .. }) | Some(Drag::Band { .. })) {
@@ -791,6 +807,7 @@ fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, resp: &
         let r = Rect::from_two_pos(m.pos(*from), m.pos(*to));
         painter.rect(r, 0.0, t.accent.gamma_multiply(0.08), Stroke::new(1.0, t.accent), StrokeKind::Inside);
     }
+    points::overlay(ui, painter, doc, design, resp.hover_pos(), m, t);
     if matches!(doc.view.drag, Some(Drag::Move { .. })) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }

@@ -121,6 +121,17 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.trace", "Trace the picture", "Design › Pictures", Some("spline")), "outline cut round contour print then cut vector"),
     kw(cmd("design.text_to_letters", "Turn text into letters", "Design › Text", Some("ungroup")), "split separate characters"),
     kw(cmd("design.text_to_shape", "Turn text into a shape", "Design › Text", Some("spline")), "outline convert path"),
+    kw(
+        cmd("design.edit_points", "Edit points", "Design", Some("spline-pointer")),
+        "nodes vertex vertices anchor bezier curve handles path reshape node editing cricut silhouette",
+    ),
+    kw(cmd("design.points_done", "Stop editing points", "Design › Points", Some("check")), "done finish nodes"),
+    kw(cmd("design.points_corner", "Make the points corners", "Design › Points", Some("chevron-up")), "nodes sharp cusp handles"),
+    kw(cmd("design.points_smooth", "Make the points smooth", "Design › Points", Some("square-round-corner")), "nodes round symmetric handles"),
+    kw(cmd("design.points_straight", "Make the lines between the points straight", "Design › Points", Some("slash")), "segments nodes"),
+    kw(cmd("design.points_curved", "Make the lines between the points curved", "Design › Points", Some("spline")), "segments nodes bezier bend"),
+    kw(cmd("design.points_split", "Split the outline at the points", "Design › Points", Some("unlink-2")), "break open cut nodes"),
+    kw(cmd("design.points_join", "Join the two end points", "Design › Points", Some("link-2")), "close connect nodes"),
     kw(cmd("design.weld", "Weld", "Design › Combine", Some("merge")), "join fuse union merge outline overlap cricut silhouette"),
     kw(cmd("design.unite", "Unite", "Design › Combine", Some("blend")), "join union merge combine"),
     kw(cmd("design.subtract", "Subtract", "Design › Combine", Some("copy-minus")), "cut out punch knock minus difference remove"),
@@ -350,6 +361,12 @@ pub const ICONS_USED: &[&str] = &[
     "package",
     "grid-3x3",
     "bookmark",
+    "spline-pointer",
+    "chevron-up",
+    "square-round-corner",
+    "slash",
+    "unlink-2",
+    "link-2",
 ];
 
 #[cfg(test)]

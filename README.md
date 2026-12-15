@@ -748,6 +748,20 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   **Hershey** fonts come with MagicCraft too, listed with the others: Hershey Sans,
   Serif (with italics) and Script, each with a bold. They're single-line fonts, each
   letter a few strokes rather than an outline, for drawing with a pen.
+- **Edit points**: double-click a shape, or press **Edit points** in the inspector,
+  to change its outline point by point. Its points show on the mat, and the selected
+  ones show the handles that bend the curves either side of them. Drag a point to
+  move it (Shift-click or drag a box round several to select them, and the arrow
+  keys nudge them) and drag a handle to bend its curve: a smooth point's handles
+  stay in line, and Alt moves one on its own. Click the outline to add a point there,
+  drag it to bend it, and press Delete or Backspace to take the selected points out.
+  The bar under the shape makes points **corners** or **smooth**, the lines between
+  them **straight** or **curved**, **splits** the outline at a point (a loop opens
+  there, a line breaks in two) and **joins** two end points (closing a line, or
+  making two lines one). Press Escape, or click away from the shape, when you're
+  done. Any shape but a picture can be edited: a square or a star becomes an outline
+  of its own, where it was, once you change it, and text is turned into a shape
+  first.
 - **Import SVG and DXF files** with the import button on the rail, by dropping
   them on the window, or by opening them with MagicCraft from your file manager. An
   SVG comes in a shape for each path (and its text as outlines), in its own colours,

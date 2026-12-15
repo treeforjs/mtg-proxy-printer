@@ -73,6 +73,9 @@ impl App {
 
     /// Whether a design command can run now; None for commands that aren't about designs.
     pub(in crate::app) fn design_command_enabled(&self, id: &str) -> Option<bool> {
+        if let Some(enabled) = self.points_command_enabled(id) {
+            return Some(enabled);
+        }
         if let Some(enabled) = self.geometry_command_enabled(id) {
             return Some(enabled);
         }
@@ -115,7 +118,7 @@ impl App {
     /// Delete, mean something else when a card project is open).
     pub(in crate::app) fn run_design(&mut self, ctx: &egui::Context, id: &str) -> bool {
         let now = ctx.input(|i| i.time);
-        if self.run_print_command(ctx, id) || self.run_deck_command(ctx, id) {
+        if self.run_points(ctx, id) || self.run_print_command(ctx, id) || self.run_deck_command(ctx, id) {
             return true;
         }
         if id == "file.new_design" {
@@ -424,6 +427,7 @@ impl App {
         ui.add_space(space::XS);
         if !sel.is_empty() {
             selection_section(ui, doc, &design, &sel, now, t, &mut self.pending);
+            super::points::section(ui, doc, &design, t, &mut self.pending);
             super::geometry::sections(ui, doc, &design, &sel, now, t, &mut self.pending);
             super::repeat::section(ui, doc, &design, &sel, now, t);
             super::picture::sections(ui, doc, &design, &sel, now, t, &mut self.pending);

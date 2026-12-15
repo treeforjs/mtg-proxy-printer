@@ -21,6 +21,7 @@ pub mod offset;
 pub mod ops;
 pub mod pattern;
 pub mod picture;
+pub mod points;
 pub mod print;
 pub mod render;
 pub mod repeat;
