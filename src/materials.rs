@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::cutter::gpgl::{CutSettings, Kiss};
-use crate::cutter::tools::ToolKind;
+use crate::cutter::tools::{Folds, ToolKind};
 
 /// The blade a material is cut with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +84,9 @@ pub struct Material {
     /// as sticker paper's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kiss: Option<Kiss>,
+    /// How folds are scored in it, when that isn't how every material starts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folds: Option<Folds>,
 }
 
 impl Default for Material {
@@ -99,6 +102,7 @@ impl Default for Material {
             speed: s.speed,
             passes: s.passes,
             kiss: None,
+            folds: None,
         }
     }
 }
@@ -158,6 +162,7 @@ impl Starting {
             speed: self.speed,
             passes: self.passes,
             kiss: None,
+            folds: None,
         }
     }
 }
@@ -266,6 +271,13 @@ impl Material {
         if let Some((force, speed)) = s.tools.force_speed_mut(self.tool.kind()) {
             (*force, *speed) = (s.force, s.speed);
         }
+        let f = self.folds.unwrap_or_default();
+        s.tools.set_folds(Folds {
+            score_force: f.score_force.clamp(1, 33),
+            score_depth: f.score_depth.min(10),
+            stylus_force: f.stylus_force.clamp(1, 33),
+            stylus_speed: f.stylus_speed.clamp(1, 30),
+        });
         let k = self.kiss();
         s.kiss = Kiss { force: k.force.clamp(1, 33), speed: k.speed.clamp(1, 30), depth: k.depth.min(10), passes: k.passes.clamp(1, 5) };
     }
@@ -283,6 +295,7 @@ impl Material {
         let (force, speed) = s.tools.force_speed(self.tool.kind()).unwrap_or((s.force, s.speed));
         (self.depth, self.force, self.speed, self.passes) = (s.depth, force, speed, s.passes);
         self.kiss = Some(s.kiss).filter(|k| *k != self.starting_kiss());
+        self.folds = Some(s.tools.folds()).filter(|f| *f != Folds::default());
     }
 
     /// How it's kiss-cut: through the top layer, not the backing.
@@ -315,7 +328,14 @@ impl Material {
             Some(k) => format!("; kiss cut depth {}, force {}, speed {}, {}", k.depth, k.force, k.speed, passes(k.passes)),
             None => String::new(),
         };
-        format!("{}{depth}{holder}, force {}, speed {}, {}{kiss}", self.tool.label(), self.force, self.speed, passes(self.passes))
+        let folds = match self.folds {
+            Some(f) => format!(
+                "; folds scored at force {}, depth {} (stylus force {}, speed {})",
+                f.score_force, f.score_depth, f.stylus_force, f.stylus_speed
+            ),
+            None => String::new(),
+        };
+        format!("{}{depth}{holder}, force {}, speed {}, {}{kiss}{folds}", self.tool.label(), self.force, self.speed, passes(self.passes))
     }
 }
 
@@ -395,6 +415,44 @@ mod tests {
         s.kiss.depth = 2;
         assert_eq!(new_own(&own, &s).kiss().depth, 2);
         assert!(kiss_cut("sticker-paper") && !kiss_cut("card-stock"));
+    }
+
+    #[test]
+    fn folds_are_kept_with_the_material() {
+        // Light and heavy card stock start alike, and each keeps its own once changed.
+        let mut own = Vec::new();
+        let (light, heavy) = (find(&own, "card-stock-light").unwrap(), find(&own, "card-stock-heavy").unwrap());
+        let mut s = CutSettings::default();
+        light.apply_to(&mut s);
+        assert_eq!(s.tools.folds(), Folds::default());
+        assert!(!serde_json::to_string(&light).unwrap().contains("folds"), "left out until it's changed");
+        (s.tools.score_force, s.tools.score_depth) = (8, 1);
+        let mut m = light.clone();
+        m.take_from(&s);
+        save(&mut own, m);
+        heavy.apply_to(&mut s);
+        assert_eq!(s.tools.score_force, Folds::default().score_force, "heavy card stock's own");
+        (s.tools.score_force, s.tools.score_depth, s.tools.stylus_force) = (16, 2, 26);
+        let mut m = heavy.clone();
+        m.take_from(&s);
+        save(&mut own, m);
+        find(&own, "card-stock-light").unwrap().apply_to(&mut s);
+        assert_eq!((s.tools.score_force, s.tools.stylus_force), (8, Folds::default().stylus_force));
+        let kept = find(&own, "card-stock-heavy").unwrap();
+        kept.apply_to(&mut s);
+        assert_eq!((s.tools.score_force, s.tools.score_depth, s.tools.stylus_force), (16, 2, 26));
+        assert!(kept.summary().ends_with("; folds scored at force 16, depth 2 (stylus force 26, speed 5)"), "{}", kept.summary());
+        // The pen isn't the material's: it stays as it is.
+        s.tools.pen_force = 21;
+        light.apply_to(&mut s);
+        assert_eq!(s.tools.pen_force, 21);
+        // Changed back, it's as it comes again.
+        kept.apply_to(&mut s);
+        s.tools.set_folds(Folds::default());
+        let mut m = kept.clone();
+        m.take_from(&s);
+        save(&mut own, m);
+        assert!(!changed(&own, "card-stock-heavy"));
     }
 
     #[test]

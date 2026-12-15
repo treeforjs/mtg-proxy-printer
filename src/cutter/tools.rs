@@ -180,7 +180,35 @@ impl Default for Tools {
     }
 }
 
+/// How folds are scored, kept with the material: a light pass of the blade (its force and
+/// AutoBlade depth), or the scoring stylus (its force and speed).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Folds {
+    pub score_force: u32,
+    pub score_depth: u32,
+    pub stylus_force: u32,
+    pub stylus_speed: u32,
+}
+
+impl Default for Folds {
+    /// As every material starts: the tools' own starting points.
+    fn default() -> Self {
+        Tools::default().folds()
+    }
+}
+
 impl Tools {
+    /// How folds are scored.
+    pub fn folds(&self) -> Folds {
+        Folds { score_force: self.score_force, score_depth: self.score_depth, stylus_force: self.stylus_force, stylus_speed: self.stylus_speed }
+    }
+
+    /// Score folds as `f` says.
+    pub fn set_folds(&mut self, f: Folds) {
+        (self.score_force, self.score_depth, self.stylus_force, self.stylus_speed) = (f.score_force, f.score_depth, f.stylus_force, f.stylus_speed);
+    }
+
     /// The force and speed a tool other than the blade works with; the blade's are the Blade
     /// settings.
     pub fn force_speed(&self, kind: ToolKind) -> Option<(u32, u32)> {

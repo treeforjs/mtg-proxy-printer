@@ -173,8 +173,9 @@ pub(super) fn draw_piece(painter: &egui::Painter, piece: &Piece, pts: Vec<Pos2>,
 }
 
 /// What's in each tool holder, and how each tool the design uses does its part, in a design's
-/// Cut step. Returns whether a setting changed.
-pub(in crate::app) fn tools_section(ui: &mut Ui, design: &Design, s: &mut CutSettings, t: &Tokens) -> bool {
+/// Cut step; `material` names the material the folds are kept with. Returns whether a setting
+/// changed.
+pub(in crate::app) fn tools_section(ui: &mut Ui, design: &Design, s: &mut CutSettings, material: Option<&str>, t: &Tokens) -> bool {
     let shown: Vec<&crate::design::Shape> = design.shapes.iter().filter(|sh| !sh.hidden).collect();
     let uses = |f: fn(Op) -> bool| shown.iter().any(|sh| f(sh.op));
     let mut changed = holders_section(ui, design, s, t);
@@ -203,7 +204,11 @@ pub(in crate::app) fn tools_section(ui: &mut Ui, design: &Design, s: &mut CutSet
                 changed |= row(ui, "Depth", t, |ui| ui.add(egui::DragValue::new(&mut s.tools.score_depth).range(0..=10).speed(0.05))).changed();
             }
         }
-        note(ui, "Try a fold on a spare piece first: it should bend cleanly along the line without coming apart.", t);
+        let kept = match material {
+            Some(name) => format!(" Kept with {name}: each material has its own."),
+            None => String::new(),
+        };
+        note(ui, &format!("Try a fold on a spare piece first: it should bend cleanly along the line without coming apart.{kept}"), t);
     });
     changed
 }

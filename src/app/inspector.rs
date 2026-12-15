@@ -1252,7 +1252,7 @@ impl App {
             test_kiss = test;
         }
         if let Some(design) = &design {
-            changed |= super::design::tools_section(ui, design, s, t);
+            changed |= super::design::tools_section(ui, design, s, material.as_ref().map(|m| m.name.as_str()), t);
         }
         // A design that doesn't print is cut from the mat's corner, with no marks to line up with.
         if marks {

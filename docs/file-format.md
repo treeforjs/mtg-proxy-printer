@@ -404,10 +404,13 @@ Settings saved before papers were kept apart (before 0.1.0) had a `media_type` a
 
 `id` (a built-in material's own, such as `card-stock`, or `own-1` and on for yours),
 `name`, `tool` (`autoblade`, `ratchet`, `kraft` or `rotary`), `holder`, `depth` (0 to
-10), `force` (1 to 33), `speed` (1 to 30), `passes` and `kiss`, its kiss cut, as in the
+10), `force` (1 to 33), `speed` (1 to 30), `passes`; `kiss`, its kiss cut, as in the
 [cut settings](#cut-settings) (*left out when* it's as the material starts: a built-in
-material's blade settings as they come, or sticker paper's for one of yours). A built-in
-material listed here is your change to it.
+material's blade settings as they come, or sticker paper's for one of yours); and
+`folds`, `{"score_force", "score_depth", "stylus_force", "stylus_speed"}`, how folds are
+scored in it, as those fields of the cut settings' `tools` (*left out when* they're as
+every material starts, 10, 1, 20 and 5). A built-in material listed here is your change
+to it.
 
 ### Stock
 

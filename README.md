@@ -1253,15 +1253,19 @@ one sticker of them.
 
 **Folds** are scored before anything is cut, because pieces cut free can shift on
 the mat: one light pass of the blade, enough to crease card without cutting it, or
-a scoring stylus (see Tool holders below). Its force and AutoBlade depth are under
-**Folds** in the Cut step; try a fold on a spare piece first. Each step is set up
-and sent on its own, one after the other, without unloading the mat.
+a scoring stylus (see Tool holders below). Its force and AutoBlade depth (or the
+stylus's force and speed) are under **Folds** in the Cut step, and are kept with the
+material, as its blade settings are: light card stock can be scored more gently than
+heavy. Every material starts from the same ones; try a fold on a spare piece first.
+Each step is set up and sent on its own, one after the other, without unloading the
+mat.
 
 **Drawing.** Shapes set to **Draw with a pen** are drawn first, before anything is
 scored or cut, so nothing has shifted and the pen doesn't skip over a crease. Put a
 Silhouette sketch pen (or a pen in an adapter) in the tool holder the blade isn't
 in: holder 2 when the blade is in 1. The pen has its own force and speed, under
-**Pen** in the Cut step, and is set up without the blade's offset or sharpened
+**Pen** in the Cut step, the same whatever the material (they're the pen's, and it
+draws on top), and is set up without the blade's offset or sharpened
 corners. Every drawn shape is drawn with the one pen, whatever its colour; for more
 colours, hide the rest and draw a colour at a time. The lines filling a shape are
 drawn before the outlines, back and forth, one running on into the next along the
@@ -1294,7 +1298,8 @@ cutter turns to face the way it cuts, has no offset; the punch tool and the Heat
 Pen are set up as a pen is. Only the AutoBlade has its depth set by the cutter.
 MagicCraft can't set the Heat Pen's temperature, as there's no known command for
 it: set it as the pen's instructions say, and let it heat up first. The Cut step
-says so before you start.
+says so before you start. The Heat Pen's force and speed are the same whatever the
+material, as the pen's are: what takes the foil is the heat, set on the pen.
 
 Before anything moves, MagicCraft asks the cutter what's in each holder. When it
 finds a tool it knows where another is needed (the AutoBlade where the pen should

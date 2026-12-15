@@ -328,6 +328,33 @@ mod tests {
     }
 
     #[test]
+    fn folds_are_kept_with_the_material() {
+        let ctx = egui::Context::default();
+        let mut app = fresh(&ctx);
+        let mut time = 0.0;
+        app.pending.push("design.add_square".into());
+        frame(&ctx, &mut app, &mut time);
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |design| design.shapes.iter_mut().for_each(|s| s.op = crate::design::Op::Score));
+        }
+        app.mode = Mode::Cut;
+        app.choose_material(Some("card-stock-light".into()), 0.0);
+        frame(&ctx, &mut app, &mut time);
+        // Changed under Folds, it's kept with the light card stock, and the heavy has its own.
+        app.settings.cut.tools.score_force = 7;
+        app.blade_changed();
+        app.choose_material(Some("card-stock-heavy".into()), 0.0);
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!(app.settings.cut.tools.score_force, crate::cutter::tools::Folds::default().score_force);
+        app.settings.cut.tools.score_force = 15;
+        app.blade_changed();
+        app.choose_material(Some("card-stock-light".into()), 0.0);
+        assert_eq!(app.settings.cut.tools.score_force, 7);
+        let stages = app.design_jobs().and_then(Result::ok).map(|(_, stages, _)| stages).unwrap_or_default();
+        assert_eq!(stages.first().map(|s| s.job.settings.force), Some(7), "the fold scored with it");
+    }
+
+    #[test]
     fn own_materials_are_made_from_the_blade_settings() {
         let ctx = egui::Context::default();
         let mut app = fresh(&ctx);
