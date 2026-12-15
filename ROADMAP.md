@@ -109,7 +109,7 @@ After the first runs on a Silhouette Cameo 5 and an Epson ET-2980, going through
 ## 0.6.0: ready for 1.0
 
 - [x] The project file format settled.
-- [ ] Large decks and cubes stay quick.
+- [x] Large decks and cubes stay quick.
 - [x] Keyboard use and accessibility throughout.
 - [ ] Other Silhouette cutters (Portrait, Cameo 4) where they work the same way.
 

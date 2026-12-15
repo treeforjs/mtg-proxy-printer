@@ -187,15 +187,37 @@ pub fn order(pieces: Vec<Piece>) -> Vec<Piece> {
     order_from(pieces, (0.0, 0.0))
 }
 
+/// Below this many pieces each is looked for among all the others; from it on, among those
+/// near it (see [`Grid`]), which comes to the same order far sooner for a busy design.
+const BY_GRID_FROM: usize = 64;
+
 /// The cutting order, from the tool at `at`.
-fn order_from(pieces: Vec<Piece>, mut at: Point) -> Vec<Piece> {
+fn order_from(pieces: Vec<Piece>, at: Point) -> Vec<Piece> {
     let bounds: Vec<Bounds> = pieces.iter().map(|p| Bounds::of_points(&p.poly.pts).unwrap_or_default()).collect();
-    let depth: Vec<usize> = pieces
+    let finite = |(x, y): Point| x.is_finite() && y.is_finite();
+    let placed = finite(at) && pieces.iter().all(|p| !p.poly.pts.is_empty() && p.poly.pts.iter().all(|&q| finite(q)));
+    if pieces.len() < BY_GRID_FROM || !placed {
+        let depth = depths_one_by_one(&pieces, &bounds);
+        return nearest_one_by_one(pieces, depth, at);
+    }
+    let depth = depths_by_grid(&pieces, &bounds);
+    nearest_by_grid(pieces, depth, at)
+}
+
+/// How many others each piece is inside, each against every other.
+fn depths_one_by_one(pieces: &[Piece], bounds: &[Bounds]) -> Vec<usize> {
+    pieces
         .iter()
-        .zip(&bounds)
+        .zip(bounds)
         .enumerate()
-        .map(|(i, (p, b))| pieces.iter().zip(&bounds).enumerate().filter(|(j, (o, ob))| *j != i && inside(&p.poly, b, &o.poly, ob)).count())
-        .collect();
+        .map(|(i, (p, b))| pieces.iter().zip(bounds).enumerate().filter(|(j, (o, ob))| *j != i && inside(&p.poly, b, &o.poly, ob)).count())
+        .collect()
+}
+
+/// The deepest first, and among those equally deep the nearest to the tool, each looked for
+/// among all that are left; of several as near, the first in the list, which taking one out
+/// reorders (its place goes to the last).
+fn nearest_one_by_one(pieces: Vec<Piece>, depth: Vec<usize>, mut at: Point) -> Vec<Piece> {
     let mut left: Vec<(usize, Piece)> = depth.into_iter().zip(pieces).collect();
     let mut out = Vec::with_capacity(left.len());
     while let Some(deepest) = left.iter().map(|(d, _)| *d).max() {
@@ -207,15 +229,204 @@ fn order_from(pieces: Vec<Piece>, mut at: Point) -> Vec<Piece> {
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i);
         let Some(i) = nearest else { break };
-        let (_, mut piece) = left.swap_remove(i);
-        if !piece.poly.closed
-            && let (Some(&first), Some(&last)) = (piece.poly.pts.first(), piece.poly.pts.last())
-            && geom::dist(last, at) < geom::dist(first, at)
-        {
-            piece.poly.pts.reverse();
+        let (_, piece) = left.swap_remove(i);
+        out.push(cut_from(piece, &mut at));
+    }
+    out
+}
+
+/// The piece as the tool goes along it from `at`: a line from whichever end is nearer. `at`
+/// moves on to where the tool is once it's done.
+fn cut_from(mut piece: Piece, at: &mut Point) -> Piece {
+    if !piece.poly.closed
+        && let (Some(&first), Some(&last)) = (piece.poly.pts.first(), piece.poly.pts.last())
+        && geom::dist(last, *at) < geom::dist(first, *at)
+    {
+        piece.poly.pts.reverse();
+    }
+    *at = end(&piece).unwrap_or(*at);
+    piece
+}
+
+/// Square cells over an area, each with the things in it, to find those near a place, or
+/// round a box, without going through all of them.
+struct Grid {
+    origin: Point,
+    cell: f64,
+    cols: i64,
+    rows: i64,
+    cells: Vec<Vec<usize>>,
+}
+
+impl Grid {
+    /// About one cell for each of `n` things over `area`.
+    fn over(area: Bounds, n: usize) -> Self {
+        let across = (n as f64).sqrt().ceil().max(1.0);
+        let cell = (area.w().max(area.h()) / across).max(1e-6);
+        let count = |len: f64| ((len / cell).floor().clamp(0.0, across) as i64) + 1;
+        let (cols, rows) = (count(area.w()), count(area.h()));
+        Self { origin: (area.x0, area.y0), cell, cols, rows, cells: vec![Vec::new(); (cols * rows) as usize] }
+    }
+
+    /// The column and row `p` is in, past the edges for places outside.
+    fn place(&self, (x, y): Point) -> (i64, i64) {
+        (((x - self.origin.0) / self.cell).floor() as i64, ((y - self.origin.1) / self.cell).floor() as i64)
+    }
+
+    /// The cell at a column and row, the nearest at the edge for those past it.
+    fn index(&self, (c, r): (i64, i64)) -> usize {
+        (r.clamp(0, self.rows - 1) * self.cols + c.clamp(0, self.cols - 1)) as usize
+    }
+
+    fn add(&mut self, p: Point, thing: usize) {
+        let i = self.index(self.place(p));
+        if let Some(cell) = self.cells.get_mut(i) {
+            cell.push(thing);
         }
-        at = end(&piece).unwrap_or(at);
-        out.push(piece);
+    }
+
+    fn remove(&mut self, p: Point, thing: usize) {
+        let i = self.index(self.place(p));
+        if let Some(cell) = self.cells.get_mut(i)
+            && let Some(k) = cell.iter().position(|&t| t == thing)
+        {
+            cell.swap_remove(k);
+        }
+    }
+
+    /// The cells `r` columns or rows round the one at `(c, r)`, those in the grid.
+    fn ring(&self, (c, r): (i64, i64), n: i64) -> Vec<usize> {
+        let mut out = Vec::new();
+        let across = (c - n).max(0)..=(c + n).min(self.cols - 1);
+        for row in if n == 0 { vec![r] } else { vec![r - n, r + n] } {
+            if (0..self.rows).contains(&row) {
+                out.extend(across.clone().map(|col| (row * self.cols + col) as usize));
+            }
+        }
+        if n > 0 {
+            for col in [c - n, c + n] {
+                if (0..self.cols).contains(&col) {
+                    out.extend(((r - n + 1).max(0)..=(r + n - 1).min(self.rows - 1)).map(|row| (row * self.cols + col) as usize));
+                }
+            }
+        }
+        out
+    }
+
+    /// The thing nearest `at` by `distance`, of several as near the least by `order`: looked
+    /// for in rings of cells round `at`'s, out to where nothing further can be nearer.
+    fn nearest(&self, at: Point, distance: impl Fn(usize) -> f64, order: impl Fn(usize) -> usize) -> Option<usize> {
+        let (c, r) = self.place(at);
+        let beyond = |v: i64, n: i64| {
+            if v < 0 {
+                -v
+            } else if v >= n {
+                v - n + 1
+            } else {
+                0
+            }
+        };
+        let first = beyond(c, self.cols).max(beyond(r, self.rows));
+        let last = c.abs().max((c - self.cols + 1).abs()).max(r.abs()).max((r - self.rows + 1).abs());
+        let mut best: Option<(f64, usize, usize)> = None;
+        for n in first..=last {
+            // Whatever is in this ring or further out is at least n - 1 cells away; a little
+            // less is allowed for rounding, so nothing as near is left out.
+            let least = (n - 1) as f64 * self.cell * (1.0 - 1e-9) - 1e-9;
+            if best.is_some_and(|(d, ..)| d < least) {
+                break;
+            }
+            for i in self.ring((c, r), n) {
+                for &t in self.cells.get(i).map_or(&[][..], Vec::as_slice) {
+                    let d = distance(t);
+                    let nearer = best.is_none_or(|(bd, bo, _)| d.total_cmp(&bd).then(order(t).cmp(&bo)).is_lt());
+                    if nearer {
+                        best = Some((d, order(t), t));
+                    }
+                }
+            }
+        }
+        best.map(|(.., t)| t)
+    }
+}
+
+/// [`depths_one_by_one`], each piece against only the loops whose boxes hold its corner.
+fn depths_by_grid(pieces: &[Piece], bounds: &[Bounds]) -> Vec<usize> {
+    let Some(area) = geom::union_all(bounds.iter().copied()) else { return Vec::new() };
+    let mut grid = Grid::over(area, pieces.len());
+    // Loops covering many cells are tried against every piece rather than put in each.
+    let mut large = Vec::new();
+    for (j, b) in bounds.iter().enumerate().filter(|(j, _)| pieces.get(*j).is_some_and(|p| p.poly.closed)) {
+        let ((c0, r0), (c1, r1)) = (grid.place((b.x0, b.y0)), grid.place((b.x1, b.y1)));
+        let (c0, c1, r0, r1) = (c0.clamp(0, grid.cols - 1), c1.clamp(0, grid.cols - 1), r0.clamp(0, grid.rows - 1), r1.clamp(0, grid.rows - 1));
+        if (c1 - c0 + 1) * (r1 - r0 + 1) > 64 {
+            large.push(j);
+            continue;
+        }
+        for row in r0..=r1 {
+            for col in c0..=c1 {
+                if let Some(cell) = grid.cells.get_mut((row * grid.cols + col) as usize) {
+                    cell.push(j);
+                }
+            }
+        }
+    }
+    pieces
+        .iter()
+        .zip(bounds)
+        .enumerate()
+        .map(|(i, (p, b))| {
+            // A loop round this piece has a box round its box, so round its corner.
+            let near = grid.cells.get(grid.index(grid.place((b.x0, b.y0)))).map_or(&[][..], Vec::as_slice);
+            near.iter()
+                .chain(&large)
+                .filter(|&&j| j != i && pieces.get(j).zip(bounds.get(j)).is_some_and(|(o, ob)| inside(&p.poly, b, &o.poly, ob)))
+                .count()
+        })
+        .collect()
+}
+
+/// [`nearest_one_by_one`], looking for the nearest of each depth among those near the tool.
+fn nearest_by_grid(pieces: Vec<Piece>, depth: Vec<usize>, mut at: Point) -> Vec<Piece> {
+    let n = pieces.len();
+    // Where each is in the list the one-by-one look goes through, kept as it would be: of
+    // several as near, it takes the first there.
+    let (mut list, mut place): (Vec<usize>, Vec<usize>) = ((0..n).collect(), (0..n).collect());
+    let mut pieces: Vec<Option<Piece>> = pieces.into_iter().map(Some).collect();
+    let starts = |p: &Piece| -> Vec<Point> {
+        let (first, last) = (p.poly.pts.first().copied(), p.poly.pts.last().copied());
+        first.into_iter().chain(last.filter(|_| !p.poly.closed)).collect()
+    };
+    let mut levels = depth.clone();
+    levels.sort_unstable();
+    levels.dedup();
+    let mut out = Vec::with_capacity(n);
+    for level in levels.into_iter().rev() {
+        let these: Vec<usize> = (0..n).filter(|&k| depth.get(k) == Some(&level)).collect();
+        let points: Vec<(usize, Point)> = these
+            .iter()
+            .flat_map(|&k| pieces.get(k).and_then(Option::as_ref).map(starts).unwrap_or_default().into_iter().map(move |q| (k, q)))
+            .collect();
+        let Some(area) = Bounds::of_points(points.iter().map(|(_, q)| q)) else { continue };
+        let mut grid = Grid::over(area, these.len());
+        for &(k, q) in &points {
+            grid.add(q, k);
+        }
+        for _ in 0..these.len() {
+            let distance = |k: usize| pieces.get(k).and_then(Option::as_ref).map_or(f64::INFINITY, |p| start_distance(&p.poly, at));
+            let Some(k) = grid.nearest(at, distance, |k| place.get(k).copied().unwrap_or(usize::MAX)) else { break };
+            let Some(piece) = pieces.get_mut(k).and_then(Option::take) else { break };
+            for q in starts(&piece) {
+                grid.remove(q, k);
+            }
+            // Taken out of the list as the one-by-one look would: the last takes its place.
+            let i = place.get(k).copied().unwrap_or_default();
+            list.swap_remove(i);
+            if let Some(slot) = list.get(i).and_then(|&moved| place.get_mut(moved)) {
+                *slot = i;
+            }
+            out.push(cut_from(piece, &mut at));
+        }
     }
     out
 }
@@ -364,6 +575,57 @@ mod tests {
 
     fn shape(d: &mut Design, kind: Kind, at: Point) -> u64 {
         d.add(Shape::new(kind, at))
+    }
+
+    /// Pieces like a busy design's: loops in a grid (many exactly as near as each other),
+    /// holes in some and loops round groups of them, lines either way round, the same piece
+    /// twice, and pieces all starting at one point.
+    fn many_pieces(seed: u64, n: usize) -> Vec<Piece> {
+        let mut state = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        let mut next = |below: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (state >> 33) % below.max(1)
+        };
+        let square = |x: f64, y: f64, s: f64| Poly::closed(vec![(x, y), (x + s, y), (x + s, y + s), (x, y + s)]);
+        let mut out = Vec::new();
+        for i in 0..n {
+            let (col, row) = ((i % 20) as f64, (i / 20) as f64);
+            let (x, y) = (col * 10.0, row * 10.0);
+            let poly = match next(9) {
+                0 => Poly::open(vec![(x, y + 2.0), (x + 7.0, y + next(8) as f64)]),
+                1 => Poly::open(vec![(x + 7.0, y + 1.0), (x + 3.0, y + 3.0), (x, y)]),
+                2 => square(x + 2.0, y + 2.0, 3.0),
+                3 => square(x - 1.0, y - 1.0, 30.0),
+                4 => square(x + next(5) as f64, y + next(5) as f64, 1.0 + next(4) as f64),
+                5 => Poly::closed(vec![(100.0, 100.0), (101.0, 100.0), (100.5, 101.0)]),
+                _ => square(x, y, 8.0),
+            };
+            out.push(Piece { poly, shape: i as u64, op: Op::Cut });
+            if next(15) == 0 {
+                out.push(out[out.len() - 1].clone());
+            }
+        }
+        // And a loop round them all, and round half of them.
+        out.push(Piece { poly: square(-20.0, -20.0, 1000.0), shape: 0, op: Op::Cut });
+        out.push(Piece { poly: square(-10.0, -10.0, 110.0), shape: 1, op: Op::Cut });
+        out
+    }
+
+    #[test]
+    fn many_pieces_are_ordered_as_one_by_one_orders_them() {
+        for (seed, n) in [(1, 70), (2, 300), (3, 700), (4, 1200)] {
+            let pieces = many_pieces(seed, n);
+            assert!(pieces.len() >= BY_GRID_FROM);
+            let bounds: Vec<Bounds> = pieces.iter().map(|p| Bounds::of_points(&p.poly.pts).unwrap_or_default()).collect();
+            let depth = depths_one_by_one(&pieces, &bounds);
+            assert_eq!(depths_by_grid(&pieces, &bounds), depth, "seed {seed}");
+            assert!(depth.iter().any(|&d| d >= 3), "loops in loops in loops");
+            for at in [(0.0, 0.0), (55.0, 47.0), (-400.0, 900.0), (100.0, 100.0)] {
+                let one_by_one = nearest_one_by_one(pieces.clone(), depth.clone(), at);
+                assert_eq!(nearest_by_grid(pieces.clone(), depth.clone(), at), one_by_one, "seed {seed} from {at:?}");
+                assert_eq!(order_from(pieces.clone(), at), one_by_one);
+            }
+        }
     }
 
     #[test]

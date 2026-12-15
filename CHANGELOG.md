@@ -451,6 +451,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   moved by hand, the next layout, which starts from theirs, takes 8 ms for 2,000 shapes
   rather than 650. The Cut step showing those mats draws in 12 ms rather than 23, and in
   65 ms rather than 420 after a change.
+- **The order of the cuts** is worked out ten times as quickly, each piece looked for
+  among those near the blade rather than among all of them, in the same order as before:
+  2 ms for 2,000 shapes rather than 24. Making their cut job takes 4 ms rather than 25,
+  and the Cut step's first frame after a change 70 ms rather than 620.
 - **Selecting and moving many shapes** is four times as quick: with all 2,000 shapes of a
   busy design selected, a frame takes 25 ms rather than 96, and dragging them 30 ms
   rather than 99.
