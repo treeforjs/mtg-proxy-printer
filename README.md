@@ -1421,6 +1421,10 @@ version can't be read, so the app starts from its defaults, tells you so, and ke
 the newer ones beside its own when it saves them. Projects and designs saved by this
 version don't open in 0.2.0 or older.
 
+[docs/file-format.md](docs/file-format.md) describes each of these files field by
+field: what each field means, its units and default, the versions of the format, and
+how a file from an older version is brought up to date.
+
 Files from before the app was renamed, under `mtg-proxy-printer`, are moved over the
 first time it runs, and projects that point at the old folders still find their
 images.

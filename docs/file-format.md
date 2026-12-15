@@ -1,0 +1,439 @@
+# MagicCraft's files
+
+What MagicCraft saves, field by field, and how a file saved by one version is read by
+another. This is the reference the app keeps to: a change to what it writes changes this
+page in the same commit. The code is in `src/fileformat.rs`, and `tests/file_format.rs`
+opens files saved by every release (kept in `tests/fixtures`) to hold it to that.
+
+| File | Where | Format now |
+| --- | --- | --- |
+| [Project](#projects-and-designs) | `*.mtgproxy`, wherever you save it | 2.0 |
+| [Design](#designs) | `*.mcdesign`, wherever you save it: a project with a design in it | 2.0 |
+| [Settings](#settings) | `~/.config/magiccraft/settings.json` | 1.0 |
+| [Collection](#collection) | `~/.local/share/magiccraft/collection.json` | 1.0 |
+| [Crash copies](#crash-copies) | `~/.local/share/magiccraft/recovery/PID-N.json` | 1.0 |
+
+`~/.config` and `~/.local/share` are `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when those
+are set (inside the Flatpak, the sandbox's own). The cache (`~/.cache/magiccraft`) holds
+downloads and images made from them, can be deleted at any time, and has no format to
+keep.
+
+Every file is JSON, in UTF-8. Lengths are in millimetres unless a field says otherwise,
+angles in degrees, and colours are `[red, green, blue]`, each 0 to 255. A field marked
+*left out when* isn't written when it has that value, and reads as that value when it's
+missing. A field missing from a file reads as its default, so a file only needs the fields
+that aren't.
+
+## Versions
+
+Every file starts with its version, as two numbers:
+
+```json
+{
+  "format": 2,
+  "format_minor": 0,
+  ...
+}
+```
+
+`format` is the major version and `format_minor` the minor one. A file without them is
+1.0: nothing saved before 0.3.0 had `format_minor`, and settings, the collection and
+crash copies had no version at all.
+
+When MagicCraft opens a file:
+
+- **An older major version** is brought up to date before it's read, one major version
+  at a time, by the steps in `STEPS` in `src/fileformat.rs`. Each step turns a file of
+  one version into the next, as JSON, so it never needs the old version's code. Every
+  step is tested, and so is the whole run from each release's own files.
+- **A newer major version** isn't opened. A project or design says *NAME was saved by a
+  newer version of MagicCraft. Update MagicCraft to open it.* Settings from a newer
+  version can't be read either: the app starts from its defaults and says so, and the
+  first time it saves its own, it keeps the newer ones beside them (see
+  [Saving](#saving)). A crash copy from a newer version is left where it is.
+- **A newer minor version of the same major version** opens. A minor version only adds
+  fields an older version can do without, so the older one reads the rest as it always
+  did. The fields it doesn't know are kept and written back when the file is saved:
+  under the same keys, and in a list of things with an `id` (a design's shapes, your
+  materials) on the thing with the same `id`, wherever it has moved. A field added to the
+  things in a list without ids (a project's cards, your papers, the sheets' progress)
+  can't be followed once the list changes, and is dropped. The file is saved as the
+  version that saves it, with that version's `format_minor`.
+
+A change to a format is a new minor version when an older version that ignores it still
+reads everything else rightly: a new field with a default that leaves the file meaning
+what it did. Anything else is a new major version, with a step to bring older files up to
+it: a field removed, renamed or measured differently, a default that changes, or
+something an older version would quietly drop and so lose when it saves (as designs would
+be to 0.2.0, which opens one as an empty card project).
+
+To change a format: add the step to `STEPS` (for a new major version) and a test for it,
+change the version in `Kind::current`, describe the change here and in
+[History](#history), and add the files the new version saves to `tests/fixtures`.
+
+### History
+
+| Format | Saved by | What changed |
+| --- | --- | --- |
+| Project 1 | 0.1.0 | The first: `cards`, `layout`, `cut_lines`. |
+| Project 1 | 0.2.0 | Added `two_sided_faces`, `proxy_mark`, `progress`, `source` and each card's `playtest`. |
+| Project 1 | 0.3.0, before it was released | Added `design` (`.mcdesign` files) and `texture`. |
+| Project 2 | 0.3.0 | Added `format_minor`. The step from 1: a textured-foil project from before there was a choice of foils named only how the foil went on (`laminate`, `stock` or `sticker`), and is given the foil it was (`holo-laminate`, `metallic-stock` or `gold-mirror`). Nothing else changes. |
+| Settings 1 | 0.1.0 on | `format` and `format_minor` written from 0.3.0. Fields are added with defaults, so every version reads every other's. |
+| Collection 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0. |
+| Crash copy 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0; the project inside has its own version. |
+
+0.1.0 and 0.2.0 refuse a project or design of format 2 (*was made by a newer version of
+the app*); the file they saved is kept beside it the first time 0.3.0 saves over it.
+They read settings, collections and crash copies saved by 0.3.0, as those are still
+format 1.
+
+## Saving
+
+Every file is saved whole or not at all. It's written to a new file in the same folder
+(`.NAME.PID.tmp`), flushed to the disk and given the old file's permissions, then renamed
+over the old file, and the folder is flushed so the rename stays. A crash or power cut
+partway leaves the old file as it was. A file reached through a symbolic link is saved
+where the link points, and the link stays.
+
+When the file being saved over says it's in another version of its format, it's copied
+beside it first, as it was: `Deck.mtgproxy` saved over a format 1 file keeps it as
+`Deck.format-1-backup.mtgproxy`, and a format 2.3 one as
+`Deck.format-2.3-backup.mtgproxy`. That happens once, as the file is then in this
+version's format; a copy already there isn't replaced, and the next is
+`Deck.format-1-backup-2.mtgproxy`. Projects, designs, settings and the collection are kept
+this way. A file there that isn't one of the app's (not JSON) is saved over as before.
+
+## Projects and designs
+
+A project of cards, `.mtgproxy`. A [design](#designs) is the same file with a `design`
+in it, saved as `.mcdesign`.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `format`, `format_minor` | number | 1, 0 | The [version](#versions): 2 and 0 now. |
+| `cards` | list of [cards](#cards) | `[]` | The cards, in the order they print. |
+| `layout` | [layout](#layout) | | How the cards go on the sheets. |
+| `cut_lines` | true/false | false | Thin outlines printed round each card, for cutting by hand. |
+| `two_sided_faces` | true/false | false, *left out when* false | Double-faced cards print with the back face behind the front, on the back of the sheet, rather than each face as a card of its own. New projects have it on; files from before 0.2.0 don't, so their sheets stay as they were. |
+| `proxy_mark` | `"off"`, `"front"` or `"back"` | `"off"`, *left out when* off | A small PROXY label at the bottom of each card's front, or of whatever prints behind it. |
+| `progress` | list of [sheet marks](#sheet-marks) | `[]`, *left out when* empty | What's been done to each sheet, from the first; sheets past the end have nothing done. |
+| `source` | [deck source](#deck-source) | none, *left out when* none | The deck the cards came from. |
+| `design` | [design](#designs) | none, *left out when* none | A design of your own: the file is a design rather than cards. |
+| `texture` | [texture](#texture) | none, *left out when* none | Grooves pressed into foil over the printed cards. |
+
+### Cards
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `name` | text | required | The card's name. |
+| `image` | path | required | Its picture. Relative to the project's folder when the picture is in that folder (or below it), absolute otherwise. A picture in the app's folders from before it was renamed (`…/mtg-proxy-printer/…`) is found in the new ones. |
+| `copies` | number | required | How many print. |
+| `set`, `number` | text | none, *left out when* none | The printing: its set code and collector number. |
+| `default_printing` | true/false | false, *left out when* false | The list didn't name a printing, so this is the one picked. |
+| `token` | true/false | false, *left out when* false | A token, emblem or the like that the other cards make. |
+| `playtest` | [playtest card](#playtest-card) | none, *left out when* none | A card the app drew, and what it says, to change it later. |
+
+The two faces of a double-faced card are two entries, the back right after the front,
+with the same `set` and `number`.
+
+#### Playtest card
+
+`name`, then each of `cost` (`"{1}{U}"` or `"1U"`), `type_line`, `text` (a paragraph a
+line, symbols in braces), `flavor` and `pt` (power and toughness, loyalty or defense) as
+text, *left out when* empty; `art`, a path to the art box's picture, *left out when* none;
+and `low_ink`, drawn black on white with no frame, *left out when* false.
+
+### Layout
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `paper` | `"letter"`, `"a4"` or `"legal"` | `"letter"` | The sheet's size. |
+| `orientation` | `"auto"`, `"portrait"` or `"landscape"` | `"auto"` | Auto takes whichever fits more cards. |
+| `card` | `"mtg"`, `"poker"` or `"japanese"` | `"mtg"` | 63 × 88 mm, 2.5 × 3.5 in, or 59 × 86 mm. |
+| `corner_radius_mm` | number or null | null | The cards' corners; null for the card size's own. |
+| `bleed_mm` | number | 1.0 | How far each image reaches past its card's edge. |
+| `gap_mm` | number | 2.0 | Between cards. |
+| `reg_inset_mm` | number | 8.0 | The registration marks' distance in from the sheet's edges. |
+| `reg_thickness_mm` | number | 0.5 | The marks' line thickness. |
+| `reg_length_mm` | number | 0.0 | The marks' arms; 0 for the longest that fits, up to 20 mm. |
+| `reg_clearance_mm` | number | 2.0 | Kept clear between the marks and the cards. |
+| `printer_margin_mm` | number | 3.0 | The edge of the sheet the printer can't print on. |
+
+### Sheet marks
+
+`front`, `back` and `cut`, each true when that's been done to the sheet, and *left out
+when* false: `{"front": true}` is a sheet with its front printed. `{}` is a sheet with
+nothing done.
+
+### Deck source
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `from` | text | required | The deck's link, or the path of its card list file. |
+| `skip_basics` | true/false | false, *left out when* false | Basic lands were left out. |
+| `skip_owned` | true/false | false, *left out when* false | Cards in your collection were left out. |
+| `printing` | [printing choice](#printing-choice) | Scryfall's, any frame, *left out when* that | How printings were picked for cards the list didn't name one of. |
+
+#### Printing choice
+
+`prefer`: `"scryfall"` (Scryfall's own pick), `"oldest"` or `"newest"`, default
+`"scryfall"`; `regular_frame`: only printings in a regular frame, default false.
+
+### Texture
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `foil` | text | `"holo-laminate"` | `holo-laminate`, `sparkle-laminate`, `shatter-laminate`, `gold-laminate`, `clear-laminate`, `metallic-stock`, `holo-sticker-paper`, `gold-mirror`, `silver-mirror` or `holo-card`. |
+| `follow_art` | true/false | true | Grooves along the edges of the shapes in the art. |
+| `detail` | number | 6 | How many of the art's edges, 1 (only the strongest) to 10. |
+| `pattern` | text | `"none"` | `none`, `lines`, `crosshatch`, `waves`, `rings`, `rays`, `swirl` or `hammered`. |
+| `spacing` | number | 1.5 | Between the pattern's lines. |
+| `angle` | number | 45 | The pattern's angle, anticlockwise. |
+| `area` | text | `"card"` | Where the grooves go: `card`, `gold` (where the card is gold), `art` (inside the art box) or `frame` (outside it). |
+| `margin` | number | 1.0 | Kept clear inside the cut line. |
+
+## Designs
+
+A design file is a project whose `design` is this, usually with no cards. Positions are
+measured from the top-left corner of the mat, x across and y down.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `shapes` | list of [shapes](#shapes) | `[]` | From the back to the front. |
+| `mat` | `"12x12"`, `"12x24"` or `"none"` | `"12x12"` | The mat, or none to cut from the roll. |
+| `material` | `{"w", "h"}` | 304.8 × 304.8 | The material's width and height. |
+| `inches` | true/false | false, *left out when* false | Measured in inches on screen (the file is always in millimetres). |
+| `snap` | true/false | true | Moving and sizing snap to the grid and other shapes. |
+| `next_id` | number | 1 | The next shape or group id to give out. |
+| `nest` | `{"spacing", "turns"}` | 2.0, `"quarter"`, *left out when* that | Nesting: the gap between pieces, and turns of `none`, `quarter` or `eighth`. |
+| `tiling` | `{"on", "overlap", "join"}` | false, 10.0, `"marks"`, *left out when* that | Cut in tiles the size of the material, overlapping by `overlap`, joined by `marks` or `tabs`. |
+| `weeding` | `{"box", "margin", "lines", "spacing"}` | false, 5.0, false, 40.0, *left out when* that | A weeding box `margin` out from the design, and lines through the waste no more than `spacing` apart. |
+| `mirror_cut` | true/false | false, *left out when* false | Cut mirrored, for iron-on. |
+| `mirror_print` | true/false | false, *left out when* false | Printed (and so cut) mirrored, for sublimation and transfer paper. |
+| `bleed` | number | 1.0, *left out when* 1.0 | How far printed shapes print past their cut line. |
+| `pages` | number | 1, *left out when* 1 | How many pages it prints on, side by side along the canvas. |
+| `stickers` | [stickers](#stickers) | none, *left out when* none | Made into a sticker sheet. |
+| `cut_material` | text | none, *left out when* none | The [material](#materials) it's cut from, by id. |
+| `mats` | list of [mat plans](#mat-plans) | `[]`, *left out when* empty | How it's split across mats, once changed by hand. |
+| `by_colour` | true/false | false, *left out when* false | Cut on a mat for each colour. |
+| `layer_marks` | `{"on", "shape", "size", "distance"}` | false, `"square"`, 6.35, 6.35, *left out when* that | Marks cut on every colour's mat to line layers up: `square` or `cross`, `size` across, `distance` out from the design. |
+| `guides` | `{"lines", "hidden", "locked"}` | none, *left out when* none | Guides dragged out of the rulers: `lines` is a list of `{"x": mm}` (a line down the canvas) and `{"y": mm}` (across it); `hidden` and `locked` are *left out when* false. |
+
+### Shapes
+
+Every shape has these, and then the fields of its [kind](#kinds) beside them.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `id` | number | required | Its own number, never shared with another shape or a group in the design. |
+| `name` | text | required | As the Layers list shows it. |
+| `type` | text | required | Its [kind](#kinds). |
+| `x`, `y` | number | required | Where its middle is. |
+| `rotation` | number | 0, *left out when* 0 | Turned clockwise. |
+| `sx`, `sy` | number | 1, *left out when* 1 | Stretched across and down; less than 0 mirrors it. |
+| `colour` | colour | required | Its colour, which is also the material it's cut from with a mat for each colour. |
+| `op` | text or object | `"cut"` | `"cut"`, `"score"` (a fold), `"draw"` (with a pen), or `{"perforate": {"cut": mm, "gap": mm}}`, dashes `cut` long with `gap` left between them. |
+| `group` | number | none, *left out when* none | Shapes with the same group move together. |
+| `attach` | number | none, *left out when* none | Shapes attached together are cut on one mat where they are. |
+| `hidden`, `locked` | true/false | false, *left out when* false | |
+| `made_from` | list of shapes | `[]`, *left out when* empty | The shapes Unite, Subtract, Intersect or Exclude made it from, in its own frame, to take it apart again. |
+| `left_out` | list of numbers | `[]`, *left out when* empty | The pieces of its outline Contour leaves out, counted from 0 in the order the outline draws them. |
+| `warp` | `{"style", "amount"}` | none, *left out when* none | Bent: `arch`, `bulge`, `pinch`, `wave`, `flag` or `rise`, by `amount` percent, -100 to 100. |
+| `print` | true/false | false, *left out when* false | Printed in its colour, then cut where it printed. |
+| `parts` | list of shapes | `[]`, *left out when* empty | The shapes flattened into it, placed as on the mat: they print, and only its outline cuts. |
+| `pattern` | [pattern](#patterns) | none, *left out when* none | Printed with a pattern over its colour. |
+| `hatch` | `{"spacing", "angle", "crosshatch", "outline"}` | none, *left out when* none | A shape drawn with a pen, filled with lines `spacing` apart (0.6) at `angle` (45, anticlockwise from across the mat), crossed when `crosshatch` (false, *left out when* false), with its `outline` drawn too (true). |
+
+#### Kinds
+
+Each kind's size is before the shape is stretched or turned, and its outline is centred on
+the shape's middle.
+
+| `type` | Fields |
+| --- | --- |
+| `rect` | `w`, `h`, and `corner`, the corners' radius (0, *left out when* 0). |
+| `ellipse` | `w`, `h`. |
+| `polygon` | `w`, `h`, `sides`. |
+| `star` | `w`, `h`, `points`, and `inner`, how far out the inner corners are, 0 to 1. |
+| `heart` | `w`, `h`. |
+| `line` | `length`: a straight line across. |
+| `path` | `d`: any outline, as [path data](#path-data). |
+| `text` | [Text](#text). |
+| `image` | [A picture](#pictures). |
+| `figure` | A shape from the library that keeps its settings: `form` (`arrow`, `double_arrow`, `chevron`, `ring`, `frame`, `crescent`, `cross`, `scallop`, `flower`, `gear`, `banner`, `bubble`, `parallelogram` or `trapezoid`), `w`, `h`, `amount` (its one measure, 0 to 1: an arrow's thickness, a ring's width) and `number` (scallops, petals or teeth; 0, *left out when* 0). |
+
+#### Path data
+
+An outline is written as SVG path data, in millimetres: `M x y` moves to a point, `L x y`
+draws a line to it, `Q cx cy x y` a quadratic curve, `C c1x c1y c2x c2y x y` a cubic one,
+and `Z` closes the piece. Points are absolute, to four decimal places. Several `M`s make
+several pieces, such as a letter and its holes. The app reads the rest of SVG's path data
+too (relative points, `H`, `V`, `S`, `T` and arcs) but writes only these.
+
+#### Text
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `text` | text | required | The words, a line each. |
+| `font` | text | required | The font family's name: an installed font, or Hershey Sans, Serif or Script. |
+| `size` | number | required | The height of the font's em. |
+| `bold`, `italic` | true/false | false, *left out when* false | |
+| `letter` | number | 0, *left out when* 0 | Space added between letters (less than 0 pulls them closer). |
+| `line` | number | 1, *left out when* 1 | Space between lines, as a multiple of the font's own. |
+| `align` | `"left"`, `"centre"` or `"right"` | `"left"`, *left out when* left | |
+| `curve` | number | 0, *left out when* 0 | Round a circle: the degrees of arc the text takes, arching up above 0 and down below it. |
+| `path` | `{"d", "at", "centred", "side", "flip"}` | none, *left out when* none | Set along an outline: `d` is the [path data](#path-data), in the text's own space before it's centred; `at` how far along it the text starts (or has its middle when `centred`), as a percentage of its length; `side` `above`, `on` or `below` it; `flip` to its other side, the other way. All but `d` are *left out when* 0, false or above. |
+
+#### Pictures
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `data` | text | required | The PNG or JPG file as it was, in base64. |
+| `px` | `[width, height]` | required | Its size in pixels, the right way up. |
+| `w`, `h` | number | required | Its size on the mat. |
+| `background` | `{"remove", "colour", "tolerance"}` | `"keep"`, white, 12, *left out when* that | Its background taken out: `keep`, `edges` (the colour round its edges) or `colour` (one colour everywhere), within `tolerance`, 0 to 100. |
+| `trace` | `{"by", "threshold", "colour", "tolerance", "detail", "smoothing", "outer"}` | `"lightness"`, 50, black, 20, 50, 50, false, *left out when* that | How it was last traced: round parts darker than `threshold` (`lightness`), near `colour` (`colour`) or everything left without the background (`shape`); `detail` and `smoothing` 0 to 100; only the outer edge when `outer`. |
+| `layers` | `{"colours", "stacked", "overlap", "smallest", "dropped", "merged", "order"}` | 4, true, 0.5, 2.0, `[]`, `[]`, `[]`, *left out when* that | Made into layers of vinyl: flattened to `colours` (2 to 8), each layer reaching `overlap` under those above when `stacked`, pieces under `smallest` square millimetres given to the colour round them; colours left out, colours merged (`[colour, into]`), and the layers' order from the bottom, once changed. |
+
+#### Patterns
+
+`style` (`stripes`, `dots`, `checks`, `plaid`, `zigzag`, `glitter` or `picture`),
+`colour` (the pattern's own, over the shape's), `size` (how far one repeat goes across),
+`angle` (clockwise, on top of the shape's turn; 0, *left out when* 0) and, for a picture,
+`picture`, the path to its file.
+
+#### Stickers
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `border` | number | 3.0 | How far the printed border reaches past each printed shape. |
+| `border_colour` | colour | white | |
+| `sheet` | text | `"kiss"` | After the kiss cuts: nothing (`kiss`), the sheet cut out round them (`around`), or each sticker cut right out instead (`through`). |
+| `margin` | number | 5.0 | Left round the stickers when the sheet's cut out. |
+| `kiss` | `{"force", "speed", "depth", "passes"}` | 10, 5, 2, 1 | The kiss cut's blade settings. |
+| `gap` | number | 2.0 | Between copies when the page is filled. |
+
+#### Mat plans
+
+Each mat: `colour`, the colour of the material to load; `material`, a [material](#materials)
+id when it isn't the design's own (*left out when* none); and `pieces`, each
+`{"shapes": [ids], "x", "y", "colour"}`: the shapes it's made of, where the top-left corner
+of the box round them goes on the mat, and the colour it was when it was placed there.
+
+## Settings
+
+The settings that belong to the computer rather than a project. Each part reads as its
+defaults where the file doesn't have it, so settings from any version read in any other.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `format`, `format_minor` | number | 1, 0 | The [version](#versions): 1 and 0 now. |
+| `cut` | [cut settings](#cut-settings) | | The blade, the other tools and the cutter's calibration. |
+| `print` | [print settings](#print-settings) | | The printer, the papers and the card backs. |
+| `scan` | `{"even_any"}` | false | Even out the scanner lamp's light however much it varies. |
+| `theme` | `{"appearance", "density", "prefer_dark", "reduced_motion"}` | `"System"`, `"Comfortable"`, false, false | The app's look: `appearance` is `System`, `Light`, `Warm`, `Dim`, `Dark` or `HighContrast`, `density` `Comfortable` or `Compact`. All four are needed: without one, the whole file reads as the defaults. |
+| `recent` | list of paths | `[]` | The projects opened last, newest first, up to 8. |
+| `skip_basics`, `skip_owned` | true/false | false | Leave basic lands, or the cards you own, out when finding cards. |
+| `printing` | [printing choice](#printing-choice) | | For cards a list doesn't name a printing of. |
+| `list_format` | text | `"printings"` | The card list last exported: `printings`, `names`, `cube_cobra` or `csv`. |
+| `setup` | `{"hidden", "cutter_found", "test_cut", "calibrated", "backs_aligned", "color_checked"}` | all false | The setup checklist on Home: hidden, and each step done. |
+| `updates` | `{"off"}` | false, *left out when* false | Don't look for a new version when the app starts. |
+| `stylus` | `{"force", "speed", "tool_holder", "passes"}` | 12, 5, 2, 1 | The stylus for textured foil: the holder it's in (each foil's force, speed and passes start from their own). |
+| `foil_stylus` | list of `{"foil", "force", "speed", "passes"}` | `[]`, *left out when* empty | The stylus as you've set it for a foil, where that isn't how the foil starts. |
+| `pause_after_marks` | true/false | false | Wait after the cutter reads a sheet's marks. |
+| `materials` | list of [materials](#materials) | `[]`, *left out when* empty | Your own materials, and your changes to the built-in ones. |
+| `cut_material` | text | none, *left out when* none | The material the blade settings were filled in from, by id. |
+
+### Cut settings
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `force` | number | 30 | 1 to 33. |
+| `speed` | number | 10 | 1 to 30. |
+| `depth` | number | 7 | The AutoBlade's depth, 0 to 10. |
+| `autoblade` | true/false | true | |
+| `passes` | number | 2 | |
+| `tool_holder` | number | 1 | The holder the blade is in. |
+| `blade_offset_mm` | number | 0.9 | |
+| `overcut_mm` | number | 1.0 | |
+| `mat` | `"12x12"`, `"12x24"` or `"none"` | `"12x12"` | |
+| `track_enhancing` | true/false | false | |
+| `offset_x_mm`, `offset_y_mm` | number | 0 | Calibration: moves the cuts right and down. |
+| `stretch` | four numbers | `[0, 0, 0, 0]` | Calibration: stretch and skew, as `cutpaths::Correction` takes them. |
+| `tools` | object | | `cutter` and `other_holder`, what's in the blade's holder and the other one (`blade`, `kraft`, `rotary`, `punch`, `pen`, `stylus` or `heat_pen`; `blade` and `pen`), and the force and speed of each: `score_force` 10 and `score_depth` 1 (folds scored with the blade), `pen_force` 18, `pen_speed` 10, `stylus_force` 20, `stylus_speed` 5, `kraft_force` 33, `kraft_speed` 3, `rotary_force` 25, `rotary_speed` 3, `punch_force` 30, `punch_speed` 3, `heat_pen_force` 10, `heat_pen_speed` 3. |
+
+### Print settings
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `printer` | text | `""` | The CUPS queue; empty for the system's default printer. |
+| `quality` | `"draft"`, `"normal"` or `"high"` | `"high"` | |
+| `paper` | [paper](#papers) | card stock | The paper in the printer. |
+| `papers` | list of [papers](#papers) | `[]` | The others. |
+| `backs` | `{"enabled", "flip", "nudge_x_mm", "nudge_y_mm", "image"}` | false, `"side_to_side"`, 0, 0, null | Card backs on the backs of the sheets: the sheets turned `side_to_side` or `top_to_bottom`, every back moved right and down by the nudges, and an image of your own (null for the standard back). |
+| `ink` | `{"set_price", "set_pages"}` | 0, 0 | A set of ink, one of each colour, and the pages it prints; 0 when not known. |
+
+Settings saved before papers were kept apart (before 0.1.0) had a `media_type` and a
+`color` straight under `print`, and no `paper`; they're read as one paper with those.
+
+#### Papers
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `name` | text | `"Card stock"` | |
+| `media_type` | text | `"stationery-heavyweight"` | The paper type the printer is told: one of its own, or empty for its default. |
+| `media_type_name` | text | `""`, *left out when* empty | What the printer calls that type. |
+| `color` | `{"brightness", "contrast", "saturation", "measured"}` | 0, 0, 0, none | Colour changes, each -50 to 50; `measured` (*left out when* none) is what a colour measurement found: `points`, three lists of 17 (red, green and blue, in 1/256ths of a level) and its own `saturation`. |
+| `measured` | object | none, *left out when* none | What the last colour measurement on it found: `at` (seconds since 1970), `white`, `unevenness`, `cards` and `report`, lines of plain words. |
+| `chart` | object | none, *left out when* none | The colour chart last printed on it, waiting for its scan: its `layout`, the `check` colour settings, and the real `cards` on it (`name`, `image`). |
+| `lamp` | object | none, *left out when* none | The scanner's lamp, calibrated from a blank sheet of it: `at`, the scan's `width` and `height`, `across` (`step` and per-channel `coef`), `white`, `unevenness`, `down`, `patchiness` and `left_out`. |
+| `price` | number | 0, *left out when* 0 | A sheet's price; 0 when not known. |
+| `material` | text | none, *left out when* none | The [material](#materials) it's cut as, by id. |
+
+### Materials
+
+`id` (a built-in material's own, such as `card-stock`, or `own-1` and on for yours),
+`name`, `tool` (`autoblade`, `ratchet`, `kraft` or `rotary`), `holder`, `depth` (0 to
+10), `force` (1 to 33), `speed` (1 to 30) and `passes`. A built-in material listed here
+is your change to it.
+
+## Collection
+
+```json
+{"format": 1, "format_minor": 0, "cards": {"lightning bolt": 4, "delver of secrets": 2}}
+```
+
+`cards` is how many of each card you own, by its name, or its front face's for a
+double-faced card, in lower case. Importing a collection replaces the whole file.
+
+## Crash copies
+
+While a project has unsaved changes, the app keeps a copy of it in `recovery`, named for
+the app's process and the project's tab: `PID-N.json`.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `format`, `format_minor` | number | 1, 0 | The copy's own [version](#versions): 1 and 0 now. |
+| `path` | path or null | null | The file the project was opened from or last saved to. |
+| `name` | text or null | null | A name for a project never saved, such as its deck's. |
+| `project` | [project](#projects-and-designs) | required | The project as its own file has it, with its own `format` and `format_minor`, read the same way; image paths are all absolute. |
+
+The next start opens the copies left by an app that isn't running any more, and deletes
+them; one it can't read, such as a newer version's, is left where it is.
+
+## The tests
+
+`tests/fixtures` has files saved by each release with its own code:
+
+- `0.1.0` and `0.2.0`: a project, the settings, and from 0.2.0 a collection and a crash
+  copy, each made by the tagged release.
+- `0.3.0-dev`: the same while 0.3.0 was being made, before files had a minor version,
+  with a design and a textured-foil project.
+- `0.3.0`: those files as this version saves them, format 2.
+
+`tests/file_format.rs` opens each one and checks what's in it, checks that it reads the
+same as before files had versions, saves it again and checks the older file is kept, and
+checks that this version saves the `0.3.0-dev` files exactly as `0.3.0` has them. A change
+that breaks that last test is a change to the format: describe it here, and give it a new
+version if an older version would misread it.

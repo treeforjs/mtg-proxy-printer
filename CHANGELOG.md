@@ -388,6 +388,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   crash copies are written to a new file beside the old one, flushed to the disk and
   only then put in its place, so a crash or a power cut while saving leaves the old
   file whole. A file reached through a symbolic link is saved where the link points.
+- The file formats are written down in `docs/file-format.md`: each file's fields,
+  their units and defaults, the versions, and how a file from an older version is
+  brought up to date.
 
 ## 0.2.0 (2026-12-13)
 
