@@ -2,7 +2,8 @@
 //!
 //! Deck lines are looked up in batches of up to 75 with the collection endpoint; names it
 //! doesn't know are retried one at a time with fuzzy matching. Requests are spaced out as
-//! Scryfall asks, and every image is downloaded only once.
+//! Scryfall asks, and every image is downloaded only once. When Scryfall can't be reached, the
+//! cards downloaded for offline use (see [`crate::offline`]) stand in for it.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,21 @@ impl std::fmt::Display for ScryfallError {
 }
 
 impl std::error::Error for ScryfallError {}
+
+/// How every message about a site that couldn't be reached ends.
+const CHECK_CONNECTION: &str = "Check the internet connection.";
+
+impl ScryfallError {
+    /// The site never answered: no internet, or it's down. Not an answer that was an error.
+    pub fn is_unreachable(&self) -> bool {
+        is_unreachable_message(&self.0)
+    }
+}
+
+/// Whether a message says a site couldn't be reached (see [`ScryfallError::is_unreachable`]).
+pub fn is_unreachable_message(message: &str) -> bool {
+    message.ends_with(CHECK_CONNECTION)
+}
 
 /// One printable face of a card.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +133,9 @@ pub struct Found {
     pub line: usize,
     pub faces: Vec<Face>,
 }
+
+/// The card object of each deck line Scryfall knew, by line index, and the lines it didn't.
+pub type LookedUp = (Vec<(usize, Value)>, Vec<usize>);
 
 /// The HTTP calls the client needs, so tests can stand in for the network.
 pub trait Http {
@@ -216,7 +235,7 @@ impl Default for UreqHttp {
 }
 
 fn net_error(e: ureq::Error) -> ScryfallError {
-    ScryfallError(format!("Couldn't reach Scryfall: {e}. Check the internet connection."))
+    ScryfallError(format!("Couldn't reach Scryfall: {e}. {CHECK_CONNECTION}"))
 }
 
 /// "moxfield.com" from "https://api.moxfield.com/v2/…", for messages.
@@ -254,7 +273,7 @@ impl Http for UreqHttp {
     }
 
     fn send(&self, r: &Raw) -> Result<(u16, Vec<u8>), ScryfallError> {
-        let unreachable = |e: ureq::Error| ScryfallError(format!("Couldn't reach {}: {e}. Check the internet connection.", site_of(r.url)));
+        let unreachable = |e: ureq::Error| ScryfallError(format!("Couldn't reach {}: {e}. {CHECK_CONNECTION}", site_of(r.url)));
         let resp = match r.form {
             None => {
                 let mut req = self.agent.get(r.url).header("Accept", r.accept);
@@ -379,7 +398,7 @@ pub fn pieces(card: &Value) -> Vec<String> {
 
 /// Scryfall's standard card back, in the same format as card images.
 pub const CARD_BACK_URL: &str = "https://backs.scryfall.io/png/0/a/0aeebaf5-8c7d-4636-9e82-8c27447861f7.png";
-const CARD_BACK_FILE: &str = "card-back-0aeebaf5.png";
+pub const CARD_BACK_FILE: &str = "card-back-0aeebaf5.png";
 
 /// A card in search results.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -446,6 +465,8 @@ pub struct SearchPage {
     pub next: Option<String>,
     /// Parts of the query Scryfall ignored.
     pub warnings: Vec<String>,
+    /// Scryfall couldn't be reached, so these are from the cards downloaded for offline use.
+    pub offline: bool,
 }
 
 fn slow_down() -> ScryfallError {
@@ -467,7 +488,7 @@ fn parse_search(status: u16, body: &[u8]) -> Result<SearchPage, ScryfallError> {
                 .and_then(Value::as_array)
                 .map(|w| w.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                 .unwrap_or_default();
-            Ok(SearchPage { cards, total, next, warnings })
+            Ok(SearchPage { cards, total, next, warnings, offline: false })
         }
         // Scryfall answers a search that matches nothing with 404.
         404 => Ok(SearchPage::default()),
@@ -498,6 +519,12 @@ pub struct Client<H: Http> {
     api: String,
     cache: Option<PathBuf>,
     last: Option<Instant>,
+    /// The cards downloaded for offline use, to fall back on when Scryfall can't be reached.
+    offline: Option<crate::offline::Store>,
+    /// What they hold, read the first time it's needed.
+    index: Option<crate::offline::Index>,
+    /// Something came from them rather than from Scryfall.
+    used_offline: bool,
 }
 
 /// The standard card back, if it's been downloaded.
@@ -507,7 +534,7 @@ pub fn cached_card_back() -> Option<PathBuf> {
 
 impl Client<UreqHttp> {
     pub fn new() -> Self {
-        Self::with_http(UreqHttp::new(), API, paths::cache_dir().map(|d| d.join("scryfall")))
+        Self::with_http(UreqHttp::new(), API, paths::cache_dir().map(|d| d.join("scryfall"))).with_offline(crate::offline::Store::open())
     }
 }
 
@@ -519,7 +546,58 @@ impl Default for Client<UreqHttp> {
 
 impl<H: Http> Client<H> {
     pub fn with_http(http: H, api: &str, cache: Option<PathBuf>) -> Self {
-        Self { http, api: api.trim_end_matches('/').to_owned(), cache, last: None }
+        Self { http, api: api.trim_end_matches('/').to_owned(), cache, last: None, offline: None, index: None, used_offline: false }
+    }
+
+    /// Fall back on the cards downloaded for offline use in `store` when Scryfall can't be
+    /// reached.
+    pub fn with_offline(mut self, store: Option<crate::offline::Store>) -> Self {
+        self.offline = store;
+        self.index = None;
+        self
+    }
+
+    /// The HTTP client, for downloads that run several at once.
+    pub fn http(&self) -> &H {
+        &self.http
+    }
+
+    /// Scryfall's API, as asked: "https://api.scryfall.com".
+    pub fn api(&self) -> &str {
+        &self.api
+    }
+
+    /// Where downloaded images are cached.
+    pub fn cache_dir(&self) -> Option<&Path> {
+        self.cache.as_deref()
+    }
+
+    /// Whether anything so far came from the cards downloaded for offline use, Scryfall being
+    /// out of reach.
+    pub fn used_offline(&self) -> bool {
+        self.used_offline
+    }
+
+    /// The cards downloaded for offline use, if there are any.
+    pub fn offline_index(&mut self) -> Option<&crate::offline::Index> {
+        if self.index.is_none() {
+            self.index = self.offline.as_ref().map(crate::offline::Store::index);
+        }
+        self.index.as_ref().filter(|i| !i.is_empty())
+    }
+
+    /// `e`, unless it says Scryfall couldn't be reached and there are cards downloaded for
+    /// offline use: then what `f` finds among them.
+    fn or_offline<T>(&mut self, e: ScryfallError, f: impl FnOnce(&crate::offline::Index) -> Result<T, ScryfallError>) -> Result<T, ScryfallError> {
+        if !e.is_unreachable() {
+            return Err(e);
+        }
+        let found = match self.offline_index() {
+            Some(index) => f(index),
+            None => return Err(e),
+        };
+        self.used_offline = true;
+        found
     }
 
     fn pace(&mut self) {
@@ -534,7 +612,26 @@ impl<H: Http> Client<H> {
 
     /// Look up deck lines. Returns what was found (by line index) and the lines that weren't.
     pub fn resolve(&mut self, lines: &[DeckLine], mut progress: impl FnMut(usize, usize)) -> Result<(Vec<Found>, Vec<usize>), ScryfallError> {
-        let mut found: Vec<Found> = Vec::new();
+        let (cards, missing) = match self.lookup(lines, &mut progress) {
+            Ok(got) => got,
+            Err(e) => return self.or_offline(e, |index| Ok(index.resolve(lines))),
+        };
+        let mut found = Vec::new();
+        let mut still_missing = missing;
+        for (i, card) in cards {
+            match faces(&card) {
+                f if !f.is_empty() => found.push(Found { line: i, faces: f }),
+                _ => still_missing.push(i),
+            }
+        }
+        still_missing.sort_unstable();
+        Ok((found, still_missing))
+    }
+
+    /// The card object each deck line names, by line index, and the lines Scryfall didn't
+    /// know: in batches of up to 75, then each miss on its own with fuzzy matching.
+    pub fn lookup(&mut self, lines: &[DeckLine], progress: &mut dyn FnMut(usize, usize)) -> Result<LookedUp, ScryfallError> {
+        let mut found: Vec<(usize, Value)> = Vec::new();
         let mut missing: Vec<usize> = Vec::new();
         let indices: Vec<usize> = (0..lines.len()).collect();
         for (batch_no, batch) in indices.chunks(BATCH).enumerate() {
@@ -553,9 +650,9 @@ impl<H: Http> Client<H> {
             let data = resp.get("data").and_then(Value::as_array).cloned().unwrap_or_default();
             for &i in batch {
                 let Some(line) = lines.get(i) else { continue };
-                match data.iter().find(|c| matches(c, line)).map(faces) {
-                    Some(f) if !f.is_empty() => found.push(Found { line: i, faces: f }),
-                    _ => missing.push(i),
+                match data.iter().find(|c| matches(c, line) && !faces(c).is_empty()) {
+                    Some(card) => found.push((i, card.clone())),
+                    None => missing.push(i),
                 }
             }
         }
@@ -575,13 +672,13 @@ impl<H: Http> Client<H> {
                 self.pace();
                 card = self.http.get_json(&format!("{}/cards/named", self.api), &[("fuzzy", front_name(&line.name))])?;
             }
-            match card.as_ref().map(faces) {
-                Some(f) if !f.is_empty() => found.push(Found { line: i, faces: f }),
-                _ => still_missing.push(i),
+            match card.filter(|c| !faces(c).is_empty()) {
+                Some(c) => found.push((i, c)),
+                None => still_missing.push(i),
             }
         }
         progress(lines.len(), lines.len());
-        found.sort_by_key(|f| f.line);
+        found.sort_by_key(|f| f.0);
         Ok((found, still_missing))
     }
 
@@ -604,6 +701,13 @@ impl<H: Http> Client<H> {
     /// The printing `choice` prefers of each card `names` names (front faces' names), by front
     /// name in lower case, a few searches for the lot. Cards no printing suits are left out.
     pub fn preferred(&mut self, names: &[String], choice: PrintingChoice) -> Result<HashMap<String, Vec<Face>>, ScryfallError> {
+        match self.preferred_online(names, choice) {
+            Err(e) => self.or_offline(e, |index| Ok(index.preferred(names, choice))),
+            got => got,
+        }
+    }
+
+    fn preferred_online(&mut self, names: &[String], choice: PrintingChoice) -> Result<HashMap<String, Vec<Face>>, ScryfallError> {
         let terms = choice.terms();
         // Exact names; a name with a quote mark in it can't go in one, so it keeps its printing.
         let mut exact: Vec<String> = names.iter().filter(|n| !n.contains('"')).map(|n| format!("!\"{}\"", front_name(n))).collect();
@@ -641,8 +745,43 @@ impl<H: Http> Client<H> {
             return Ok(SearchPage::default());
         }
         let unique = if all_prints { "prints" } else { "cards" };
-        let (status, body) = self.get_raw(&format!("{}/cards/search", self.api), &[("q", q), ("unique", unique), ("order", "name")])?;
-        parse_search(status, &body)
+        match self.get_raw(&format!("{}/cards/search", self.api), &[("q", q), ("unique", unique), ("order", "name")]) {
+            Ok((status, body)) => parse_search(status, &body),
+            Err(e) => self.or_offline(e, |index| Ok(index.search(q, all_prints))),
+        }
+    }
+
+    /// Every card a search finds, as Scryfall describes them, a page after another: for
+    /// downloading a whole set. `page` hears how many have come of how many.
+    pub fn search_all(&mut self, query: &str, unique: &str, page: &mut dyn FnMut(usize, usize)) -> Result<Vec<Value>, ScryfallError> {
+        let prefix = format!("{}/", self.api);
+        let mut url = format!("{}/cards/search", self.api);
+        let mut query: Vec<(&str, &str)> = vec![("q", query), ("unique", unique), ("order", "set")];
+        let mut cards = Vec::new();
+        loop {
+            let (status, body) = self.get_raw(&url, &query)?;
+            let v: Value = match status {
+                200 => serde_json::from_slice(&body).map_err(|_| ScryfallError("Scryfall sent search results that couldn't be read.".into()))?,
+                404 => return Ok(cards),
+                _ => {
+                    return Err(parse_search(status, &body)
+                        .err()
+                        .unwrap_or_else(|| ScryfallError(format!("Scryfall answered {status} to the search."))));
+                }
+            };
+            cards.extend(v.get("data").and_then(Value::as_array).cloned().unwrap_or_default());
+            let total = v.get("total_cards").and_then(Value::as_u64).map_or(cards.len(), |n| usize::try_from(n).unwrap_or(usize::MAX));
+            page(cards.len(), total);
+            let more = v.get("has_more").and_then(Value::as_bool).unwrap_or(false);
+            match v.get("next_page").and_then(Value::as_str) {
+                Some(next) if more && next.starts_with(&prefix) => {
+                    url = next.to_owned();
+                    query.clear();
+                }
+                Some(_) if more => return Err(ScryfallError("Scryfall pointed the next page somewhere unexpected.".into())),
+                _ => return Ok(cards),
+            }
+        }
     }
 
     /// The page a previous page's `next` points at.
@@ -657,6 +796,13 @@ impl<H: Http> Client<H> {
     /// Every printing of a card, newest first, a page at a time. `name` may be either face's.
     pub fn printings(&mut self, name: &str) -> Result<SearchPage, ScryfallError> {
         let name = name.trim();
+        match self.printings_online(name) {
+            Err(e) => self.or_offline(e, |index| index.printings(name)),
+            got => got,
+        }
+    }
+
+    fn printings_online(&mut self, name: &str) -> Result<SearchPage, ScryfallError> {
         let named = format!("{}/cards/named", self.api);
         let mut card = None;
         for mode in ["exact", "fuzzy"] {
@@ -692,6 +838,19 @@ impl<H: Http> Client<H> {
         Ok(out)
     }
 
+    /// The card objects with these Scryfall ids, each asked for once. Ones Scryfall doesn't know
+    /// are left out.
+    pub fn cards_by_id(&mut self, ids: &[String]) -> Result<Vec<Value>, ScryfallError> {
+        let mut wanted: Vec<Value> = Vec::new();
+        for id in ids {
+            let id = json!({ "id": id });
+            if !wanted.contains(&id) {
+                wanted.push(id);
+            }
+        }
+        self.collection(&wanted)
+    }
+
     /// The card objects of these printings (set, collector number), each asked for once. Ones
     /// Scryfall doesn't know are left out.
     pub fn cards_at(&mut self, printings: &[(String, String)]) -> Result<Vec<Value>, ScryfallError> {
@@ -708,6 +867,13 @@ impl<H: Http> Client<H> {
     /// The tokens, emblems and the like that these printings (set, collector number) make: one
     /// of each, front first, in the order the cards name them.
     pub fn tokens_for(&mut self, printings: &[(String, String)]) -> Result<Vec<Vec<Face>>, ScryfallError> {
+        match self.tokens_online(printings) {
+            Err(e) => self.or_offline(e, |index| Ok(index.tokens_for(printings))),
+            got => got,
+        }
+    }
+
+    fn tokens_online(&mut self, printings: &[(String, String)]) -> Result<Vec<Vec<Face>>, ScryfallError> {
         let mut ids: Vec<Value> = Vec::new();
         for (set, number) in printings {
             let id = json!({ "set": set, "collector_number": number });
@@ -748,21 +914,39 @@ impl<H: Http> Client<H> {
         if path.is_file() {
             return Ok(path);
         }
+        if let Some(kept) = self.offline.as_ref().map(|s| s.images().join(CARD_BACK_FILE)).filter(|p| p.is_file()) {
+            return Ok(if crate::offline::link_or_copy(&kept, &path).is_ok() { path } else { kept });
+        }
         self.pace();
         let bytes = self.http.get_bytes(CARD_BACK_URL)?;
         write_atomic(&path, &bytes).map_err(|e| ScryfallError(format!("Couldn't save the card back: {e}")))?;
         Ok(path)
     }
 
-    /// The local file for a face, downloading it the first time.
+    /// The local file for a face, downloading it the first time. One downloaded for offline use
+    /// is linked into the cache (or copied), so a project never points into the downloads and
+    /// removing them leaves it be.
     pub fn image(&mut self, face: &Face) -> Result<PathBuf, ScryfallError> {
         let dir = self.cache.clone().ok_or_else(|| ScryfallError("No cache folder: HOME isn't set.".into()))?;
         let path = dir.join(face.cache_name());
         if path.is_file() {
             return Ok(path);
         }
+        if let Some(kept) = self.offline.as_ref().and_then(|s| s.image(face)) {
+            return Ok(if crate::offline::link_or_copy(&kept, &path).is_ok() { path } else { kept });
+        }
         self.pace();
-        let bytes = self.http.get_bytes(&face.image_url)?;
+        let bytes = match self.http.get_bytes(&face.image_url) {
+            Ok(bytes) => bytes,
+            Err(e) if e.is_unreachable() && self.offline_index().is_some() => {
+                let printing = format!("{} {}", face.set.to_ascii_uppercase(), face.number);
+                return Err(ScryfallError(format!(
+                    "{} ({printing}) isn\u{2019}t downloaded for offline use, and Scryfall can\u{2019}t be reached.",
+                    face.name
+                )));
+            }
+            Err(e) => return Err(e),
+        };
         write_atomic(&path, &bytes).map_err(|e| ScryfallError(format!("Couldn't save {}: {e}", path.display())))?;
         Ok(path)
     }

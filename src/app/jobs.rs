@@ -86,6 +86,9 @@ pub enum Msg {
         title: Option<String>,
         /// Where the cards came from, for a project that had none.
         source: Option<crate::project::DeckSource>,
+        /// Scryfall couldn't be reached: they came from the cards downloaded for offline use,
+        /// and `missing` aren't among them.
+        offline: bool,
     },
     /// The latest release, or why it couldn't be found.
     LatestRelease(Result<crate::updates::Release, String>),

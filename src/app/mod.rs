@@ -1378,7 +1378,8 @@ impl App {
             let skipped = got.skipped.len();
             let (basics, owned) = (got.basics_skipped, got.owned_skipped);
             let title = got.title.or(file_title);
-            r.send(Msg::CardsFound { doc, entries: got.entries, missing: got.missing, skipped, basics, owned, title, source });
+            let offline = got.offline;
+            r.send(Msg::CardsFound { doc, entries: got.entries, missing: got.missing, skipped, basics, owned, title, source, offline });
             Ok(())
         });
     }
@@ -1950,7 +1951,7 @@ impl App {
                         d.profile = Some((text, profile));
                     }
                 }
-                Msg::CardsFound { doc, entries, missing, skipped, basics, owned, title, source } => {
+                Msg::CardsFound { doc, entries, missing, skipped, basics, owned, title, source, offline } => {
                     self.add_dialog = None;
                     let was_empty = self.doc_by_id(doc).is_some_and(|d| d.project.cards.is_empty());
                     let defaults = printings::step_targets(&entries, true).len();
@@ -1971,10 +1972,17 @@ impl App {
                         let from = title.map(|t| format!(" from {t}")).unwrap_or_default();
                         self.toasts.push(Toast::undo(format!("Added {what}{from}")));
                     }
+                    if offline {
+                        self.toasts.push(Toast::info("No internet: the cards came from those downloaded for offline use."));
+                    }
                     if !missing.is_empty() {
                         let list = missing.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
                         let more = if missing.len() > 5 { format!(" and {} more", missing.len() - 5) } else { String::new() };
-                        self.toasts.push(Toast::error(format!("Not found on Scryfall: {list}{more}. Check the spelling.")));
+                        self.toasts.push(Toast::error(if offline {
+                            format!("Not downloaded for offline use: {list}{more}. Add them once you\u{2019}re online.")
+                        } else {
+                            format!("Not found on Scryfall: {list}{more}. Check the spelling.")
+                        }));
                     } else if skipped > 0 {
                         self.toasts.push(Toast::info(format!("Skipped {skipped} lines that weren't cards")));
                     }
@@ -2960,6 +2968,7 @@ mod tests {
                     total: 1234,
                     next: Some("https://api.scryfall.com/cards/search?page=2".into()),
                     warnings: vec!["Invalid expression was ignored.".into()],
+                    offline: false,
                 };
                 let generation = app.search.generation;
                 app.search.receive(generation, page, false);

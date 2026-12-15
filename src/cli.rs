@@ -49,6 +49,13 @@ Usage:
                                       Import your collection from a collection app's CSV
                                       export or a card list, show it, or forget it
   magiccraft add-tokens PROJECT       Add the tokens and emblems the cards make
+  magiccraft offline [SET|CUBE_LINK|PROJECT] [--no-tokens] [--remove NAME]
+                                      Download a set (by its code, like mh3), a Cube
+                                      Cobra cube or a project's cards, with their images
+                                      and the tokens they make, to add and print them
+                                      with no internet. Again, it brings the download up
+                                      to date. Without one, list what's downloaded;
+                                      --remove takes one away
   magiccraft export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
                                       Write the cards as a list for a deck site:
                                       printings for Moxfield, Archidekt and AetherHub,
@@ -186,6 +193,7 @@ pub fn is_command(args: &[String]) -> bool {
             "devices"
                 | "import"
                 | "add-tokens"
+                | "offline"
                 | "update"
                 | "make-card"
                 | "low-ink"
@@ -346,6 +354,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         "add-tokens" => {
             let a = Args::parse(&rest, &[]);
             add_tokens(Path::new(a.arg(0, "the project")?))
+        }
+        "offline" => {
+            let a = Args::parse(&rest, &["--remove"]);
+            a.unknown_flags(&["--no-tokens"])?;
+            offline(a.positional.first().map(String::as_str), !a.flag("--no-tokens"), a.value("--remove"))
         }
         "export-list" => {
             let a = Args::parse(&rest, &["--format"]);
@@ -1020,6 +1033,80 @@ fn step_progress() -> impl FnMut(String, Option<f32>) {
     }
 }
 
+/// Download a set, cube or project's cards for offline use, list what's downloaded, or remove
+/// a download.
+fn offline(what: Option<&str>, tokens: bool, remove: Option<&str>) -> Result<(), String> {
+    use crate::offline::{self, Estimate, Want};
+    let store = offline::Store::open().ok_or("There's no folder to keep them in: HOME isn't set.")?;
+    let listed = store.list();
+    if let Some(name) = remove {
+        let found = listed
+            .iter()
+            .find(|l| {
+                l.file == name || l.file.trim_end_matches(".json") == name || l.key.eq_ignore_ascii_case(name) || l.name.eq_ignore_ascii_case(name)
+            })
+            .ok_or_else(|| format!("Nothing called {name} is downloaded. magiccraft offline lists what is."))?;
+        let freed = store.remove(&found.file)?;
+        println!("Removed {}, which frees {}.", found.name, offline::size_text(freed));
+        return Ok(());
+    }
+    let Some(what) = what else {
+        if listed.is_empty() {
+            println!("Nothing is downloaded for offline use. Download a set with: magiccraft offline CODE");
+        }
+        for l in &listed {
+            let (date, _) = crate::history::local_date_time(l.at);
+            let state = match (&l.problem, l.complete) {
+                (Some(p), _) => format!("  {p}"),
+                (None, true) => String::new(),
+                (None, false) => format!("  ({} of {} images: update it to finish)", l.images, l.faces),
+            };
+            let tokens = if l.tokens > 0 { format!(" and {}", plural(l.tokens, "token")) } else { String::new() };
+            println!(
+                "{:<28} {:<7} {}{tokens}, {}, downloaded {date}{state}",
+                l.file.trim_end_matches(".json"),
+                l.of.label(),
+                plural(l.cards, "card"),
+                offline::size_text(l.bytes)
+            );
+        }
+        if !listed.is_empty() {
+            println!("In {}: {} in all.", store.dir().display(), offline::size_text(store.total_bytes()));
+        }
+        return Ok(());
+    };
+    let mut client = scryfall::Client::new();
+    let want = if let Some(crate::import::Link::CubeCobra(id)) = crate::import::detect(what) {
+        Want::Cube { id, name: None, lines: None }
+    } else if Path::new(what).is_file() {
+        let p = Project::load(Path::new(what)).map_err(|e| e.to_string())?;
+        let printings: Vec<(String, String)> =
+            p.cards.iter().filter(|c| c.playtest.is_none()).filter_map(|c| Some((c.set.clone()?, c.number.clone()?))).collect();
+        if printings.is_empty() {
+            return Err(format!("None of the cards in {what} came from Scryfall, so there's nothing to download."));
+        }
+        let sets = offline::set_list(&mut client).unwrap_or_default();
+        let released = |code: &str| sets.iter().find(|s| s.code.eq_ignore_ascii_case(code)).map(|s| s.released.clone());
+        let have = |image: &Path| image.is_file();
+        let e = Estimate::project(&p.cards, &released, &have);
+        eprintln!("About {} to download, for {} images.", offline::size_text(e.bytes), e.images);
+        Want::Project { name: title_of(Path::new(what)), printings }
+    } else if scryfall::is_set_code(what) {
+        let sets = offline::set_list(&mut client)?;
+        let set = sets
+            .iter()
+            .find(|s| s.code.eq_ignore_ascii_case(what))
+            .ok_or_else(|| format!("Scryfall has no set with the code {}.", what.to_ascii_uppercase()))?;
+        eprintln!("{} ({}): {} cards, about {}.", set.name, set.code_upper(), set.cards, offline::size_text(Estimate::set(set).bytes));
+        Want::Set { code: set.code.clone(), name: set.name.clone() }
+    } else {
+        return Err(format!("{what} isn't a set's code, a Cube Cobra cube's link or a project file."));
+    };
+    let summary = offline::download(&want, tokens, &mut client, &store, &mut step_progress(), &|| false)?;
+    println!("{}", summary.message());
+    Ok(())
+}
+
 fn low_ink(project: &Path, out: &Path) -> Result<(), String> {
     let p = Project::load(project).map_err(|e| e.to_string())?;
     let dir = crate::playtest::dir().ok_or("There's no folder to keep the cards in: HOME isn't set.")?;
@@ -1120,8 +1207,15 @@ fn import(source: &str, out: &Path, opts: crate::import::GatherOptions) -> Resul
     for (n, line) in &got.skipped {
         eprintln!("Skipped line {n}: {line}");
     }
+    if got.offline {
+        eprintln!("No internet: the cards came from those downloaded for offline use.");
+    }
     for name in &got.missing {
-        eprintln!("Not found on Scryfall: {name}");
+        if got.offline {
+            eprintln!("Not downloaded for offline use: {name}");
+        } else {
+            eprintln!("Not found on Scryfall: {name}");
+        }
     }
     if got.basics_skipped > 0 {
         eprintln!("Left out {} basic lands.", got.basics_skipped);

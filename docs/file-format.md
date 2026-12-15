@@ -13,11 +13,13 @@ opens files saved by every release (kept in `tests/fixtures`) to hold it to that
 | [Collection](#collection) | `~/.local/share/magiccraft/collection.json` | 1.0 |
 | [Crash copies](#crash-copies) | `~/.local/share/magiccraft/recovery/PID-N.json` | 1.0 |
 | [Cut history](#cut-history) | `~/.local/share/magiccraft/history.json` | 1.0 |
+| [Cards for offline use](#cards-for-offline-use) | `~/.local/share/magiccraft/offline/downloads/*.json` | 1.0 |
 
 `~/.config` and `~/.local/share` are `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when those
 are set (inside the Flatpak, the sandbox's own). The cache (`~/.cache/magiccraft`) holds
 downloads and images made from them, can be deleted at any time, and has no format to
-keep.
+keep. Cards downloaded for offline use are kept in `~/.local/share/magiccraft/offline`
+instead, so deleting the cache leaves them.
 
 Every file is JSON, in UTF-8. Lengths are in millimetres unless a field says otherwise,
 angles in degrees, and colours are `[red, green, blue]`, each 0 to 255. A field marked
@@ -39,7 +41,8 @@ Every file starts with its version, as two numbers:
 
 `format` is the major version and `format_minor` the minor one. A file without them is
 1.0: nothing saved before 0.3.0 had `format_minor`, and settings, the collection and
-crash copies had no version at all. The cut history is new in 0.3.0, and always has them.
+crash copies had no version at all. The cut history and the cards for offline use are new
+in 0.3.0, and always have them.
 
 When MagicCraft opens a file:
 
@@ -85,6 +88,7 @@ change the version in `Kind::current`, describe the change here and in
 | Collection 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0. |
 | Crash copy 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0; the project inside has its own version. |
 | Cut history 1 | 0.3.0 | The first. |
+| Cards for offline use 1 | 0.3.0 | The first. |
 
 0.1.0 and 0.2.0 refuse a project or design of format 2 (*was made by a newer version of
 the app*); the file they saved is kept beside it the first time 0.3.0 saves over it.
@@ -482,6 +486,52 @@ Each job:
 | `problem` | text | `""`, *left out when* empty | What went wrong, when it failed. |
 | `note` | text | `""`, *left out when* empty | Your note on how it went. |
 
+## Cards for offline use
+
+A set, a Cube Cobra cube or a project's cards downloaded to add and print with no
+internet, each in a file of its own in `offline/downloads`: `set-mh3.json`,
+`cube-ID.json` or `project-NAME.json`, the name in lower case with anything but letters
+and digits made a `-`. Their images are beside them in `offline/images`, named as the
+cache names them (`SET-NUMBER-FACE.png`, the face 0 for the front), with the standard card
+back, and shared between the downloads. These are kept apart from the cache, so deleting
+the cache leaves them. A download is saved on one line, before its images come and again
+once they're done; one saved over isn't kept beside it, as it can always be downloaded
+again.
+
+```json
+{"format": 1, "format_minor": 0, "of": "set", "key": "mh3", "name": "Modern Horizons 3", "at": 1796000000, ...}
+```
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `format`, `format_minor` | number | 1, 0 | The [version](#versions): 1 and 0 now. |
+| `of` | `"set"`, `"cube"` or `"project"` | `"set"` | What was downloaded. |
+| `key` | text | `""` | The set's code, the cube's id on Cube Cobra (as its link has it), or the project's name. |
+| `name` | text | `""` | The set's or cube's name, or the project's. |
+| `at` | number | 0 | When it was downloaded, in seconds since 1970. |
+| `complete` | true/false | false | Every image came. False while it's downloading, and when it was stopped part way or an image failed. |
+| `tokens` | true/false | false | The tokens, emblems and the like its cards make came too. |
+| `list` | list of `{"count", "name", "set", "number", "id"}` | `[]`, *left out when* empty | A cube's list: how many of each card, its name, and its set, collector number and Scryfall id where Cube Cobra gave them (each *left out when* it didn't). |
+| `cards` | list of [cards](#downloaded-cards) | `[]` | Its cards, and the tokens they make. |
+
+### Downloaded cards
+
+What adding, searching and choosing printings need of each card, from Scryfall.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `id` | text | `""` | Scryfall's id for the printing. |
+| `oracle_id` | text | `""`, *left out when* empty | Scryfall's id for the card, the same in every printing. |
+| `name` | text | `""` | Its name; a double-faced card's is both faces', as `Front // Back`. |
+| `set`, `set_name`, `number` | text | `""` | Its set's code and name, and its collector number. |
+| `released` | text | `""`, *left out when* empty | When the printing came out, as `2024-06-14`. |
+| `type_line` | text | `""`, *left out when* empty | Its type line, for searching by type. |
+| `faces` | list of `{"name", "image"}` | `[]` | The faces that print, front first, each with the address of its PNG. |
+| `parts` | list of text | `[]`, *left out when* empty | The Scryfall ids of the tokens, emblems and the like it makes. |
+| `token` | true/false | false, *left out when* false | A token, emblem or the like, which searches leave out unless they ask for a type or set. |
+| `promo` | true/false | false, *left out when* false | A promo, a boxed drop, a reprint on The List or the like, which choosing the oldest or newest printing passes over. |
+| `special_frame` | true/false | false, *left out when* false | A showcase, borderless, extended-art, full-art or inverted frame, which *Regular frames only* passes over. |
+
 ## The tests
 
 `tests/fixtures` has files saved by each release with its own code:
@@ -490,11 +540,12 @@ Each job:
   copy, each made by the tagged release.
 - `0.3.0-dev`: the same while 0.3.0 was being made, before files had a minor version,
   with a design and a textured-foil project.
-- `0.3.0`: those files as this version saves them, format 2, and a cut history.
+- `0.3.0`: those files as this version saves them, format 2, a cut history and a cube
+  downloaded for offline use (`offline/`).
 
 `tests/file_format.rs` opens each one and checks what's in it, checks that it reads the
 same as before files had versions, saves it again and checks the older file is kept, and
 checks that this version saves the `0.3.0-dev` files exactly as `0.3.0` has them, and the
-cut history as it is. A change
+cut history and the downloaded cube as they are. A change
 that breaks that last test is a change to the format: describe it here, and give it a new
 version if an older version would misread it.

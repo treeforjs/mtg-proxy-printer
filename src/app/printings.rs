@@ -515,7 +515,7 @@ mod tests {
     #[test]
     fn late_answers_for_another_card_are_ignored() {
         let mut p = Picker { generation: 2, loading: true, ..Picker::default() };
-        let page = SearchPage { cards: Vec::new(), total: 7, next: None, warnings: Vec::new() };
+        let page = SearchPage { cards: Vec::new(), total: 7, ..SearchPage::default() };
         p.receive(1, page.clone(), false);
         assert!(p.loading && p.total == 0);
         p.receive(2, page, false);

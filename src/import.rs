@@ -355,7 +355,16 @@ pub fn fetch<H: Http>(link: &Link, client: &mut Client<H>, progress: &mut dyn Fn
         }
         Link::CubeCobra(id) => {
             progress("Downloading the Cube Cobra cube".into());
-            let (status, body) = client.get_raw(&format!("{CUBECOBRA_CUBES}{id}"), &[])?;
+            let (status, body) = match client.get_raw(&format!("{CUBECOBRA_CUBES}{id}"), &[]) {
+                Ok(got) => got,
+                // A cube downloaded for offline use, with no internet.
+                Err(e) if e.is_unreachable() => {
+                    let Some(cube) = client.offline_index().and_then(|i| i.cube(id)) else { return Err(e.into()) };
+                    progress("No internet: using the cube downloaded for offline use".into());
+                    return Ok(cube);
+                }
+                Err(e) => return Err(e.into()),
+            };
             match status {
                 200..=299 => {}
                 404 => return err("That Cube Cobra cube wasn't found. Check the link, and that the cube is public."),
@@ -441,6 +450,9 @@ pub struct Gathered {
     pub basics_skipped: u32,
     /// Copies left out as you own them.
     pub owned_skipped: u32,
+    /// Scryfall couldn't be reached, so the cards came from those downloaded for offline use,
+    /// and `missing` are those that aren't among them.
+    pub offline: bool,
 }
 
 /// A project entry for one downloaded face.
@@ -575,18 +587,31 @@ pub fn gather<H: Http>(
     }
     let total: usize = found.iter().map(|f| f.faces.len()).sum();
     let mut entries = Vec::new();
+    let mut missing: Vec<String> = missing.iter().filter_map(|i| lines.get(*i)).map(|l| l.name.clone()).collect();
+    let mut done = 0;
     for f in &found {
         let Some(line) = lines.get(f.line) else { continue };
+        let mut faces = Vec::new();
         for face in &f.faces {
             if cancelled() {
                 return err("Stopped finding cards.");
             }
-            progress(format!("Downloading {}", face.name), Some(0.2 + 0.8 * entries.len() as f32 / total.max(1) as f32));
-            entries.push(entry_for(face, client.image(face)?, line.count, !names_printing(line, face)));
+            progress(format!("Downloading {}", face.name), Some(0.2 + 0.8 * done as f32 / total.max(1) as f32));
+            done += 1;
+            match client.image(face) {
+                Ok(image) => faces.push(entry_for(face, image, line.count, !names_printing(line, face))),
+                // With no internet, a card whose download stopped before its image came is missing.
+                Err(_) if client.used_offline() => {
+                    missing.push(line.name.clone());
+                    faces.clear();
+                    break;
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
+        entries.extend(faces);
     }
-    let missing = missing.iter().filter_map(|i| lines.get(*i)).map(|l| l.name.clone()).collect();
-    Ok(Gathered { title, entries, missing, skipped, basics_skipped, owned_skipped })
+    Ok(Gathered { title, entries, missing, skipped, basics_skipped, owned_skipped, offline: client.used_offline() })
 }
 
 /// The tokens, emblems and the like that a project's cards make and it doesn't have yet, one

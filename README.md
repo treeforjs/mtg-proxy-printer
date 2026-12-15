@@ -427,6 +427,27 @@ part empty. A card in more than one is there once, with its copies added up, and
 new project takes the first one's layout. `magiccraft a.mtgproxy b.mtgproxy` opens
 several projects at once.
 
+**With no internet.** Download a set, a Cube Cobra cube or the cards in a project
+ahead of time, and you can add and print them where there's no internet. On the
+command line, `magiccraft offline mh3` downloads a set by its code, and a cube's link
+or a project file works the same way. It says how much it will take first, then
+downloads each card's Scryfall data and images, both faces, and the tokens the cards
+make (`--no-tokens` leaves those out); a set of 300 cards takes about 130 MB, or
+470 MB for a set from before late 2023, whose images are bigger. Run it again to bring
+a download up to date, or to finish one that stopped. `magiccraft offline` lists
+what's downloaded, and `--remove` takes one away, with its images unless another
+download has them too.
+
+When Scryfall can't be reached, the app uses what's downloaded: a pasted deck list or
+card list file, a Cube Cobra link to a cube you downloaded, **Add tokens**, choosing a
+printing, search, and card backs. It says so when it does. Cards that aren't
+downloaded are listed by name, to add once you're online. Search without the internet
+looks at names, sets (`e:mh3`) and types (`t:goblin`) only, and says which parts of
+the search it left out. A low-ink copy still needs the internet, for each card's
+rules text. Downloads are kept apart from the cache, so deleting the cache leaves
+them, and a project whose images went with the cache gets them back from the
+downloads when it opens.
+
 **Blurry images.** An image under 200 dpi at card size prints soft. The Cards panel
 says how many cards have one, and marks each with a warning and its dpi, so you can
 choose another printing or a bigger image. Scryfall's images have about 270 dpi; a
@@ -1703,6 +1724,13 @@ magiccraft collection [FILE] [--forget]
                                     Import your collection (a CSV export or a
                                     card list), show it, or forget it
 magiccraft add-tokens PROJECT       Add the tokens and emblems the cards make
+magiccraft offline [SET|CUBE_LINK|PROJECT] [--no-tokens] [--remove NAME]
+                                    Download a set (by its code, like mh3), a Cube
+                                    Cobra cube or a project's cards, with their images
+                                    and the tokens they make, to add and print them
+                                    with no internet. Again, it brings the download up
+                                    to date. Without one, list what's downloaded;
+                                    --remove takes one away
 magiccraft export-list PROJECT [OUT] [--format printings|names|cubecobra|csv]
                                     Write the cards as a list for a deck site, or
                                     print it when there's no OUT
@@ -1838,6 +1866,7 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | Settings | `~/.config/magiccraft/settings.json` |
 | Your collection | `~/.local/share/magiccraft/collection.json` |
 | Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |
+| Sets, cubes and cards downloaded for offline use | `~/.local/share/magiccraft/offline/` (kept when you delete the cache) |
 | Scans made in the app | `~/.local/share/magiccraft/scans/` |
 | Playtest card images | `~/.local/share/magiccraft/playtest/` |
 | Copies of projects with unsaved changes | `~/.local/share/magiccraft/recovery/` |

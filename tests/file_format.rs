@@ -3,7 +3,8 @@
 //! `tests/fixtures/<version>` has files each version saved with its own code: a project, its
 //! settings and, from 0.2.0, a collection and a copy kept in case of a crash. `0.3.0-dev` was
 //! saved while 0.3.0 was being made, before the format had its minor version, and `0.3.0` is the
-//! same files as this version saves them, and the cut history, new in 0.3.0.
+//! same files as this version saves them, and the cut history and a cube downloaded for offline
+//! use, both new in 0.3.0.
 //! docs/file-format.md describes them all.
 #![cfg(test)]
 
@@ -15,6 +16,7 @@ use magiccraft::design::guides::RulerGuide;
 use magiccraft::design::{Kind as ShapeKind, Op};
 use magiccraft::history::{Ended, History, JobKind};
 use magiccraft::layout::Orientation;
+use magiccraft::offline::{Download, Index, Of, Store};
 use magiccraft::pdf::{Flip, ProxyMark};
 use magiccraft::project::{Project, SheetMarks};
 use magiccraft::recovery::{self, Recovered};
@@ -318,6 +320,38 @@ fn the_cut_history_saved_by_0_3_0_opens() {
     h.save_to(&copy).unwrap();
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), text);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_cube_downloaded_by_0_3_0_opens() {
+    let path = fixtures("0.3.0").join("offline").join("cube-pauper-goblins.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let d = Download::from_text(&text).unwrap();
+    assert_eq!(
+        (d.of, d.key.as_str(), d.name.as_str(), d.at, d.complete, d.tokens),
+        (Of::Cube, "pauper-goblins", "Pauper Goblins", 1796000000, true, true)
+    );
+    assert_eq!(d.list.iter().map(|l| l.count).sum::<u32>(), 5);
+    assert_eq!(d.cards.len(), 5);
+    let delver = &d.cards[2];
+    assert_eq!(delver.faces().iter().map(|f| f.cache_name()).collect::<Vec<_>>(), ["isd-51-0.png", "isd-51-1.png"]);
+    assert_eq!(d.cards[1].parts, [d.cards[4].id.clone()]);
+    assert!(d.cards[4].token && d.cards[3].promo && d.cards[3].special_frame && !d.cards[0].promo);
+    assert_eq!(d.file_name(), "cube-pauper-goblins.json");
+    // What's in it is found by the cube's id, a card's name or either face's.
+    let index = Index::of(std::slice::from_ref(&d));
+    let cube = index.cube("pauper-goblins").unwrap();
+    assert_eq!((cube.title.as_deref(), cube.cards.len()), (Some("Pauper Goblins"), 4));
+    assert_eq!(index.printings("Insectile Aberration").unwrap().cards[0].printing(), "ISD 51");
+    assert_eq!(index.tokens_for(&[("m12".into(), "125".into())]).len(), 1);
+    // This version saves it as it is.
+    assert_eq!(d.to_text().unwrap(), text);
+    let dir = scratch("offline");
+    let store = Store::at(&dir);
+    let saved = store.save(&d).unwrap();
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), text);
+    assert_eq!(store.list().len(), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
 

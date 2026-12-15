@@ -92,7 +92,7 @@ Ticked off as each one is done:
 
 ### Cards
 
-- [ ] A whole set or cube downloaded ahead of time, to add and print its cards with
+- [x] A whole set or cube downloaded ahead of time, to add and print its cards with
       no internet
 
 ## 0.4.0: tried on real hardware

@@ -294,6 +294,9 @@ impl Project {
         }
         for c in &mut p.cards {
             c.image = crate::paths::follow_rename(&c.image);
+            if !c.image.is_file() {
+                crate::offline::restore(&c.image);
+            }
         }
         Ok(p)
     }
