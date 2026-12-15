@@ -33,6 +33,8 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Checks an update's download against the release's checksums.
 ring = "0.17"
+# Checks an update is signed with the release key, packaging/magiccraft-release.pub.
+minisign-verify = "0.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "gif", "tiff"] }
 jpeg-encoder = "0.6"
 pdf-writer = "0.14"

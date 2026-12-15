@@ -531,6 +531,18 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - **Keyboard shortcuts** lists every key, in groups: press F1, Ctrl+/ or Shift+?, find
   it in the command palette, or use its button on Home. The README has the same list.
 
+### Updates
+
+- **Signed releases.** Each download on the releases page, `SHA256SUMS` included, has
+  a signature beside it (the same name with `.minisig` on the end), made with the
+  project's release key, and the app checks it before it installs an update: an
+  update without its signature, one that doesn't match it, or one signed as another
+  version or file (an older release's, say) isn't saved or installed, and the app says
+  which. The checksum is still checked too. The README says how to check a download by
+  hand with `minisign`; the public key is in `packaging/magiccraft-release.pub`.
+  0.2.0 and older don't check signatures, so they update to this version by its
+  checksum only.
+
 ## 0.2.0 (2026-12-13)
 
 ### Cards

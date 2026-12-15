@@ -100,7 +100,7 @@ After the first runs on a Silhouette Cameo 5 and an Epson ET-2980, going through
 
 ## 0.5.0: publishing
 
-- [ ] Signed releases, checked by the in-app updater, so a download is known to come from
+- [x] Signed releases, checked by the in-app updater, so a download is known to come from
       this project and not only to have arrived whole.
 - [ ] On Flathub, built from source.
 - [ ] `magiccraft` and `magiccraft-bin` on the AUR, updated with each release.

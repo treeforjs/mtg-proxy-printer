@@ -2,9 +2,10 @@ name: Release
 
 # Push a tag like v0.1.0, or publish a release for one on GitHub's website, to build the
 # downloads and attach them to the release: the .deb and tarball, the Flatpak and the
-# magiccraft-bin pacman package, with one SHA256SUMS for all of them, which the app checks
-# its updates against. Run it by hand (Actions, Release, Run workflow) to build the
-# downloads without publishing.
+# magiccraft-bin pacman package, with one SHA256SUMS for all of them, and a minisign
+# signature (FILE.minisig) for each, SHA256SUMS included, made with the release key in the
+# MINISIGN_SECRET_KEY and MINISIGN_PASSWORD secrets. The app checks its updates against both.
+# Run it by hand (Actions, Release, Run workflow) to build the downloads without publishing.
 on:
   push:
     tags: ['v*']
@@ -130,12 +131,24 @@ jobs:
           pattern: magiccraft-${{ needs.release.outputs.version }}*
           merge-multiple: true
           path: dist
+      - name: List the checksums
+        run: cd dist && rm -f SHA256SUMS ./*.minisig && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - name: Install minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+      - name: Sign the downloads
+        # Each file, SHA256SUMS too, each signature checked with packaging/magiccraft-release.pub.
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+          VERSION: ${{ needs.release.outputs.version }}
+        run: packaging/sign.sh "$VERSION" dist
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.release.outputs.version }}
         run: |
-          (cd dist && rm -f SHA256SUMS && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
           packaging/release-notes.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             # Made on the website: attach the downloads, and the changelog's notes if it has none.

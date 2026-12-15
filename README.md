@@ -169,6 +169,25 @@ has these downloads for 64-bit PCs:
 
 `SHA256SUMS` lists each download's checksum: `sha256sum -c SHA256SUMS --ignore-missing`.
 
+**Checking a download.** From 0.3.0 on, each download has a signature beside it, the
+same name with `.minisig` on the end, made with the project's release key. A checksum
+only shows that a file arrived whole; the signature shows it comes from this project.
+To check one, install `minisign` (`sudo apt install minisign`, `sudo dnf install
+minisign` or `sudo pacman -S minisign`), download the file and its `.minisig` into the
+same folder, and run, there:
+
+```sh
+minisign -Vm magiccraft-0.3.0-x86_64-linux.tar.gz -P RWQLfFsxgK0s92uKPs/C3yG3nBMHD/paUERQ4fhMirVVe+VlpeaiSBcL
+```
+
+It says `Signature and comment signature verified`, then the trusted comment, which
+names the version and the file: `MagicCraft 0.3.0 magiccraft-0.3.0-x86_64-linux.tar.gz`.
+Anything else, or a comment naming another version or file, means it isn't the file
+that was released: don't install it. The key, ID `F72CAD80315B7C0B`, is also in
+`packaging/magiccraft-release.pub` (use `-p packaging/magiccraft-release.pub` in place
+of `-P` and the key). `SHA256SUMS` is signed too, so checking `SHA256SUMS.minisig` and
+then running `sha256sum -c` checks every download at once.
+
 ### 3. Or build it from source
 
 You need Rust 1.95 or newer ([rustup.rs](https://rustup.rs)) and a C compiler for the
@@ -211,8 +230,9 @@ from the release tarball, so nothing is compiled and `rust` isn't needed. Instal
 **New versions.** Each time the app starts, it looks at the releases page and says
 when a newer version is out. *Check for updates* (in the command palette, or Settings under New
 versions) looks now. It shows what's new, and nothing is downloaded until you click
-**Download and install**. Then it downloads the new version, checks it against the
-release's `SHA256SUMS`, and installs it the same way you installed this one:
+**Download and install**. Then it downloads the new version, checks its signature with
+the release key built into the app and its checksum against the release's `SHA256SUMS`,
+and installs it the same way you installed this one:
 
 | Installed with | The update |
 | --- | --- |
@@ -227,6 +247,13 @@ first). Without `pkexec` to ask for the password, the package is left in your
 Downloads folder with the command that installs it. On the command line,
 `magiccraft upgrade` does the same, asking before it downloads (`--yes` doesn't ask;
 `--check` only looks). Turn off the look at start in Settings, under New versions.
+
+An update without its signature, one that doesn't match it, or one signed as another
+version or file (an older release's, say) isn't saved or installed: the app says which,
+and leaves this copy as it is. MagicCraft 0.2.0 and older don't check signatures: they
+update to the first signed version (0.3.0, or whichever is out by then) by its checksum
+only, so check that download by hand (see **Checking a download** above) to be sure of
+it. Every update after that is checked.
 
 ## How to use it
 
@@ -1828,7 +1855,11 @@ release for a new tag on GitHub's website (leave its notes empty to get the
 changelog's). The Release workflow tests the app, builds the `.deb` and the tarball (`packaging/bundle.sh`,
 which you can run yourself with [cargo-deb](https://github.com/kornelski/cargo-deb)
 installed), installs both to try them, and publishes them with the changelog's
-section as the release notes. Run the workflow by hand to build the downloads without
+section as the release notes. Before it publishes, `packaging/sign.sh` signs each
+download with the release key from the repository's `MINISIGN_SECRET_KEY` and
+`MINISIGN_PASSWORD` secrets and checks each signature with
+`packaging/magiccraft-release.pub`; without the secrets, or with a key that doesn't
+match, nothing is published. Run the workflow by hand to build the downloads without
 publishing.
 
 The app is written to never crash: `unwrap`, `expect`, `panic!` and unchecked
