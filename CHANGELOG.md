@@ -76,6 +76,15 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   middle, all the way round or along an arc, each copy turned to face outward or
   keeping its turn. The copies show in pink on the mat until they're made, as shapes
   grouped with the selection, in one step to undo.
+- **Export the design**, from the rail or the command palette, as an SVG, DXF, PDF
+  or PNG, the whole of it or only the selection. An SVG has each shape as a path in
+  its colour at its real size, cut shapes as outlines, folds dashed, pen lines thin,
+  printed shapes filled, text as outlines and pictures inside it; a DXF has the
+  outlines as lines in millimetres, on a layer for each colour; a PDF is a page the
+  size of the material with the design as it looks; a PNG is a picture of it at the
+  resolution you choose, on a clear background. SVG and DXF files import back at the
+  same size. On the command line: `export DESIGN.mcdesign OUT.svg|.dxf|.pdf|.png
+  [--dpi N]`.
 - **Cut the design** from its Cut step. The mat shows each cut in the order it's
   made, numbered, with the moves between them dashed. Cuts inside a shape go before
   the shape itself, so a piece never comes loose before its holes are cut; then the

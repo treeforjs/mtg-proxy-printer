@@ -1968,6 +1968,7 @@ impl App {
         match purpose {
             DialogPurpose::OpenProject => self.open_project(&first),
             DialogPurpose::PatternPicture { doc } => self.set_pattern_picture(doc, first, now),
+            DialogPurpose::ExportDesign { doc, how } => self.export_design_to(ctx, doc, first, how),
             DialogPurpose::ImportOutlines { doc } => {
                 for p in &paths {
                     self.import_outlines(doc, p, now);

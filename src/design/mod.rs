@@ -5,6 +5,7 @@
 pub mod boolean;
 pub mod contour;
 pub mod cut;
+pub mod export;
 pub mod figure;
 pub mod flatten;
 pub mod geom;

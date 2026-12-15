@@ -30,6 +30,7 @@ pub enum DialogPurpose {
     OpenScan(super::measure::ScanOf),
     ImportOutlines { doc: u64 },
     PatternPicture { doc: u64 },
+    ExportDesign { doc: u64, how: crate::design::export::Export },
 }
 
 #[derive(Debug)]

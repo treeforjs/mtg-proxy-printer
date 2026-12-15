@@ -816,6 +816,20 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   wreath or a border. The copies show in pink on the mat while the section is open;
   **Make the copies** adds them as shapes, grouped with the selection, in one step
   to undo. Several shapes, or a group, repeat as one.
+- **Export the design** to use it in another program, with the export button on the
+  rail (or **Export the design…** in the command palette). Choose the whole design
+  or only the selection, and the kind of file, or type the file's name with the
+  extension you want. **SVG**: each shape a path in its colour, at its real size on
+  a page the size of the material, named as it is in the design; cut shapes are
+  outlines, folds dashed, pen lines thin, and printed shapes filled; text goes as
+  its outlines, and pictures go in as they are. **DXF**: the outlines as lines, in
+  millimetres, on a layer for each colour (pictures have no lines, so they're left
+  out). **PDF**: a page the size of the material with the design on it as it looks
+  on the mat. **PNG**: a picture the size of the material at the resolution you
+  choose (300 dpi unless you change it), on a clear background. An SVG or DXF
+  imports back into MagicCraft at the same size, an SVG in the same place.
+  Patterns over printed shapes are only in the PNG. On the command line:
+  `export DESIGN.mcdesign OUT.svg`.
 - **Layers** lists every shape, the topmost first, with groups together. Hide a
   shape to leave it out, or lock it to keep it where it is. Attached shapes (see
   below) have a link beside them.
@@ -1089,6 +1103,13 @@ magiccraft print PROJECT [--backs] [--sheets N|N-M]
                                     backs, after turning the printed sheets over.
                                     --sheets 9-15 prints sheets 9 to 15 only
 magiccraft print DESIGN.mcdesign    Print a design's printed shapes, to cut out after
+magiccraft export DESIGN.mcdesign OUT.svg|.dxf|.pdf|.png [--dpi N]
+                                    Export a design for other programs, as the
+                                    extension says: an SVG of its shapes in their
+                                    colours, a DXF of its outlines with a layer for
+                                    each colour, a PDF page or a PNG picture the
+                                    size of its material. --dpi sets the PNG's
+                                    pixels to the inch (300 unless it says)
 magiccraft color-test PROJECT OUT.pdf [--card N]
                                     Write a colour test sheet of card N
 magiccraft papers [NAME] [--type [TYPE]]

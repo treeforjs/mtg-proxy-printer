@@ -76,6 +76,10 @@ pub const COMMANDS: &[Command] = &[
     with_key(cmd("file.save", "Save", "File", Some("save")), Modifiers::COMMAND, Key::S),
     with_key(cmd("file.save_as", "Save as", "File", None), CMD_SHIFT, Key::S),
     with_key(kw(cmd("file.export", "Save sheets as PDF", "File", Some("file-down")), "export pdf"), CMD_SHIFT, Key::E),
+    kw(
+        cmd("file.export_design", "Export the design…", "File", Some("file-output")),
+        "save svg dxf pdf png picture vector inkscape illustrator cricut design space laser cad",
+    ),
     with_key(cmd("file.close", "Close project", "File", Some("x")), Modifiers::COMMAND, Key::W),
     cmd("app.home", "Home", "View", Some("house")),
     kw(cmd("cards.import_collection", "Import your collection", "Cards", Some("folder-open")), "own owned have manabox moxfield deckbox csv skip"),

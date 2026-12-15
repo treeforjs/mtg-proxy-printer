@@ -693,6 +693,43 @@ pub fn design_pdf(
     doc.finish()
 }
 
+/// A picture with see-through parts: its colours, and how solid each pixel is (one byte a
+/// pixel), each squeezed with zlib.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClearImage {
+    pub rgb: FlatImage,
+    pub alpha: FlatImage,
+}
+
+/// One page `width` × `height` mm of drawing: `content`, drawn in points from the page's
+/// bottom-left corner, showing the pictures by the names Im0, Im1 and so on.
+pub fn drawing_pdf(title: &str, (width, height): (f64, f64), content: Content, pictures: &[ClearImage]) -> Vec<u8> {
+    let mut doc = Doc::new(title);
+    let mut used: Vec<(String, Ref)> = Vec::new();
+    for (i, p) in pictures.iter().enumerate() {
+        let mask = doc.alloc();
+        let mut x = doc.pdf.image_xobject(mask, &p.alpha.zlib);
+        x.filter(Filter::FlateDecode);
+        x.width(i32::try_from(p.alpha.width).unwrap_or(i32::MAX));
+        x.height(i32::try_from(p.alpha.height).unwrap_or(i32::MAX));
+        x.color_space().device_gray();
+        x.bits_per_component(8);
+        x.finish();
+        let id = doc.alloc();
+        let mut x = doc.pdf.image_xobject(id, &p.rgb.zlib);
+        x.filter(Filter::FlateDecode);
+        x.width(i32::try_from(p.rgb.width).unwrap_or(i32::MAX));
+        x.height(i32::try_from(p.rgb.height).unwrap_or(i32::MAX));
+        x.color_space().device_rgb();
+        x.bits_per_component(8);
+        x.s_mask(mask);
+        x.finish();
+        used.push((format!("Im{i}"), id));
+    }
+    doc.page(width, height, Canvas { c: content, page_h: height }, &used);
+    doc.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

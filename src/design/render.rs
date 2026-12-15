@@ -73,7 +73,7 @@ fn paint(colour: [u8; 3]) -> Paint<'static> {
 
 /// A fold is drawn a darker shade of its colour (a lighter one when the colour is dark), so it
 /// shows over the piece it folds, which is usually the same colour.
-fn fold_colour(c: [u8; 3]) -> [u8; 3] {
+pub fn fold_colour(c: [u8; 3]) -> [u8; 3] {
     let luma = 0.299 * f64::from(c[0]) + 0.587 * f64::from(c[1]) + 0.114 * f64::from(c[2]);
     c.map(|v| {
         let v = f64::from(v);

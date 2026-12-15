@@ -523,7 +523,7 @@ fn de_boor(ctrl: &[Point], w: &[f64], knots: &[f64], p: usize, t: f64) -> Option
 
 /// The AutoCAD colour index as one of the design's colours, for the first few; the rest
 /// take the usual colours in turn.
-fn aci_colour(aci: i32) -> [u8; 3] {
+pub(super) fn aci_colour(aci: i32) -> [u8; 3] {
     match aci {
         1 => [0xE0, 0x5A, 0x47],
         2 => [0xE8, 0xA3, 0x17],

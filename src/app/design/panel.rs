@@ -85,6 +85,7 @@ impl App {
         let units = design.map_or(0, |d| d.units(sel).len());
         Some(match id {
             "file.new_design" | "design.import" | "design.shapes" | "design.templates" => true,
+            "file.export_design" => super::export::can_export(doc),
             "edit.delete" if doc.is_none() => return None,
             "edit.delete" => !sel.is_empty(),
             "edit.select_all" => design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked)),
@@ -189,7 +190,7 @@ impl App {
         if self.run_geometry(ctx, id) {
             return true;
         }
-        if self.run_repeat(ctx, id) {
+        if self.run_repeat(ctx, id) || self.run_export(ctx, id) {
             return true;
         }
         let Some(d) = self.doc_mut() else { return false };

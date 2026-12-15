@@ -1,6 +1,7 @@
 //! The design canvas: the mat and its shapes, with a rail of shapes to add, rulers along the
 //! top and left, and selecting, moving, sizing and turning shapes with the mouse.
 
+mod export;
 mod geometry;
 mod layout;
 mod library;
@@ -957,6 +958,9 @@ fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, commands: &mut Commands) {
             }
             if craft_ui::icon_button(ui, "file-up", &Tip::new("Import an SVG, DXF or picture"), false).clicked() {
                 commands.push("design.import".into());
+            }
+            if craft_ui::icon_button(ui, "file-output", &Tip::new("Export the design as SVG, DXF, PDF or PNG"), false).clicked() {
+                commands.push("file.export_design".into());
             }
             ui.add_space(space::MD);
             if craft_ui::icon_button(ui, "zoom-in", &Tip::new("Zoom in"), false).clicked() {

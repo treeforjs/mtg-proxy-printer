@@ -36,7 +36,7 @@ Ticked off as each one is done:
       join outlines
 - [ ] Pen and freehand tools, to draw lines and curves straight on the canvas
 - [x] Repeats: copies of a shape in a grid or round a circle
-- [ ] Export a design as SVG, DXF, PDF or PNG
+- [x] Export a design as SVG, DXF, PDF or PNG
 - [ ] A deck box sized for the deck in a project and the sleeves it's in
 - [ ] Card dividers with tabs, by set or colour, printed and cut
 - [ ] Counters and tokens to punch out: +1/+1, poison, life and the like

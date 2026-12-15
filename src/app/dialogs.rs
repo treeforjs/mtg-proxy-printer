@@ -256,6 +256,7 @@ impl App {
     pub(super) fn dialogs(&mut self, ctx: &egui::Context, t: &Tokens) {
         self.add_cards_dialog(ctx, t);
         self.export_dialog(ctx, t);
+        self.export_design_dialog(ctx, t);
         self.combine_dialog(ctx, t);
         self.deck_changes_dialog(ctx, t);
         self.make_card_dialog(ctx, t);

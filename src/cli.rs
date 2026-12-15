@@ -65,6 +65,13 @@ Usage:
                                       backs, after turning the printed sheets over.
                                       --sheets 9-15 prints sheets 9 to 15 only
   magiccraft print DESIGN.mcdesign    Print a design's printed shapes, to cut out after
+  magiccraft export DESIGN.mcdesign OUT.svg|.dxf|.pdf|.png [--dpi N]
+                                      Export a design for other programs, as the
+                                      extension says: an SVG of its shapes in their
+                                      colours, a DXF of its outlines with a layer for
+                                      each colour, a PDF page or a PNG picture the size
+                                      of its material. --dpi sets the PNG's pixels to
+                                      the inch (300 unless it says)
   magiccraft color-test PROJECT OUT.pdf [--card N]
                                       Write one sheet of a card at different
                                       brightness and saturation, to pick a colour
@@ -159,6 +166,7 @@ pub fn is_command(args: &[String]) -> bool {
                 | "make-card"
                 | "low-ink"
                 | "export-list"
+                | "export"
                 | "pdf"
                 | "print"
                 | "color-test"
@@ -326,6 +334,11 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 None => Settings::load().list_format,
             };
             export_list(&p, format, out.as_deref())
+        }
+        "export" => {
+            let a = Args::parse(&rest, &["--dpi"]);
+            a.unknown_flags(&[])?;
+            export_design(Path::new(a.arg(0, "the design")?), Path::new(a.arg(1, "the file to write")?), a.value("--dpi"))
         }
         "pdf" => {
             let a = Args::parse(&rest, &["--sheet", "--sheets"]);
@@ -1191,6 +1204,30 @@ fn design_pdf(p: &Project, title: &str, out: &Path) -> Result<&'static str, Stri
     Ok(page.paper.cups_media)
 }
 
+/// Export a design as an SVG, DXF, PDF or PNG, by the extension of the file written. `dpi`
+/// is a PNG's resolution.
+fn export_design(path: &Path, out: &Path, dpi: Option<&str>) -> Result<(), String> {
+    use crate::design::export::{self, DEFAULT_DPI, DPI_RANGE, Format};
+    let format = Format::of(out).ok_or_else(|| format!("Export to a file ending in .svg, .dxf, .pdf or .png, not {}.", out.display()))?;
+    let dpi = match dpi {
+        Some(v) => v.parse::<u32>().ok().filter(|d| DPI_RANGE.contains(d)).ok_or_else(|| {
+            format!("--dpi takes a number of pixels to the inch from {} to {}, like --dpi 300.", DPI_RANGE.start(), DPI_RANGE.end())
+        })?,
+        None => DEFAULT_DPI,
+    };
+    let p = Project::load(path).map_err(|e| e.to_string())?;
+    let design = p.design.as_ref().ok_or_else(|| format!("{} is a card project. Only a design can be exported.", path.display()))?;
+    let out = export::write(design, None, out, format, dpi)?;
+    match format {
+        Format::Png => {
+            let (w, h) = export::png_size(design, dpi);
+            println!("Wrote {} ({w} × {h} pixels at {dpi} dpi).", out.display());
+        }
+        _ => println!("Wrote {}.", out.display()),
+    }
+    Ok(())
+}
+
 /// Print a design's page, to cut out afterwards.
 fn print_design(p: &Project, title: &str) -> Result<(), String> {
     let settings = Settings::load();
@@ -1795,6 +1832,34 @@ mod tests {
         assert!(use_material(&mut settings, Some("cheese"), None).is_err());
         assert_eq!(run(&s(&["test-cut", "--material", "felt", "--dry-run"])), 0);
         assert_eq!(run(&s(&["test-cut", "--material", "cheese", "--dry-run"])), 1);
+    }
+
+    #[test]
+    fn a_design_exports_from_the_command_line() {
+        let dir = std::env::temp_dir().join(format!("cli-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Project::new_design();
+        if let Some(d) = &mut p.design {
+            d.material = crate::design::Material { w: 101.6, h: 152.4 };
+            d.add(crate::design::Shape::new(crate::design::Basic::Heart.kind(), (50.0, 60.0)));
+        }
+        let file = dir.join("heart.mcdesign");
+        p.save(&file).unwrap();
+        let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+        let design = file.to_str().unwrap();
+        for out in ["heart.svg", "heart.dxf", "heart.pdf"] {
+            assert_eq!(run(&s(&["export", design, &path(out)])), 0, "{out}");
+        }
+        assert!(std::fs::read_to_string(dir.join("heart.svg")).unwrap().contains(r#"width="101.6mm" height="152.4mm""#));
+        assert!(std::fs::read_to_string(dir.join("heart.dxf")).unwrap().contains("POLYLINE"));
+        assert!(std::fs::read(dir.join("heart.pdf")).unwrap().starts_with(b"%PDF"));
+        assert_eq!(run(&s(&["export", design, &path("heart.png"), "--dpi", "100"])), 0);
+        let png = image::open(dir.join("heart.png")).unwrap();
+        assert_eq!((png.width(), png.height()), (400, 600), "4 × 6 inches at 100 dpi");
+        assert_eq!(run(&s(&["export", design, &path("heart.txt")])), 1, "not a format it knows");
+        assert_eq!(run(&s(&["export", design, &path("heart.png"), "--dpi", "lots"])), 1);
+        assert_eq!(run(&s(&["export", design])), 1, "nowhere to write it");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
