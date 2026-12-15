@@ -417,6 +417,10 @@ fn design_project(dir: &Path) {
     let settings = crate::cutter::gpgl::CutSettings::default();
     time("cut job", 3, || crate::design::cut::job(&design, &settings).map(|s| s.len()).unwrap_or(0));
     time("a mat for each colour, laid out", 3, || crate::design::mats::layout(&design).len());
+    // Once a piece is moved by hand, the layout is kept with the design, and the next one
+    // starts from it.
+    let kept = Design { mats: crate::design::mats::layout(&design), ..design.clone() };
+    time("a mat for each colour, laid out again from the last", 3, || crate::design::mats::layout(&kept).len());
 }
 
 #[test]

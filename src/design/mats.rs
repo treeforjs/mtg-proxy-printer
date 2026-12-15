@@ -8,6 +8,8 @@
 //!
 //! [`pack`] is the one place pieces are arranged, so better nesting can take its place.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::{Deserialize, Serialize};
 
 use super::geom::{self, Bounds, Point, Poly};
@@ -107,6 +109,13 @@ fn crowds(a: &Bounds, b: &Bounds, gap: f64) -> bool {
     a.x0 < b.x1 + g && b.x0 < a.x1 + g && a.y0 < b.y1 + g && b.y0 < a.y1 + g
 }
 
+/// Whether a box from `y0` down to `y1` comes closer than `gap` to `b` up or down: what
+/// [`crowds`] asks of the tops and bottoms.
+fn crowds_down(y0: f64, y1: f64, b: &Bounds, gap: f64) -> bool {
+    let g = gap - 1e-6;
+    y0 < b.y1 + g && b.y0 < y1 + g
+}
+
 /// Where to put each item on the material `area`, around what's already `taken`: how far to
 /// move each one (its outlines as they are now), or None for one that doesn't fit. Items
 /// stay `gap` from each other and from the material's edges.
@@ -122,6 +131,7 @@ pub fn pack(area: Bounds, taken: &[Vec<Poly>], items: &[Vec<Poly>], gap: f64) ->
     let height = |i: &usize| item_boxes.get(*i).copied().flatten().map_or(0.0, |b| b.h());
     order.sort_by(|a, b| height(b).total_cmp(&height(a)).then(a.cmp(b)));
     let mut out = vec![None; items.len()];
+    let room = inner.expand(1e-6);
     for i in order {
         let Some(b) = item_boxes.get(i).copied().flatten() else { continue };
         let mut xs: Vec<f64> = std::iter::once(inner.x0).chain(boxes.iter().map(|o| o.x1 + gap)).collect();
@@ -130,10 +140,27 @@ pub fn pack(area: Bounds, taken: &[Vec<Poly>], items: &[Vec<Poly>], gap: f64) ->
             v.sort_by(f64::total_cmp);
             v.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
         }
-        let spot = ys.iter().flat_map(|&y| xs.iter().map(move |&x| (x, y))).find(|&(x, y)| {
-            let at = Bounds::new(x, y, x + b.w(), y + b.h());
-            inner.expand(1e-6).contains_bounds(&at) && !boxes.iter().any(|o| crowds(&at, o, gap))
-        });
+        let (w, h) = (b.w(), b.h());
+        // The first place it fits, along each row from the top. Only the boxes level with a
+        // row can crowd a place in it, and past where the material ends nothing fits, along
+        // the row or further down: a mat of many small pieces is quick to fill.
+        let mut spot = None;
+        'rows: for &y in &ys {
+            if y + h > room.y1 {
+                break;
+            }
+            let level: Vec<&Bounds> = boxes.iter().filter(|o| crowds_down(y, y + h, o, gap)).collect();
+            for &x in &xs {
+                if x + w > room.x1 {
+                    break;
+                }
+                let at = Bounds::new(x, y, x + w, y + h);
+                if room.contains_bounds(&at) && !level.iter().any(|o| crowds(&at, o, gap)) {
+                    spot = Some((x, y));
+                    break 'rows;
+                }
+            }
+        }
         if let Some((x, y)) = spot {
             boxes.push(Bounds::new(x, y, x + b.w(), y + b.h()));
             if let Some(slot) = out.get_mut(i) {
@@ -166,6 +193,45 @@ fn placed_bounds(design: &Design, p: &Placed) -> Option<Bounds> {
     Some(Bounds::new(p.x, p.y, p.x + b.w(), p.y + b.h()))
 }
 
+/// Where the design's shapes were placed on its mats, by shape, to find a piece's placement
+/// by its shapes without looking through every placement for each piece.
+struct Placements {
+    /// The mat and placement of each shape, once for each time it's there.
+    of_shape: HashMap<u64, Vec<(usize, usize)>>,
+}
+
+impl Placements {
+    fn of(design: &Design) -> Self {
+        let mut of_shape: HashMap<u64, Vec<(usize, usize)>> = HashMap::new();
+        for (m, plan) in design.mats.iter().enumerate() {
+            for (i, p) in plan.pieces.iter().enumerate() {
+                for &s in &p.shapes {
+                    of_shape.entry(s).or_default().push((m, i));
+                }
+            }
+        }
+        Self { of_shape }
+    }
+
+    /// The placement `piece` was given, of those not `claimed`: the one of its colour sharing
+    /// the most of its shapes, the first of them when several share as many. With it, its mat,
+    /// its number on the mat and how many shapes it shares.
+    fn best<'a>(&self, design: &'a Design, piece: &Piece, claimed: &HashSet<(usize, usize)>) -> Option<(usize, usize, &'a Placed, usize)> {
+        let mut shared: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut seen = HashSet::new();
+        for s in piece.shapes.iter().filter(|s| seen.insert(**s)) {
+            for &at in self.of_shape.get(s).into_iter().flatten() {
+                *shared.entry(at).or_default() += 1;
+            }
+        }
+        shared
+            .into_iter()
+            .filter(|(at, _)| !claimed.contains(at))
+            .filter_map(|((m, i), n)| design.mats.get(m)?.pieces.get(i).filter(|p| p.colour == piece.colour).map(|p| (m, i, p, n)))
+            .max_by(|a, b| a.3.cmp(&b.3).then((b.0, b.1).cmp(&(a.0, a.1))))
+    }
+}
+
 /// The mats to cut the design on: as they were laid out by hand, if they were, with anything
 /// new or changed since put where there's room on a mat of its colour (or on a mat of its
 /// own). Attached pieces go where they are on the canvas, first, and the others around
@@ -178,20 +244,12 @@ pub fn layout(design: &Design) -> Vec<MatPlan> {
     let (dx, dy) = if lined_up { super::layering::shift(design).unwrap_or_default() } else { (0.0, 0.0) };
     let mut mats: Vec<MatPlan> = design.mats.iter().map(|m| MatPlan { pieces: Vec::new(), ..m.clone() }).collect();
     let mut boxes: Vec<Vec<Bounds>> = vec![Vec::new(); mats.len()];
-    let mut claimed: Vec<(usize, usize)> = Vec::new();
+    let placements = Placements::of(design);
+    let mut claimed: HashSet<(usize, usize)> = HashSet::new();
     let mut left: Vec<&Piece> = Vec::new();
     let (fixed, loose): (Vec<&Piece>, Vec<&Piece>) = all.iter().partition(|p| p.attached || lined_up);
     for piece in fixed.into_iter().chain(loose) {
-        // The placement it was given: the one sharing the most of its shapes.
-        let best = design
-            .mats
-            .iter()
-            .enumerate()
-            .flat_map(|(m, plan)| plan.pieces.iter().enumerate().map(move |(i, p)| (m, i, p)))
-            .filter(|(m, i, p)| !claimed.contains(&(*m, *i)) && p.colour == piece.colour)
-            .map(|(m, i, p)| (m, i, p, p.shapes.iter().filter(|s| piece.shapes.contains(s)).count()))
-            .filter(|(.., shared)| *shared > 0)
-            .fold(None::<(usize, usize, &Placed, usize)>, |best, c| if best.is_some_and(|b| b.3 >= c.3) { best } else { Some(c) });
+        let best = placements.best(design, piece, &claimed);
         if piece.attached || lined_up {
             // Where it is on the canvas (or in the design, moved with the marks): on the mat
             // it was put on, if it's clear of the others there, or else on the first of its
@@ -226,7 +284,7 @@ pub fn layout(design: &Design) -> Vec<MatPlan> {
         });
         match kept {
             Some((m, i, p, at)) => {
-                claimed.push((m, i));
+                claimed.insert((m, i));
                 if let (Some(plan), Some(b)) = (mats.get_mut(m), boxes.get_mut(m)) {
                     plan.pieces.push(Placed { shapes: piece.shapes.clone(), x: p.x, y: p.y, colour: piece.colour });
                     b.push(at);
@@ -721,6 +779,130 @@ mod tests {
         assert_eq!(spots[0], Some((45.0, -5.0)), "beside what's there");
         assert_eq!(spots[1], Some((5.0, 55.0)), "the wide one below it");
         assert_eq!(spots[2], None, "too wide for the material");
+    }
+
+    /// Numbers that look random, the same every run.
+    fn numbers(seed: u64) -> impl FnMut(u64) -> u64 {
+        let mut x = seed;
+        move |below| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (x >> 33) % below.max(1)
+        }
+    }
+
+    #[test]
+    fn packing_many_pieces_finds_the_places_trying_each_one_would() {
+        // Each place along each row, against every box, as it was first written.
+        let one_by_one = |area: Bounds, taken: &[Vec<Poly>], items: &[Vec<Poly>], gap: f64| {
+            let inner = Bounds::new(area.x0 + gap, area.y0 + gap, area.x1 - gap, area.y1 - gap);
+            let mut boxes: Vec<Bounds> = taken.iter().filter_map(|t| Bounds::of_polys(t)).collect();
+            let item_boxes: Vec<Option<Bounds>> = items.iter().map(|i| Bounds::of_polys(i)).collect();
+            let mut order: Vec<usize> = (0..items.len()).collect();
+            let height = |i: &usize| item_boxes[*i].map_or(0.0, |b| b.h());
+            order.sort_by(|a, b| height(b).total_cmp(&height(a)).then(a.cmp(b)));
+            let mut out = vec![None; items.len()];
+            for i in order {
+                let Some(b) = item_boxes[i] else { continue };
+                let mut xs: Vec<f64> = std::iter::once(inner.x0).chain(boxes.iter().map(|o| o.x1 + gap)).collect();
+                let mut ys: Vec<f64> = std::iter::once(inner.y0).chain(boxes.iter().map(|o| o.y1 + gap)).collect();
+                for v in [&mut xs, &mut ys] {
+                    v.sort_by(f64::total_cmp);
+                    v.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+                }
+                let spot = ys.iter().flat_map(|&y| xs.iter().map(move |&x| (x, y))).find(|&(x, y)| {
+                    let at = Bounds::new(x, y, x + b.w(), y + b.h());
+                    inner.expand(1e-6).contains_bounds(&at) && !boxes.iter().any(|o| crowds(&at, o, gap))
+                });
+                if let Some((x, y)) = spot {
+                    boxes.push(Bounds::new(x, y, x + b.w(), y + b.h()));
+                    out[i] = Some((x - b.x0, y - b.y0));
+                }
+            }
+            out
+        };
+        let sq = |x: f64, y: f64, w: f64, h: f64| vec![Poly::closed(vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)])];
+        let (mut placed, mut left_out) = (0, 0);
+        for seed in 0..6 {
+            let mut n = numbers(seed);
+            let area = Bounds::new(0.0, 0.0, 100.0 + n(200) as f64, 100.0 + n(300) as f64);
+            let taken: Vec<Vec<Poly>> = (0..n(6)).map(|_| sq(n(200) as f64, n(300) as f64, 5.0 + n(60) as f64, 5.0 + n(60) as f64)).collect();
+            // Sizes in whole and half millimetres, so many come out level with each other.
+            let items: Vec<Vec<Poly>> =
+                (0..90).map(|_| sq(n(100) as f64, n(100) as f64, 2.0 + n(60) as f64 / 2.0, 2.0 + n(60) as f64 / 2.0)).collect();
+            for gap in [0.0, GAP_MM, 2.5] {
+                let spots = pack(area, &taken, &items, gap);
+                assert_eq!(spots, one_by_one(area, &taken, &items, gap), "seed {seed}, gap {gap}");
+                placed += spots.iter().filter(|s| s.is_some()).count();
+                left_out += spots.iter().filter(|s| s.is_none()).count();
+            }
+        }
+        assert!(placed > 1000 && left_out > 100, "{placed} placed, {left_out} left out");
+    }
+
+    #[test]
+    fn a_piece_finds_its_placement_by_its_shapes() {
+        // Every placement looked through for each piece, as it was first written.
+        let one_by_one = |design: &Design, piece: &Piece, claimed: &HashSet<(usize, usize)>| {
+            design
+                .mats
+                .iter()
+                .enumerate()
+                .flat_map(|(m, plan)| plan.pieces.iter().enumerate().map(move |(i, p)| (m, i, p)))
+                .filter(|(m, i, p)| !claimed.contains(&(*m, *i)) && p.colour == piece.colour)
+                .map(|(m, i, p)| (m, i, p, p.shapes.iter().filter(|s| piece.shapes.contains(s)).count()))
+                .filter(|(.., shared)| *shared > 0)
+                .fold(None::<(usize, usize, &Placed, usize)>, |best, c| if best.is_some_and(|b| b.3 >= c.3) { best } else { Some(c) })
+                .map(|(m, i, _, n)| (m, i, n))
+        };
+        for seed in 0..20 {
+            let mut n = numbers(seed);
+            // Placements of shapes 1 to 40 in two colours, some shapes in more than one, and
+            // some twice in one, as a file edited by hand might have them.
+            let colours = [RED, BLUE];
+            let mats = (0..1 + n(4))
+                .map(|_| MatPlan {
+                    colour: colours[n(2) as usize],
+                    material: None,
+                    pieces: (0..n(8))
+                        .map(|_| Placed { shapes: (0..1 + n(5)).map(|_| 1 + n(40)).collect(), x: 0.0, y: 0.0, colour: colours[n(2) as usize] })
+                        .collect(),
+                })
+                .collect();
+            let d = Design { mats, ..Design::default() };
+            let placements = Placements::of(&d);
+            for _ in 0..30 {
+                let piece = Piece {
+                    shapes: (0..1 + n(6)).map(|_| 1 + n(40)).collect(),
+                    colour: colours[n(2) as usize],
+                    bounds: Bounds::new(0.0, 0.0, 1.0, 1.0),
+                    attached: false,
+                };
+                let claimed: HashSet<(usize, usize)> = (0..n(4)).map(|_| (n(5) as usize, n(8) as usize)).collect();
+                let found = placements.best(&d, &piece, &claimed).map(|(m, i, _, n)| (m, i, n));
+                assert_eq!(found, one_by_one(&d, &piece, &claimed), "seed {seed}: {piece:?} with {claimed:?} claimed");
+            }
+        }
+    }
+
+    #[test]
+    fn a_busy_design_laid_out_again_stays_where_it_was() {
+        let mut d = Design { material: Material { w: 304.8, h: 304.8 }, ..Design::default() };
+        let mut n = numbers(7);
+        for i in 0..400 {
+            let (x, y) = (5.0 + n(290) as f64, 5.0 + n(290) as f64);
+            let colour = [RED, BLUE, GREEN][i % 3];
+            if i % 2 == 0 {
+                square(&mut d, x, y, 3.0 + n(8) as f64, colour)
+            } else {
+                circle(&mut d, x, y, 3.0 + n(8) as f64, colour)
+            };
+        }
+        let first = layout(&d);
+        tidy(&d, &first);
+        assert!(first.len() >= 3, "{} mats", first.len());
+        // Kept with the design, the next layout starts from it, and nothing moves.
+        let kept = Design { mats: first.clone(), ..d.clone() };
+        assert_eq!(layout(&kept), first);
     }
 
     #[test]

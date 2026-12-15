@@ -447,6 +447,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   colour and what the panel says about the job are worked out once after each change,
   not on every frame. A design of 2,000 shapes draws its Cut step in 8 ms rather than
   620.
+- **A mat for each colour** is laid out four times as quickly, and once pieces have been
+  moved by hand, the next layout, which starts from theirs, takes 8 ms for 2,000 shapes
+  rather than 650.
 
 ### Cards
 
