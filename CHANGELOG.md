@@ -75,6 +75,14 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   colour or its shape, with detail, smoothing and outer edge only, previewed in pink
   on the mat before the outline is made. Pictures print rather than cut; the Cut
   step shows them dashed.
+- **Scan a drawing** on the printer's scanner (the scan button on the rail, or **Scan
+  a drawing…** in the command palette) and it's traced into the design at its true
+  size, worked out from the scan's pixels to the inch: a circle drawn 3 cm across cuts
+  3 cm across. Scan at 150, 300 or 600 dpi; the glass round the drawing is cropped off,
+  and the trace shows in pink over the scan as you choose how dark a line has to be
+  (against the paper, so grey paper doesn't matter), every part or only the outside,
+  the size of specks to leave out, and the smoothing. The scan can come too, as a
+  picture to print and then cut round. **Open a scan…** takes one made another way.
 - **Layers of vinyl, a colour each**, from a picture: its colours flattened to 2 to
   8, the background left out, the same every time, each traced into a layer of its
   own for a layered decal. Leave colours out, merge them or change their order (the

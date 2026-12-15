@@ -103,7 +103,7 @@ impl App {
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
         let units = design.map_or(0, |d| d.units(sel).len());
         Some(match id {
-            "file.new_design" | "design.import" | "design.shapes" | "design.templates" => true,
+            "file.new_design" | "design.import" | "design.scan_drawing" | "design.shapes" | "design.templates" => true,
             "file.export_design" => super::export::can_export(doc),
             "edit.delete" if doc.is_none() => return None,
             "edit.delete" => !sel.is_empty(),
@@ -170,6 +170,9 @@ impl App {
                     .pick_files()
                     .unwrap_or_default()
             });
+            return true;
+        }
+        if self.run_scan(ctx, id) {
             return true;
         }
         if id == "design.trace" {

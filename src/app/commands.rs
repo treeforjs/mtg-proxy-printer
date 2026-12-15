@@ -154,6 +154,10 @@ pub const COMMANDS: &[Command] = &[
         Modifiers::COMMAND,
         Key::I,
     ),
+    kw(
+        cmd("design.scan_drawing", "Scan a drawing…", "Design", Some("scan")),
+        "scanner sane epson flatbed paper sketch hand drawn ink trace true size import cut",
+    ),
     kw(cmd("design.trace", "Trace the picture", "Design › Pictures", Some("spline")), "outline cut round contour print then cut vector"),
     kw(
         cmd("design.picture_layers", "Make the picture into layers of vinyl", "Design › Pictures", Some("layers")),

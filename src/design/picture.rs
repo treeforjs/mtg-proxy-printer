@@ -374,7 +374,7 @@ fn decode(data: &[u8]) -> Result<RgbaImage, String> {
 }
 
 /// The pixels per inch a picture file says it has, when it says something believable.
-fn file_ppi(data: &[u8]) -> Option<f64> {
+pub fn file_ppi(data: &[u8]) -> Option<f64> {
     png_ppi(data).or_else(|| jpeg_ppi(data)).filter(|p| (10.0..=10000.0).contains(p))
 }
 
@@ -687,6 +687,9 @@ pub fn outlines(field: &[f32], (w, h): (u32, u32), t: &Trace, (w_mm, h_mm): (f64
     let eps = 1.5 - 1.2 * detail;
     let passes = (smooth * 2.0).round() as usize;
     let (sx, sy) = (w_mm / f64::from(w), h_mm / f64::from(h));
+    // Rounding a corner may take the outline a pixel or so from where it was traced, more
+    // with more smoothing.
+    let stray = (1.0 + 3.0 * smooth) * (sx + sy) / 2.0;
     let mut out = Traced::default();
     for p in polys {
         let (pts, fixed) = corners(&p.pts);
@@ -699,7 +702,7 @@ pub fn outlines(field: &[f32], (w, h): (u32, u32), t: &Trace, (w_mm, h_mm): (f64
             out.holes += 1;
         }
         out.outlines += 1;
-        out.d.extend(curves(&mm, smooth));
+        out.d.extend(curves(&mm, smooth, stray));
     }
     out
 }
@@ -963,8 +966,10 @@ fn simplify(pts: &[Point], fixed: &[bool], eps: f64) -> Vec<Point> {
 }
 
 /// A loop through the points: straight lines with no smoothing, otherwise curves through
-/// them that keep only corners sharper than the smoothing allows.
-pub fn curves(pts: &[Point], smooth: f64) -> Vec<El> {
+/// them that keep only corners sharper than the smoothing allows, and corners that rounding
+/// would take more than `stray` from the lines either side of them (a corner between two long
+/// straight sides, which would bulge).
+pub fn curves(pts: &[Point], smooth: f64, stray: f64) -> Vec<El> {
     let n = pts.len();
     let Some(&first) = pts.first() else { return Vec::new() };
     let at = |i: usize| pts.get(i % n).copied().unwrap_or(first);
@@ -986,7 +991,14 @@ pub fn curves(pts: &[Point], smooth: f64) -> Vec<El> {
             let (a, p, b) = (at(i + n - 1), at(i), at(i + 1));
             let (u, v) = (unit((p.0 - a.0, p.1 - a.1))?, unit((b.0 - p.0, b.1 - p.1))?);
             let turn = (u.0 * v.0 + u.1 * v.1).clamp(-1.0, 1.0).acos();
-            if turn > limit { None } else { unit((b.0 - a.0, b.1 - a.1)) }
+            if turn > limit {
+                return None;
+            }
+            let t = unit((b.0 - a.0, b.1 - a.1))?;
+            // A curve leaving along the tangent strays from a side at most 4/27 of its length
+            // times the sine of the angle between them.
+            let strays = |side: Point, len: f64| (t.0 * side.1 - t.1 * side.0).abs() * len * 4.0 / 27.0 > stray;
+            if strays(u, geom::dist(a, p)) || strays(v, geom::dist(p, b)) { None } else { Some(t) }
         })
         .collect();
     for i in 0..n {
@@ -1105,6 +1117,29 @@ pub(crate) mod tests {
     fn area(d: &[El]) -> f64 {
         // Holes run the other way, so they take their area away.
         geom::flatten(d, 0.01).iter().map(|p| p.area2() / 2.0).sum()
+    }
+
+    #[test]
+    fn rounding_a_corner_between_long_sides_never_bulges_out() {
+        // A star drawn on a picture: its inner corners turn by 72°, gently enough for the usual
+        // smoothing to round, but rounding them between such long sides would bulge.
+        let star: Vec<Point> = (0..10)
+            .map(|i| {
+                let a = -std::f64::consts::FRAC_PI_2 + f64::from(i) * std::f64::consts::PI / 5.0;
+                let r = if i % 2 == 0 { 180.0 } else { 72.0 };
+                (200.0 + r * a.cos(), 200.0 + r * a.sin())
+            })
+            .collect();
+        let shape = [Poly::closed(star.clone())];
+        let img = image(400, 400, |x, y| if geom::inside(&shape, (f64::from(x) + 0.5, f64::from(y) + 0.5)) { BLACK } else { WHITE });
+        let traced = trace(&img, &vec![false; 160_000], &Trace::default(), 400.0, 400.0);
+        assert_eq!(traced.outlines, 1);
+        // A millimetre a pixel, from the middle: every point within a couple of pixels of the star.
+        let at_corner: Vec<Point> = star.iter().map(|&(x, y)| (x - 200.0, y - 200.0)).collect();
+        let edges = [Poly::closed(at_corner)];
+        for p in geom::flatten(&traced.d, 0.05).iter().flat_map(|p| p.pts.clone()) {
+            assert!(geom::distance_to(&edges, p) < 2.0, "{p:?} strays {} from the star", geom::distance_to(&edges, p));
+        }
     }
 
     #[test]

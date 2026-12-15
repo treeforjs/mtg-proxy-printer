@@ -1024,6 +1024,22 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   you go; **Make the cut outline** adds it as a shape just behind the picture,
   grouped with it. Pictures print rather than cut, so the Cut step shows them dashed
   and marked "Printed, not cut".
+- **Scan a drawing** on the printer's scanner, to cut what you drew by hand: the scan
+  button on the rail, or **Scan a drawing…** in the command palette. Draw in dark ink
+  on white paper, lay it face down on the glass, close the lid and choose **Scan**, at
+  150, 300 or 600 dpi. The rest of the glass is cropped off, and what's traced shows
+  in pink over the scan as you change the settings: **Darker than** sets how dark a
+  line has to be, measured against the paper, so grey paper or a dim lamp makes no
+  difference; **Cut round** every part, holes and all, or only the outside of each;
+  **Specks** leaves out dust and grain smaller across than it, and fills in holes as
+  small; and **Smoothing** rounds the outline into curves. **Add to the design** puts
+  it in the middle of the material at its true size, worked out from the scan's
+  pixels to the inch, so a circle drawn 3 cm across cuts 3 cm across. With **Keep the
+  scan as a picture** the scan comes too, to print and then cut round, with the
+  outline just behind it, grouped. **Open a scan…** takes a PNG or JPG scanned another
+  way instead, sized by the pixels to the inch it says (or the resolution chosen, when
+  it doesn't say). Scans are kept in `~/.local/share/magiccraft/scans/`. Scanning
+  needs SANE's `scanimage`, as measuring colour does.
 - **Layers of vinyl, a colour each**, from a picture: a logo, a cartoon or card art
   made into a layered decal. Its colours are flattened to as many as you choose, 2
   to 8 (the background left out once it's taken out), and listed with how much of

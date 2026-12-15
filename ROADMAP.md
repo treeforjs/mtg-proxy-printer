@@ -42,7 +42,7 @@ Ticked off as each one is done:
 - [x] Jigsaw puzzles from a picture
 - [x] QR codes and barcodes
 - [x] Monograms
-- [ ] Scan to cut: a drawing scanned on the printer's scanner, traced into a design
+- [x] Scan to cut: a drawing scanned on the printer's scanner, traced into a design
 - [ ] PDF, EPS and AI import
 - [x] Paper dice: d4 to d20 nets with glue tabs and printed numbers
 - [x] Cones and cylinders unrolled: lampshades, party hats and cup sleeves

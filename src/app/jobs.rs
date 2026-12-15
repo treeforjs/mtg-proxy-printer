@@ -28,6 +28,7 @@ pub enum DialogPurpose {
     SaveList { doc: u64, format: crate::export::ListFormat },
     SaveChartPdf,
     OpenScan(super::measure::ScanOf),
+    OpenDrawingScan,
     ImportOutlines { doc: u64 },
     PatternPicture { doc: u64 },
     ExportDesign { doc: u64, how: crate::design::export::Export },
@@ -181,6 +182,8 @@ pub enum Msg {
         path: PathBuf,
     },
     Measured(Box<crate::colorcal::Measurement>),
+    /// A drawing scanned (or a scan opened) to trace into a design, cropped to the drawing.
+    DrawingScanned(Box<crate::design::scan::Scanned>),
     /// How much ink images take, for what a run costs.
     InkMeasured(Vec<(PathBuf, f64)>),
     /// The lamp calibrated from a blank sheet of the paper named, and what was found.

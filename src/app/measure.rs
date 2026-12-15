@@ -100,6 +100,14 @@ fn done(ui: &mut Ui, text: &str, t: &Tokens) {
     });
 }
 
+/// The scanner to start with: an Epson, then any flatbed, then the first.
+pub(super) fn preferred(list: &[Scanner]) -> usize {
+    list.iter()
+        .position(|s| s.label.to_lowercase().contains("epson"))
+        .or_else(|| list.iter().position(|s| s.label.to_lowercase().contains("flatbed")))
+        .unwrap_or(0)
+}
+
 fn file_name(p: &std::path::Path) -> String {
     p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
@@ -144,13 +152,7 @@ impl App {
 
     pub(super) fn scanners_found(&mut self, found: Result<Vec<Scanner>, String>) {
         if let Some(m) = &mut self.measure {
-            // Prefer an Epson, then any flatbed.
-            let list = found.as_deref().unwrap_or_default();
-            m.scanner = list
-                .iter()
-                .position(|s| s.label.to_lowercase().contains("epson"))
-                .or_else(|| list.iter().position(|s| s.label.to_lowercase().contains("flatbed")))
-                .unwrap_or(0);
+            m.scanner = preferred(found.as_deref().unwrap_or_default());
             m.scanners = Some(found);
         }
     }

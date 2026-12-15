@@ -2094,8 +2094,12 @@ impl App {
                     self.refresh_printer_info(ctx);
                 }
                 Msg::PrinterInfo { queue, info } => self.printer_info = Some((queue, info)),
-                Msg::Scanners(r) => self.scanners_found(r),
+                Msg::Scanners(r) => {
+                    self.drawing_scanners_found(ctx, &r);
+                    self.scanners_found(r);
+                }
                 Msg::Scanned { of, path } => self.scanned(ctx, of, path),
+                Msg::DrawingScanned(scanned) => self.drawing_scanned(ctx, *scanned),
                 Msg::LampCalibrated { paper, map, report } => self.lamp_calibrated(&paper, *map, report, now),
                 Msg::Measured(m) => self.measured(*m),
                 Msg::InkMeasured(found) => {
@@ -2192,6 +2196,7 @@ impl App {
             DialogPurpose::SaveChartPdf => self.save_chart_to(ctx, first),
             DialogPurpose::SaveHistory => self.export_history_to(first),
             DialogPurpose::OpenScan(of) => self.scanned(ctx, of, first),
+            DialogPurpose::OpenDrawingScan => self.drawing_scan_chosen(ctx, first),
             DialogPurpose::PlaytestArt => self.playtest_art_chosen(first),
             DialogPurpose::BackImage => {
                 self.settings.print.backs.image = Some(first);
@@ -2798,6 +2803,15 @@ impl App {
                 let mut parts = s.split(',').map(PathBuf::from);
                 if let Some(chart) = parts.next() {
                     self.measure_scans(ctx, chart, parts.next());
+                }
+            }
+            // A scan of a drawing to trace into a design, "SCAN[,DPI]".
+            if let Ok(s) = std::env::var("MTGPP_DRAWING_SCAN") {
+                let mut parts = s.split(',');
+                if let Some(path) = parts.next().map(PathBuf::from) {
+                    let dpi = parts.next().and_then(|d| d.trim().parse().ok()).unwrap_or(300);
+                    self.open_scan_drawing(ctx);
+                    self.read_drawing_scan(ctx, path, dpi);
                 }
             }
             // Calibration readings, "X,Y" per target separated by spaces, and the same for the

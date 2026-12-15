@@ -1,7 +1,8 @@
 //! Scanning through SANE's `scanimage` command, made the same way every time: colour, 300 dpi,
 //! the most bits per colour the driver gives (16 where it can), and the scanner's own
 //! brightness and contrast left at neutral where its driver offers them, so scans of colour
-//! charts can be compared.
+//! charts can be compared. Drawings to trace are scanned the same way at the resolution
+//! asked for, with 8 bits per colour, which is plenty for them.
 
 use std::path::Path;
 
@@ -87,9 +88,20 @@ pub fn neutral_options(help: &str) -> Vec<String> {
     out
 }
 
+/// Settings for scanning a drawing: as for colour, but 8 bits per colour where the driver
+/// offers a choice, as a drawing needs no more and a page at 600 dpi is big enough already.
+pub fn drawing_options(help: &str) -> Vec<String> {
+    neutral_options(help).into_iter().map(|o| if o.starts_with("--depth=") { "--depth=8".to_owned() } else { o }).collect()
+}
+
 /// The arguments for one scan.
 pub fn scan_args(device: &str, extra: &[String]) -> Vec<String> {
-    let mut a = vec!["-d".into(), device.to_owned(), "--mode=Color".into(), format!("--resolution={DPI}"), "--format=png".into()];
+    scan_args_at(device, DPI, extra)
+}
+
+/// The arguments for one scan at `dpi` pixels to the inch.
+pub fn scan_args_at(device: &str, dpi: u32, extra: &[String]) -> Vec<String> {
+    let mut a = vec!["-d".into(), device.to_owned(), "--mode=Color".into(), format!("--resolution={dpi}"), "--format=png".into()];
     a.extend(extra.iter().cloned());
     a
 }
@@ -115,10 +127,19 @@ pub fn attempts(extra: &[String]) -> Vec<Vec<String>> {
 
 /// Scan the glass to a PNG file. Returns the bits per colour it was made with.
 pub fn scan(device: &str, to: &Path) -> Result<u8, String> {
+    scan_with(device, to, DPI, neutral_options)
+}
+
+/// Scan a drawing on the glass to a PNG file at `dpi` pixels to the inch.
+pub fn scan_drawing(device: &str, to: &Path, dpi: u32) -> Result<u8, String> {
+    scan_with(device, to, dpi, drawing_options)
+}
+
+fn scan_with(device: &str, to: &Path, dpi: u32, options: fn(&str) -> Vec<String>) -> Result<u8, String> {
     let help = run(&["-d".into(), device.to_owned(), "-A".into()]).map(|o| String::from_utf8_lossy(&o).into_owned()).unwrap_or_default();
     let mut last = Err("The scanner sent nothing usable.".to_owned());
-    for extra in attempts(&neutral_options(&help)) {
-        last = run(&scan_args(device, &extra));
+    for extra in attempts(&options(&help)) {
+        last = run(&scan_args_at(device, dpi, &extra));
         if last.is_ok() {
             break;
         }
@@ -170,6 +191,18 @@ mod tests {
         assert_eq!(
             scan_args("airscan:e0:x", &[]),
             ["-d", "airscan:e0:x", "--mode=Color", "--resolution=300", "--format=png"].map(String::from).to_vec()
+        );
+    }
+
+    #[test]
+    fn drawings_are_scanned_at_the_resolution_asked_with_8_bits() {
+        let help =
+            "    --resolution 75|150|300|600|1200dpi [75]\n    --source Flatbed|ADF [Flatbed]\n    --contrast -100..100 [0]\n    --depth 8|16 [8]\n";
+        assert_eq!(drawing_options(help), ["--contrast=0", "--depth=8", "--source=Flatbed"]);
+        assert!(drawing_options("    --mode Color|Gray [Color]\n").is_empty());
+        assert_eq!(
+            scan_args_at("epsonds:libusb:001:005", 600, &["--depth=8".to_owned()]),
+            ["-d", "epsonds:libusb:001:005", "--mode=Color", "--resolution=600", "--format=png", "--depth=8"].map(String::from).to_vec()
         );
     }
 }

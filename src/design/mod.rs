@@ -38,6 +38,7 @@ pub mod render;
 pub mod repeat;
 pub mod rhinestone;
 pub mod rolled;
+pub mod scan;
 pub mod separation;
 pub mod shadow;
 pub mod stencil;

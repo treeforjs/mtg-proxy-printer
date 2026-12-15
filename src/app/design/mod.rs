@@ -18,6 +18,7 @@ pub(super) mod print;
 pub(in crate::app) use ops::tools_section;
 mod picture;
 mod repeat;
+mod scan;
 mod separation;
 mod templates;
 mod textpath;
@@ -1048,6 +1049,7 @@ fn rail_contents(ui: &mut Ui, t: &Tokens, tool: draw::Tool, commands: &mut Comma
         let more = [
             ("package", "Templates: boxes, envelopes, cards, tags and cake toppers", "design.templates"),
             ("file-up", "Import an SVG, DXF or picture", "design.import"),
+            ("scan", "Scan a drawing on the printer's scanner", "design.scan_drawing"),
             ("file-output", "Export the design as SVG, DXF, PDF or PNG", "file.export_design"),
         ];
         for (icon, tip, command) in more {
