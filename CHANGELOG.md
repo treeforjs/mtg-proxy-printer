@@ -223,6 +223,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   the colour of its fabric, as many blocks as you like, the sewing lines drawn with
   the pen if you like.
 - **Cotton fabric** in the materials, cut with the rotary blade.
+- **A spin-down life counter**, under Templates: two discs, printed and then cut out,
+  joined through their middles with a brad. The back disc has the numbers round its
+  edge (1–20, 1–40 or a range of your own), evenly spaced; the front, a little smaller,
+  has a window that shows one number at a time and a pointer to it. 0–99 takes two back
+  discs, tens and units, under one front. Colours of your own, and a picture of your own
+  on the front if you like; the numbers are as big as the window lets them be.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

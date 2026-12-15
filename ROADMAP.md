@@ -51,7 +51,7 @@ Ticked off as each one is done:
 - [x] Papercraft from 3D models: an OBJ or STL unfolded into nets with numbered tabs
 - [x] Sewing and quilting: pattern pieces with seam allowance and notches
 - [x] A photo drawn with the pen: hatching, stippling or one continuous line
-- [ ] A spin-down life counter: a printed dial on two discs joined with a brad
+- [x] A spin-down life counter: a printed dial on two discs joined with a brad
 
 ### Tools and line types
 

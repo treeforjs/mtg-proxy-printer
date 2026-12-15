@@ -8,6 +8,7 @@ pub mod codes;
 pub mod contour;
 pub mod cut;
 pub mod deck_box;
+pub mod dial;
 pub mod dice;
 pub mod export;
 pub mod figure;

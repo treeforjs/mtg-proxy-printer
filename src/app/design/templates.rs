@@ -9,7 +9,8 @@
 //! design's material. A pop-up card stands up the selected picture or shape, and a shadow
 //! box is made from the selected picture, in layers. Papercraft unfolds a model opened from
 //! a file (or the little house), printed like dividers or cut with its numbers drawn.
-//! A quilt block's pieces keep the colours of their fabrics.
+//! A quilt block's pieces keep the colours of their fabrics. A life counter prints like
+//! dividers, with the selected picture, if there's one, on its front.
 
 use egui::{Id, Ui};
 
@@ -22,6 +23,7 @@ use super::super::{App, plural};
 use super::panel::{font_picker, length, note, row};
 use crate::design::codes::{self, Code, Codes, Correction, Finish, Symbology};
 use crate::design::deck_box::{self, CardArt, Crop, DeckFace, NameAlso};
+use crate::design::dial::{self, Dial, Range};
 use crate::design::dice::{self, Dice, Die, Numbers, SizeBy};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
 use crate::design::jigsaw::{self, Jigsaw};
@@ -736,6 +738,38 @@ fn quilt_rows(ui: &mut Ui, q: &mut Quilt, inches: bool, t: &Tokens) {
     note(ui, &q.note(inches), t);
 }
 
+/// A life counter: its numbers, how big, its colours, and whether the selected picture goes
+/// on its front.
+fn dial_rows(ui: &mut Ui, d: &mut Dial, picture: bool, inches: bool, t: &Tokens) {
+    row(ui, "Numbers", t, |ui| choice(ui, &mut d.range, &Range::ALL, Range::label));
+    if d.range == Range::Own {
+        row(ui, "From", t, |ui| {
+            ui.add(egui::DragValue::new(&mut d.from).range(0..=999).speed(0.1));
+            ui.label("to");
+            ui.add(egui::DragValue::new(&mut d.to).range(0..=999).speed(0.1));
+        });
+    }
+    if d.range == Range::To99 {
+        note(ui, "Two wheels side by side, the tens and the units, each 0 to 9.", t);
+    }
+    let (lo, hi) = dial::SIZE_RANGE;
+    if let Some(v) = row(ui, "Size", t, |ui| length(ui, d.size, inches, lo)) {
+        d.size = v.clamp(lo, hi);
+    }
+    note(ui, "How big the back disc is across; the front is a little smaller, so the back one's edge shows to turn it by.", t);
+    row(ui, "Back", t, |ui| egui::color_picker::color_edit_button_srgb(ui, &mut d.back));
+    row(ui, "Front", t, |ui| egui::color_picker::color_edit_button_srgb(ui, &mut d.front));
+    note(
+        ui,
+        if picture {
+            "The selected picture goes on the front, as big as fits."
+        } else {
+            "Select a picture of your own first to put it on the front."
+        },
+        t,
+    );
+}
+
 /// Which code a template is, if it's one.
 fn code_of(which: Which) -> Option<Code> {
     match which {
@@ -769,7 +803,7 @@ fn printed_noun(which: Which) -> (&'static str, &'static str) {
         Which::QrCode => ("QR code", "QR codes"),
         Which::Barcode => ("barcode", "barcodes"),
         Which::Dice => ("die", "dice"),
-        Which::Papercraft => ("piece", "pieces"),
+        Which::Papercraft | Which::LifeCounter => ("piece", "pieces"),
         _ => ("divider", "dividers"),
     }
 }
@@ -829,7 +863,7 @@ fn page_rows(ui: &mut Ui, p: &Pages, sheet: &Sheet, design: &Design, which: Whic
     } else {
         note(ui, &format!("{} on {}, printed and then cut out.", n(p.total), sheet.label), t);
     }
-    if which == Which::Papercraft
+    if matches!(which, Which::Papercraft | Which::LifeCounter)
         && let Some(n) = &p.note
     {
         note(ui, n, t);
@@ -965,6 +999,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::ShadowBox => shadow_rows(ui, &mut s.shadow, inches, t),
             Which::Papercraft => papercraft_rows(ui, &mut s.papercraft, inches, t, pending),
             Which::QuiltBlock => quilt_rows(ui, &mut s.quilt, inches, t),
+            Which::LifeCounter => dial_rows(ui, &mut s.dial, picture.is_some(), inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
@@ -986,6 +1021,10 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         // A pop-up card stands up the picture or shape selected.
         if s.which == Which::PopUp && s.popup.pops.iter().any(|p| p.kind == Pop::Picture) {
             making.popup.figure = selected_figure(design, &doc.view.selection).cloned();
+        }
+        // A life counter has the selected picture on its front.
+        if s.which == Which::LifeCounter {
+            making.dial.picture = picture.and_then(|(id, _)| design.get(id)).cloned();
         }
         if s.which == Which::Jigsaw {
             jigsaw_note(ui, &making.jigsaw, over.is_some(), design, doc, t);
@@ -1507,6 +1546,39 @@ mod tests {
         // Eight blocks: the eight light triangles alone are too big.
         let eight = sewing::quilt(&Quilt { size: 6.0 * 25.4, blocks: 8, ..Quilt::default() }, 304.8).unwrap();
         assert!(!each_fabric_fits(&eight, mat));
+    }
+
+    #[test]
+    fn a_life_counter_has_the_selected_picture_on_its_front() {
+        use crate::design::picture::{self, Picture};
+        use crate::design::{Kind, Material, print};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        app.pending.push("design.templates".into());
+        frame(&ctx, &mut app, &mut time);
+        let img = image::RgbaImage::from_fn(120, 80, |x, y| image::Rgba([(x % 200) as u8, (y % 200) as u8, 90, 255]));
+        let p = Picture::from_bytes(picture::tests::png(&img, Some(50.8))).unwrap();
+        let doc = app.doc_mut().unwrap();
+        let mut pic = 0;
+        doc.edit_design("", 0.0, |d| pic = d.add(Shape { x: 100.0, y: 100.0, ..picture::shape(p, "Dragon") }));
+        doc.view.selection = vec![pic];
+        ctx.data_mut(|d| d.insert_temp(settings_id(), Templates { which: Which::LifeCounter, ..Templates::default() }));
+        frame(&ctx, &mut app, &mut time);
+        let m = ctx.data(|d| d.get_temp::<Made>(Id::new("design_template_made"))).unwrap();
+        assert!(m.of.dial.picture.is_some(), "made with the picture");
+        assert_eq!(m.pages.as_ref().map(|p| (p.total, p.count())), Some((2, 1)));
+        let doc = app.doc_mut().unwrap();
+        let ids = add_made(doc, &m, None, 1.0);
+        assert_eq!(ids.len(), 2, "the back disc and the front");
+        let design = doc.design().unwrap();
+        assert_eq!(design.material, Material { w: 215.9, h: 279.4 });
+        assert!(print::check(design, &doc.project.layout).is_ok());
+        let front = design.shapes.iter().find(|s| s.name.starts_with("Front")).unwrap();
+        assert!(front.print && front.parts.iter().any(|s| matches!(s.kind, Kind::Image(_))));
+        assert!(design.get(pic).is_some(), "the picture itself stays");
+        assert!(doc.undo());
+        assert_eq!(doc.design().unwrap().shapes.len(), 1);
     }
 
     #[test]

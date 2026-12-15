@@ -987,11 +987,27 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     **Dark** and, for log cabin and rail fence, **Accent**, each a colour you
     choose), laid out in rows across the material, each fabric's together and each
     piece turned to lie wider than it's tall, which keeps its straight edges on the
-    grain. **Draw the
-    sewing lines with the pen** draws each piece's sewing line on it. The section
-    says how big a block comes out and how many pieces of each fabric there are.
-    Unlike the other templates, the pieces keep their colours when they're added, so
-    **A mat for each colour** in the Cut step puts each fabric on a mat of its own.
+    grain. **Draw the sewing lines with the pen** draws each piece's sewing line on
+    it. The section says how big a block comes out and how many pieces of each fabric
+    there are. Unlike the other templates, the pieces keep their colours when they're
+    added, so **A mat for each colour** in the Cut step puts each fabric on a mat of
+    its own.
+  - a **life counter** that spins down: two discs, printed and then cut out, joined
+    through their middles with a brad (the holes are 3.2 mm, ⅛ in, as a brad's hole
+    punch makes). The back disc has the numbers round its edge, **1–20**, **1–40** or
+    a range of **Your own** (up to 60 numbers), evenly spaced, each turned to read the
+    right way up when it's in the window. The front disc is a little smaller, so the
+    back one's edge, with grip lines printed on it, shows all round to turn it by; it
+    has a window that shows one number at a time, and a pointer to it. **0–99** makes
+    two back discs, the tens and the units, side by side under one front with a window
+    over each. **Size** is how big the back disc is across (100 mm to start with, 60
+    to 250 mm); the numbers are as big as the window lets them be while it shows only
+    one, and when that's too small to read the section says so. The numbers print in
+    black or white, whichever shows on the **Back** colour, and the window's frame and
+    pointer likewise on the **Front** colour. Select a picture of your own first to put
+    it on the front, as big as fits. The pieces are laid out inside the registration
+    marks of the page; push the brad through the middle of the front, then the back,
+    and open its legs behind.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour (the lines the

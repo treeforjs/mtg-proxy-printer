@@ -10,12 +10,13 @@
 //! or cylinder is its side unrolled, in pieces when it's too big for the material (see
 //! [`rolled`]). A 3D model is unfolded into pieces to fold and glue (see [`papercraft`]).
 //! A quilt block is its pieces cut from fabric, each with a seam allowance round it (see
-//! [`sewing`]).
+//! [`sewing`]). A life counter is a dial printed on two discs (see [`dial`]).
 
 use std::f64::consts::PI;
 
 use super::boolean::{self, Area};
 use super::codes::{self, Code, Codes, Finish};
+use super::dial::Dial;
 use super::dice::{self, Dice};
 use super::games;
 use super::geom::{self, Bounds, El, Point};
@@ -70,10 +71,11 @@ pub enum Which {
     ShadowBox,
     Papercraft,
     QuiltBlock,
+    LifeCounter,
 }
 
 impl Which {
-    pub const ALL: [Which; 19] = [
+    pub const ALL: [Which; 20] = [
         Which::TuckBox,
         Which::LidBox,
         Which::Envelope,
@@ -93,12 +95,13 @@ impl Which {
         Which::ShadowBox,
         Which::Papercraft,
         Which::QuiltBlock,
+        Which::LifeCounter,
     ];
 
     /// Whether it always prints, then cuts, laid out on a page: see [`Templates::make_on`].
     /// A QR code or barcode prints when it's set to: see [`Templates::prints`].
     pub fn prints(self) -> bool {
-        matches!(self, Which::Dividers | Which::Counters)
+        matches!(self, Which::Dividers | Which::Counters | Which::LifeCounter)
     }
 
     pub fn label(self) -> &'static str {
@@ -122,6 +125,7 @@ impl Which {
             Which::ShadowBox => "Shadow box",
             Which::Papercraft => "Papercraft from a 3D model",
             Which::QuiltBlock => "Quilt block",
+            Which::LifeCounter => "Life counter",
         }
     }
 
@@ -180,6 +184,9 @@ impl Which {
             }
             Which::QuiltBlock => {
                 "Its pieces to cut from fabric with the rotary blade, each with the seam allowance round it, in the colour of its fabric. Sew them with that allowance and the block comes out the size it's made at."
+            }
+            Which::LifeCounter => {
+                "A spin-down dial: the numbers round the edge of the back disc, and a window in the front disc that shows one at a time. Join the two through their middles with a brad, and turn the back disc by its edge. They print, then cut."
             }
         }
     }
@@ -305,6 +312,8 @@ pub struct Templates {
     pub papercraft: Papercraft,
     /// The quilt block, its size, seam allowance and fabrics.
     pub quilt: Quilt,
+    /// The life counter's numbers, size and colours.
+    pub dial: Dial,
 }
 
 impl Default for Templates {
@@ -340,6 +349,7 @@ impl Default for Templates {
             shadow: ShadowBox::default(),
             papercraft: Papercraft::default(),
             quilt: Quilt::default(),
+            dial: Dial::default(),
         }
     }
 }
@@ -368,7 +378,7 @@ impl Templates {
             Which::QuiltBlock => sewing::quilt(&self.quilt, material_w)?,
             Which::QrCode if !self.prints() => vec![codes::make(&self.codes, Code::Qr)?],
             Which::Barcode if !self.prints() => vec![codes::make(&self.codes, Code::Bar)?],
-            Which::Dividers | Which::Counters | Which::QrCode | Which::Barcode | Which::Dice | Which::Papercraft => {
+            Which::Dividers | Which::Counters | Which::QrCode | Which::Barcode | Which::Dice | Which::Papercraft | Which::LifeCounter => {
                 self.make_on(&games::Sheet::across(material_w))?.parts()
             }
         })

@@ -1258,11 +1258,17 @@ fn piece_shapes(piece: &NetPiece, k: usize, p: &Papercraft) -> Vec<Shape> {
 /// Where each piece `w` × `h` goes: on which page, and its top-left corner. Rows across the
 /// sheet, the tallest pieces first, clear of the marks; a new page when one's full. The piece
 /// that fits on no page when there's one.
-fn pack(sizes: &[(f64, f64)], sheet: &Sheet, gap: f64) -> Result<Vec<(usize, Point)>, usize> {
-    let a = sheet.area;
+pub(super) fn pack(sizes: &[(f64, f64)], sheet: &Sheet, gap: f64) -> Result<Vec<(usize, Point)>, usize> {
     let mut order: Vec<usize> = (0..sizes.len()).collect();
     let size = |i: usize| sizes.get(i).copied().unwrap_or_default();
     order.sort_by(|&i, &j| size(j).1.total_cmp(&size(i).1).then(size(j).0.total_cmp(&size(i).0)).then(i.cmp(&j)));
+    pack_in(sizes, order, sheet, gap)
+}
+
+/// As [`pack`], the pieces going on in `order`.
+pub(super) fn pack_in(sizes: &[(f64, f64)], order: Vec<usize>, sheet: &Sheet, gap: f64) -> Result<Vec<(usize, Point)>, usize> {
+    let a = sheet.area;
+    let size = |i: usize| sizes.get(i).copied().unwrap_or_default();
     let mut spots = vec![(0, (0.0, 0.0)); sizes.len()];
     let (mut page, mut x, mut y, mut row) = (0, a.x0, a.y0, 0.0_f64);
     for i in order {

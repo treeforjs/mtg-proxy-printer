@@ -725,9 +725,9 @@ pub fn counters(c: &Counters, sheet: &Sheet) -> Result<Pages, String> {
 
 impl Templates {
     /// A printed template (card dividers, counters, a deck box printed on the outside, a QR
-    /// code or barcode to print, dice or papercraft), laid out on the sheet, page after page.
-    /// Other templates are made with [`Templates::make`]; dice and papercraft that don't
-    /// print are laid out in rows across the material here too.
+    /// code or barcode to print, dice, papercraft or a life counter), laid out on the sheet,
+    /// page after page. Other templates are made with [`Templates::make`]; dice and
+    /// papercraft that don't print are laid out in rows across the material here too.
     pub fn make_on(&self, sheet: &Sheet) -> Result<Pages, String> {
         match self.which {
             Which::Dividers => dividers(&self.deck, &self.dividers, sheet),
@@ -737,6 +737,7 @@ impl Templates {
             Which::Barcode => super::codes::on_sheet(&self.codes, super::codes::Code::Bar, sheet),
             Which::Dice => super::dice::on_sheet(&self.dice, sheet),
             Which::Papercraft => super::papercraft::on_sheet(&self.papercraft, sheet),
+            Which::LifeCounter => super::dial::on_sheet(&self.dial, sheet),
             _ => Err("This template isn't printed.".into()),
         }
     }
