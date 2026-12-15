@@ -6,7 +6,8 @@
 //! when there's one. A QR code or barcode prints like them, or is cut from vinyl. A monogram
 //! is welded into one piece, or kept as letters. Paper dice print their numbers like
 //! counters, or have them drawn with the pen. A cone or cylinder is split to fit the
-//! design's material. A pop-up card stands up the selected picture or shape.
+//! design's material. A pop-up card stands up the selected picture or shape, and a shadow
+//! box is made from the selected picture, in layers.
 
 use egui::{Id, Ui};
 
@@ -25,6 +26,7 @@ use crate::design::jigsaw::{self, Jigsaw};
 use crate::design::monogram::{self, Frame as MonogramFrame, Monogram, Style};
 use crate::design::popup::{self, Pop, PopUp, PopUpCard};
 use crate::design::rolled::{self, Form, Join, Rolled};
+use crate::design::shadow::{self, Nearest, ShadowBox};
 use crate::design::template::{self, BoxSize, CARD_SIZES, Flap, Fold, TagShape, Templates, Which};
 use crate::design::{Design, Op, Shape, length_text};
 use crate::layout::LayoutSettings;
@@ -609,6 +611,51 @@ fn selected_figure<'a>(design: &'a Design, sel: &[u64]) -> Option<&'a Shape> {
     (chosen.next().is_none() && (matches!(first.kind, crate::design::Kind::Image(_)) || first.is_closed())).then_some(first)
 }
 
+/// A shadow box: the box's size inside, its layers, and their frames, spacers and bridges.
+fn shadow_rows(ui: &mut Ui, b: &mut ShadowBox, inches: bool, t: &Tokens) {
+    if let Some(v) = row(ui, "Box", t, |ui| pair(ui, b.size, inches)) {
+        b.size = v;
+    }
+    row(ui, "Layers", t, |ui| ui.add(egui::DragValue::new(&mut b.layers).range(shadow::FEWEST..=shadow::MOST).speed(0.05)));
+    row(ui, "Nearest", t, |ui| choice(ui, &mut b.nearest, &Nearest::ALL, Nearest::label));
+    if let Some(v) = row(ui, "Frame", t, |ui| length(ui, b.frame, inches, shadow::MIN_FRAME_MM)) {
+        b.frame = v;
+    }
+    row(ui, "Spacers", t, |ui| ui.add(egui::DragValue::new(&mut b.spacers).range(0..=shadow::MOST_SPACERS).speed(0.05).suffix(" between each two")));
+    if let Some(v) = row(ui, "Bridges", t, |ui| length(ui, b.bridge, inches, shadow::MIN_BRIDGE_MM)) {
+        b.bridge = v;
+    }
+    row(ui, "Numbers", t, |ui| ui.checkbox(&mut b.numbers, "Written with the pen"));
+}
+
+/// What a shadow box comes to, how it stacks, and the mats its layers go on.
+fn shadow_note(ui: &mut Ui, b: &ShadowBox, t: &Tokens) {
+    if b.picture.is_none() {
+        return;
+    }
+    let pieces = b.pieces();
+    let spacers = pieces.iter().filter(|p| **p == shadow::Piece::Spacer).count();
+    let spacers = match spacers {
+        0 => String::new(),
+        1 => " and a spacer".to_owned(),
+        n => format!(" and {n} spacers"),
+    };
+    let numbers = if b.numbers { ", and the pen writes each one's number in its frame" } else { "" };
+    note(
+        ui,
+        &format!(
+            "{} layers{spacers}, numbered from the back{numbers}: stack them in that order, the back layer first and the picture side towards you.",
+            b.layers
+        ),
+        t,
+    );
+    note(
+        ui,
+        "Each layer is the colour the picture shows where it's the layer in front, so turn on A mat for each colour in the Cut step to cut each from a card of its own. The picture is hidden once they're added, so it doesn't print; show it again to make them again.",
+        t,
+    );
+}
+
 /// Which code a template is, if it's one.
 fn code_of(which: Which) -> Option<Code> {
     match which {
@@ -660,6 +707,9 @@ fn add_made(doc: &mut Doc, m: &Made, over: Option<u64>, now: f64) -> Vec<u64> {
             ids = d.with_groups(&added);
         }),
         _ if m.of.which == Which::PopUp => doc.edit_design("", now, |d| ids = d.add_pop_up(parts, m.of.popup.figure.as_ref().map(|f| f.id))),
+        _ if m.of.which == Which::ShadowBox => {
+            doc.edit_design("", now, |d| ids = d.add_shadow_box(parts, m.of.shadow.picture.as_ref().map(|p| p.id)))
+        }
         _ => doc.edit_design("", now, |d| ids = d.add_template(parts)),
     }
     // Pages added along the canvas are brought into view.
@@ -817,6 +867,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::Dice => dice_rows(ui, &mut s.dice, inches, t),
             Which::Cone => rolled_rows(ui, &mut s.rolled, inches, t),
             Which::PopUp => popup_rows(ui, &mut s.popup, inches, t),
+            Which::ShadowBox => shadow_rows(ui, &mut s.shadow, inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
@@ -831,6 +882,10 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         }
         // A cone or cylinder is split to fit the material it's cut from.
         making.rolled.room = (design.material.w, design.material.h);
+        // A shadow box is made from the picture selected.
+        if s.which == Which::ShadowBox {
+            making.shadow.picture = picture.and_then(|(id, _)| design.get(id)).cloned();
+        }
         // A pop-up card stands up the picture or shape selected.
         if s.which == Which::PopUp && s.popup.pops.iter().any(|p| p.kind == Pop::Picture) {
             making.popup.figure = selected_figure(design, &doc.view.selection).cloned();
@@ -850,6 +905,9 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         if s.which == Which::PopUp {
             popup_note(ui, &making.popup, t);
         }
+        if s.which == Which::ShadowBox {
+            shadow_note(ui, &making.shadow, t);
+        }
         let sheet = s.prints().then(|| Sheet::for_design(design, &doc.project.layout));
         let m = made(ui.ctx(), &making, design.material.w, sheet);
         let mut add = false;
@@ -864,8 +922,14 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             (Ok(parts), _, _) => {
                 if let Some(b) = template::bounds(parts) {
                     let size = format!("{} × {}", crate::design::length_text(b.w(), inches), crate::design::length_text(b.h(), inches));
-                    // Pieces of a cone that each fit but not together go on mats of their own.
-                    let pieces_fit = s.which == Which::Cone && rolled::make(&making.rolled).is_ok_and(|m| !m.together);
+                    // Pieces of a cone, or of a shadow box, that each fit but not together go on mats
+                    // of their own.
+                    let room = (design.material.w + 1e-6, design.material.h + 1e-6);
+                    let pieces_fit = match s.which {
+                        Which::Cone => rolled::make(&making.rolled).is_ok_and(|m| !m.together),
+                        Which::ShadowBox => making.shadow.size.0 <= room.0 && making.shadow.size.1 <= room.1,
+                        _ => false,
+                    };
                     if pieces_fit {
                         note(ui, &format!("It comes out {size} with its pieces in rows."), t);
                     } else if b.w() > design.material.w + 1e-6 || b.h() > design.material.h + 1e-6 {
@@ -1095,6 +1159,10 @@ mod tests {
             frame(&ctx, &mut app, &mut time);
             let m = ctx.data(|d| d.get_temp::<Made>(made_id)).unwrap();
             assert_eq!(m.of.which, which);
+            if which == Which::ShadowBox {
+                assert!(m.parts.unwrap_err().contains("Select the picture"), "a shadow box needs one");
+                continue;
+            }
             assert!(m.parts.is_ok(), "{which:?}: {:?}", m.parts.err());
             assert_eq!(m.loose, 0, "{which:?}");
         }
@@ -1267,6 +1335,63 @@ mod tests {
         assert!(crate::design::print::check(design, &doc.project.layout).is_ok());
         assert!(doc.undo());
         assert_eq!(doc.design().unwrap().shapes.len(), 1, "taken away in one go");
+    }
+
+    #[test]
+    fn a_pop_up_card_and_a_shadow_box_are_made_from_what_s_selected_in_one_undo_step() {
+        use crate::design::picture::{self, Picture};
+        use crate::design::{Kind, Material};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        app.pending.push("design.templates".into());
+        frame(&ctx, &mut app, &mut time);
+        let img = image::RgbaImage::from_fn(200, 200, |x, y| {
+            image::Rgba(if (x / 50 + y / 50) % 2 == 0 { [30, 30, 30, 255] } else { [230, 230, 230, 255] })
+        });
+        let p = Picture::from_bytes(picture::tests::png(&img, Some(127.0))).unwrap();
+        let doc = app.doc_mut().unwrap();
+        let (mut pic, mut heart) = (0, 0);
+        doc.edit_design("", 0.0, |d| {
+            d.material = Material { w: 304.8, h: 304.8 };
+            pic = d.add(Shape { x: 100.0, y: 100.0, ..picture::shape(p, "Checks") });
+            heart = d.add(Shape::new(Kind::Heart { w: 30.0, h: 27.0 }, (200.0, 200.0)));
+        });
+        let made_id = Id::new("design_template_made");
+        let make = |ctx: &egui::Context, app: &mut App, time: &mut f64, selected: u64, s: Templates| {
+            app.doc_mut().unwrap().view.selection = vec![selected];
+            ctx.data_mut(|d| d.insert_temp(settings_id(), s));
+            frame(ctx, app, time);
+            ctx.data(|d| d.get_temp::<Made>(made_id)).unwrap()
+        };
+
+        // A pop-up card standing the heart up.
+        let mut s = Templates { which: Which::PopUp, ..Templates::default() };
+        s.popup.pops = vec![PopUp::new(Pop::Picture)];
+        let m = make(&ctx, &mut app, &mut time, heart, s);
+        assert_eq!(m.of.popup.figure.as_ref().map(|f| f.id), Some(heart));
+        let doc = app.doc_mut().unwrap();
+        let ids = add_made(doc, &m, None, 1.0);
+        let design = doc.design().unwrap();
+        assert!(ids.contains(&heart) && design.get(heart).unwrap().hidden);
+        assert_eq!(design.shapes.len(), 2 + 4 + 2, "the card, its cuts and folds, and the cover");
+        assert!(doc.undo());
+        assert!(!doc.design().unwrap().get(heart).unwrap().hidden && doc.design().unwrap().shapes.len() == 2, "undone in one go");
+
+        // A shadow box of the picture.
+        let s = Templates {
+            which: Which::ShadowBox,
+            shadow: ShadowBox { size: (60.0, 60.0), frame: 5.0, ..ShadowBox::default() },
+            ..Templates::default()
+        };
+        let m = make(&ctx, &mut app, &mut time, pic, s);
+        assert_eq!(m.of.shadow.picture.as_ref().map(|p| p.id), Some(pic));
+        let doc = app.doc_mut().unwrap();
+        let ids = add_made(doc, &m, None, 1.0);
+        assert_eq!(ids.len(), 4 + 3, "four layers and three spacers");
+        assert!(doc.design().unwrap().get(pic).unwrap().hidden);
+        assert!(doc.undo());
+        assert_eq!(doc.design().unwrap().shapes.len(), 2);
     }
 
     #[test]

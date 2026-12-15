@@ -550,7 +550,7 @@ fn touching(labels: &[u8], w: usize, h: usize, own: &dyn Fn(u8) -> bool, above: 
 
 /// How far each pixel's middle is from the nearest pixel that's `on`, squared, in pixels:
 /// down each column, then along each row (Felzenszwalb and Huttenlocher's distance transform).
-fn distances(on: &[bool], w: usize, h: usize) -> Vec<f64> {
+pub(super) fn distances(on: &[bool], w: usize, h: usize) -> Vec<f64> {
     let mut d: Vec<f64> = on.iter().map(|&o| if o { 0.0 } else { FAR }).collect();
     let (mut line, mut out) = (Vec::with_capacity(h.max(w)), Vec::with_capacity(h.max(w)));
     for x in 0..w {

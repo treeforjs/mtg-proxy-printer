@@ -901,6 +901,25 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     plain folded card 3 mm bigger at its edges, its fold in line with the card's, to
     glue the card into round its edges, clear of the pop-ups, hiding the holes they
     leave.
+  - a **shadow box**: the picture you've selected in layers of card to stack in a box,
+    with spacers between them, so its parts stand at different depths. **Box** is the
+    size inside the box, which each layer and spacer is cut to. The picture covers the
+    opening in the frame, cropped to fill it, as it shows (turned or stretched), and is
+    split by how dark it is into as many tones as there are **Layers**, 2 to 8: the
+    back layer is whole, and each layer in front keeps only the parts at its tone or
+    nearer, so each is less of the one behind. **Nearest** sets whether the **Dark
+    parts** or the **Light parts** come nearest; a background you've taken out is at
+    the back. Every layer has a **Frame** round its edge to stack and glue by, and a
+    part that isn't joined to the frame is joined to it by a straight bridge as wide as
+    **Bridges**, so nothing falls out; card too thin to cut, specks and pinholes are
+    left out. **Spacers** sets how many frames, as wide as the layers', go between
+    each two layers to hold them apart. The pieces are named with their numbers from
+    the back, in the order they stack, spacers and all, and **Numbers** has the pen
+    write each one's number in the top of its frame. Each layer is shown in the colour
+    the picture is where it's the layer in front, so turn on **A mat for each colour**
+    in the Cut step to cut each from a card of its own (the spacers go together).
+    Adding them hides the picture, so it doesn't print; show it again to make them
+    again.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour, each piece

@@ -21,6 +21,7 @@ use super::jigsaw::{self, Jigsaw};
 use super::monogram::{self, Monogram};
 use super::popup::{self, PopUpCard};
 use super::rolled::{self, Rolled};
+use super::shadow::{self, ShadowBox};
 use super::text::{self, Text};
 use super::{Design, Kind, Op, Shape};
 
@@ -62,10 +63,11 @@ pub enum Which {
     Dice,
     Cone,
     PopUp,
+    ShadowBox,
 }
 
 impl Which {
-    pub const ALL: [Which; 16] = [
+    pub const ALL: [Which; 17] = [
         Which::TuckBox,
         Which::LidBox,
         Which::Envelope,
@@ -82,6 +84,7 @@ impl Which {
         Which::Dice,
         Which::Cone,
         Which::PopUp,
+        Which::ShadowBox,
     ];
 
     /// Whether it always prints, then cuts, laid out on a page: see [`Templates::make_on`].
@@ -108,6 +111,7 @@ impl Which {
             Which::Dice => "Paper dice",
             Which::Cone => "Cone or cylinder",
             Which::PopUp => "Pop-up card",
+            Which::ShadowBox => "Shadow box",
         }
     }
 
@@ -157,6 +161,9 @@ impl Which {
             }
             Which::PopUp => {
                 "A card that stands open at a right angle, its pop-ups cut and scored across the fold: boxes, V-folds, and the picture or shape selected standing on a box. They're spaced evenly along the fold, in order. A box's height is how high its top stands, and its depth how far it stands out from the back; a V-fold's reach is how far its slit goes each side of the fold."
+            }
+            Which::ShadowBox => {
+                "The picture selected in layers of card to stack in a box, spacers between them: it's split by how dark it is, the back layer whole and each one in front keeping only what's nearer. Each layer has a frame round it, and what isn't joined to the frame is joined by a bridge, so nothing falls out."
             }
         }
     }
@@ -276,6 +283,8 @@ pub struct Templates {
     pub rolled: Rolled,
     /// A pop-up card: its size, its pop-ups and its cover.
     pub popup: PopUpCard,
+    /// A shadow box: its size, its layers, frames and spacers.
+    pub shadow: ShadowBox,
 }
 
 impl Default for Templates {
@@ -308,6 +317,7 @@ impl Default for Templates {
             dice: Dice::default(),
             rolled: Rolled::default(),
             popup: PopUpCard::default(),
+            shadow: ShadowBox::default(),
         }
     }
 }
@@ -331,6 +341,7 @@ impl Templates {
             Which::Monogram => vec![monogram::make(&self.monogram)?],
             Which::Cone => rolled::make(&self.rolled)?.parts,
             Which::PopUp => popup::make(&self.popup)?,
+            Which::ShadowBox => shadow::make(&self.shadow, material_w)?,
             Which::Dice if !self.prints() => dice::on_sheet(&self.dice, &games::Sheet::across(material_w))?.parts(),
             Which::QrCode if !self.prints() => vec![codes::make(&self.codes, Code::Qr)?],
             Which::Barcode if !self.prints() => vec![codes::make(&self.codes, Code::Bar)?],

@@ -47,7 +47,7 @@ Ticked off as each one is done:
 - [x] Paper dice: d4 to d20 nets with glue tabs and printed numbers
 - [x] Cones and cylinders unrolled: lampshades, party hats and cup sleeves
 - [x] Pop-up cards: V-folds, parallel folds and a pop-up from a picture
-- [ ] Shadow boxes: a picture in stacked layers of card, with spacer frames
+- [x] Shadow boxes: a picture in stacked layers of card, with spacer frames
 - [ ] Papercraft from 3D models: an OBJ or STL unfolded into nets with numbered tabs
 - [ ] Sewing and quilting: pattern pieces with seam allowance and notches
 - [ ] A photo drawn with the pen: hatching, stippling or one continuous line

@@ -39,6 +39,7 @@ pub mod repeat;
 pub mod rhinestone;
 pub mod rolled;
 pub mod separation;
+pub mod shadow;
 pub mod stencil;
 pub mod sticker;
 pub mod template;

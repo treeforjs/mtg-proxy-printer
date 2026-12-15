@@ -174,6 +174,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   above the box. Valley folds are scored and mountain folds cut in dashes, so they're told
   apart, and the section says which way each folds. Each pop-up is checked to fold flat
   inside the shut card, and a cover to glue it into can come with it.
+- **Shadow boxes**, under Templates: the selected picture split by how dark it is into 2 to
+  8 layers of card to stack in a box, each keeping the parts at its depth or nearer and
+  joined to a frame round its edge, with a bridge wherever a part would fall out, and
+  spacer frames between the layers, all sized to the box. The pieces are numbered from the
+  back, the pen can write the numbers on, and each layer shows in the colour it is in the
+  picture, to cut each from its own card.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the
