@@ -2,6 +2,7 @@
 //! image for. Lists that only name cards get Scryfall's default printing; this is how to pick
 //! the one you meant.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use egui::{RichText, Ui, vec2};
@@ -88,10 +89,21 @@ pub(crate) fn has_printings(card: &CardEntry) -> bool {
 /// again after its front, and with `only_default`, only cards whose printing Scryfall picked.
 pub(crate) fn step_targets(cards: &[CardEntry], only_default: bool) -> Vec<usize> {
     let mut out: Vec<usize> = Vec::new();
+    // The names stepped to so far, by printing (see `same_printing`): looked up rather than
+    // searched, as the Cards panel asks on every frame, and a cube has hundreds of cards.
+    let mut names: HashMap<(String, &str), Vec<String>> = HashMap::new();
     for (i, c) in cards.iter().enumerate() {
-        let repeat = out.iter().filter_map(|&j| cards.get(j)).any(|o| same_printing(o, c) && !o.name.eq_ignore_ascii_case(&c.name));
+        let printing = match (&c.set, &c.number) {
+            (Some(set), Some(number)) => Some((set.to_ascii_lowercase(), number.as_str())),
+            _ => None,
+        };
+        let name = c.name.to_ascii_lowercase();
+        let repeat = printing.as_ref().and_then(|p| names.get(p)).is_some_and(|seen| seen.iter().any(|n| *n != name));
         if has_printings(c) && !repeat && (!only_default || c.default_printing) {
             out.push(i);
+            if let Some(p) = printing {
+                names.entry(p).or_default().push(name);
+            }
         }
     }
     out
@@ -448,6 +460,35 @@ mod tests {
         ];
         assert_eq!(step_targets(&cards, false), vec![0, 3, 4]);
         assert_eq!(step_targets(&cards, true), vec![0, 4]);
+    }
+
+    #[test]
+    fn stepping_through_a_big_list_finds_what_a_card_by_card_look_would() {
+        // Each card against every one stepped to before it, as it was first written.
+        let one_by_one = |cards: &[CardEntry], only_default: bool| {
+            let mut out: Vec<usize> = Vec::new();
+            for (i, c) in cards.iter().enumerate() {
+                let repeat = out.iter().filter_map(|&j| cards.get(j)).any(|o| same_printing(o, c) && !o.name.eq_ignore_ascii_case(&c.name));
+                if has_printings(c) && !repeat && (!only_default || c.default_printing) {
+                    out.push(i);
+                }
+            }
+            out
+        };
+        // Faces in twos and threes, sets in either case, the same card again, and own images.
+        let cards: Vec<CardEntry> = (0..600)
+            .map(|i| {
+                let set = ["isd", "ISD", "mid", "neo"][i % 4];
+                let name = ["Delver", "DELVER", "Aberration", "Opt", "Bolt"][i * 7 % 5];
+                match i % 9 {
+                    0 => entry(name, None, "", false),
+                    _ => entry(name, Some(set), &(i % 37).to_string(), i % 3 != 0),
+                }
+            })
+            .collect();
+        for only_default in [false, true] {
+            assert_eq!(step_targets(&cards, only_default), one_by_one(&cards, only_default));
+        }
     }
 
     #[test]

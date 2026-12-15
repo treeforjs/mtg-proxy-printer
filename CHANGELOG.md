@@ -456,6 +456,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - **The PDF of a big deck** is made seven times as quickly: card images are prepared for
   printing several at once. Twelve sheets of a 540-card cube take 0.2 s rather than 1.5
   the first time, and 19 ms rather than 57 once the images are prepared.
+- **Scrolling a big deck** keeps up: thumbnails are made on up to four threads rather
+  than two, and the Cards panel does less on each frame. Scrolled through a 540-card
+  cube, its thumbnails are all there in 0.15 s rather than 0.27, and a frame takes 0.4 ms
+  rather than 0.8.
 
 ### Cards
 

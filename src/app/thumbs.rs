@@ -8,7 +8,11 @@ use std::sync::{Arc, Mutex};
 
 /// Tall enough to stay sharp on a large high-DPI canvas.
 const THUMB_HEIGHT: u32 = 560;
-const WORKERS: usize = 2;
+/// Decoding threads: a core is left for drawing, and scrolling a long list of cards keeps up
+/// with up to four.
+fn workers() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1)).clamp(2, 4)
+}
 /// Search previews show smaller; decoding them smaller keeps long searches light.
 const PREVIEW_HEIGHT: u32 = 420;
 /// Previews kept as textures; older ones reload from the disk cache when scrolled back to.
@@ -55,7 +59,7 @@ impl Thumbs {
         let (done_tx, done_rx) = channel::<Decoded>();
         let req_rx = Arc::new(Mutex::new(req_rx));
         let mut ok = false;
-        for i in 0..WORKERS {
+        for i in 0..workers() {
             let (rx, tx, ctx) = (req_rx.clone(), done_tx.clone(), ctx.clone());
             ok |= std::thread::Builder::new()
                 .name(format!("thumbs-{i}"))
@@ -126,6 +130,10 @@ impl Thumbs {
 
     /// An image's size in pixels, read from its header the first time.
     pub fn pixel_size(&mut self, path: &Path) -> Option<(u32, u32)> {
+        // Asked for every card on every frame: no copy of the path once it's known.
+        if let Some(size) = self.sizes.get(path) {
+            return *size;
+        }
         *self.sizes.entry(path.to_path_buf()).or_insert_with(|| crate::images::pixel_size(path))
     }
 
@@ -139,5 +147,48 @@ impl Thumbs {
     pub fn forget(&mut self, path: &Path) {
         self.map.remove(path);
         self.sizes.remove(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_thumbnails_load_at_once_and_sizes_are_read_once() {
+        let dir = std::env::temp_dir().join(format!("mtgpp-thumbs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Taller than a thumbnail, so each is made smaller, and one too short to be.
+        let paths: Vec<PathBuf> = (0..12u8)
+            .map(|i| {
+                let path = dir.join(format!("{i}.png"));
+                let h = if i == 0 { 100 } else { 700 };
+                image::RgbaImage::from_pixel(500, h, image::Rgba([i * 20, 40, 90, 255])).save(&path).unwrap();
+                path
+            })
+            .collect();
+        let ctx = egui::Context::default();
+        let mut thumbs = Thumbs::new(&ctx);
+        assert!(workers() >= 2 && workers() <= 4);
+        for p in &paths {
+            assert!(matches!(thumbs.get(p), Thumb::Loading));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while thumbs.loading() > 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            thumbs.poll(&ctx);
+        }
+        for (i, p) in paths.iter().enumerate() {
+            let Thumb::Ready { size, .. } = thumbs.get(p) else { panic!("{} loaded", p.display()) };
+            assert_eq!(*size, if i == 0 { [500, 100] } else { [400, THUMB_HEIGHT] });
+        }
+        // An image's size is read from its file once, and again only once forgotten.
+        assert_eq!(thumbs.pixel_size(&paths[1]), Some((500, 700)));
+        image::RgbaImage::from_pixel(50, 70, image::Rgba([0, 0, 0, 255])).save(&paths[1]).unwrap();
+        assert_eq!(thumbs.pixel_size(&paths[1]), Some((500, 700)));
+        thumbs.forget(&paths[1]);
+        assert_eq!(thumbs.pixel_size(&paths[1]), Some((50, 70)));
+        assert_eq!(thumbs.pixel_size(&dir.join("none.png")), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
