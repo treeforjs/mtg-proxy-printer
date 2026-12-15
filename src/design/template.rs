@@ -1,23 +1,25 @@
 //! Templates: things made by folding (a tuck box, a box with a lid, an envelope, a folded
-//! card), gift tags and cake toppers, made to the size asked rather than stretched to it, so
-//! flaps and tabs stay the size they work at. Each is an outline to cut and, where it folds,
-//! its folds as a shape of their own set to Score, grouped with it.
+//! card, a box for a deck of cards), gift tags and cake toppers, made to the size asked
+//! rather than stretched to it, so flaps and tabs stay the size they work at. Each is an
+//! outline to cut and, where it folds, its folds as a shape of their own set to Score,
+//! grouped with it.
 
 use std::f64::consts::PI;
 
 use super::boolean::{self, Area};
+use super::games;
 use super::geom::{self, Bounds, El, Point};
 use super::text::{self, Text};
 use super::{Design, Kind, Op, Shape};
 
 /// The smallest a box, a card or a tag can be each way, in millimetres.
-const MIN_MM: f64 = 15.0;
+pub(super) const MIN_MM: f64 = 15.0;
 /// How much bigger an envelope is than its card, each side.
 pub const EASE_MM: f64 = 3.0;
 /// How much bigger a lid is than its box, each side, to slip over it.
 pub const LID_PLAY_MM: f64 = 1.0;
 /// The room left between the parts of a template.
-const GAP_MM: f64 = 10.0;
+pub(super) const GAP_MM: f64 = 10.0;
 
 /// Card sizes, folded, as they're sold: (name, width, height) in millimetres.
 pub const CARD_SIZES: [(&str, f64, f64); 5] = [
@@ -38,10 +40,11 @@ pub enum Which {
     Card,
     Tags,
     Topper,
+    DeckBox,
 }
 
 impl Which {
-    pub const ALL: [Which; 6] = [Which::TuckBox, Which::LidBox, Which::Envelope, Which::Card, Which::Tags, Which::Topper];
+    pub const ALL: [Which; 7] = [Which::TuckBox, Which::LidBox, Which::Envelope, Which::Card, Which::Tags, Which::Topper, Which::DeckBox];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -51,6 +54,7 @@ impl Which {
             Which::Card => "Folded card",
             Which::Tags => "Gift tags",
             Which::Topper => "Cake topper",
+            Which::DeckBox => "Deck box",
         }
     }
 
@@ -70,6 +74,9 @@ impl Which {
             Which::Tags => "Each with a hole for the string, laid out in rows across the material.",
             Which::Topper => {
                 "The words on a bar, with stakes to push into the cake. Letters that touch the bar are joined to it; a font with heavy letters holds up best."
+            }
+            Which::DeckBox => {
+                "Sized for the cards, how many there are and the sleeves they're in, with a little room so the deck slides in and out. It folds and glues like the tuck box, or the box with a lid."
             }
         }
     }
@@ -169,6 +176,8 @@ pub struct Templates {
     pub font: String,
     pub topper_w: f64,
     pub stake: f64,
+    /// The deck a deck box is for.
+    pub deck: games::Deck,
 }
 
 impl Default for Templates {
@@ -191,6 +200,7 @@ impl Default for Templates {
             font: text::FALLBACK.to_owned(),
             topper_w: 150.0,
             stake: 80.0,
+            deck: games::Deck::default(),
         }
     }
 }
@@ -198,7 +208,7 @@ impl Default for Templates {
 impl Templates {
     /// The template chosen, made: each part its outline (holes and all) and its folds,
     /// placed from the top-left of the whole. Tags are laid out in rows as wide as
-    /// `material_w` takes.
+    /// `material_w` takes, and a deck box is turned to fit it if it can be.
     pub fn make(&self, material_w: f64) -> Result<Vec<Vec<Shape>>, String> {
         Ok(match self.which {
             Which::TuckBox => vec![tuck_box(&self.tuck)?],
@@ -207,6 +217,7 @@ impl Templates {
             Which::Card => vec![card(self.card, self.fold, self.corner)?],
             Which::Tags => tags(self.tag, self.hole, self.tag_shape, self.tags, material_w)?,
             Which::Topper => vec![topper(&self.words, &self.font, self.topper_w, self.stake)?],
+            Which::DeckBox => games::deck_box(&self.deck, material_w)?,
         })
     }
 }
@@ -304,7 +315,7 @@ fn too_small(what: &str, sizes: &[f64]) -> Result<(), String> {
 
 /// A reverse tuck end box: four walls in a row with a glue tab down the side, a lid with a
 /// tongue at the top of the back and at the bottom of the front, and dust flaps on the sides.
-fn tuck_box(b: &BoxSize) -> Result<Vec<Shape>, String> {
+pub(super) fn tuck_box(b: &BoxSize) -> Result<Vec<Shape>, String> {
     let BoxSize { w, d, h } = *b;
     too_small("A box", &[w, d, h])?;
     // The glue tab, the dust flaps, the tongue that tucks in, and how much narrower it is
@@ -381,7 +392,7 @@ fn tray(w: f64, d: f64, h: f64, name: &str) -> Vec<Shape> {
 }
 
 /// A box and its lid, side by side, each a part of its own so they can be nested apart.
-fn lid_box(b: &BoxSize, lid: f64) -> Result<Vec<Vec<Shape>>, String> {
+pub(super) fn lid_box(b: &BoxSize, lid: f64) -> Result<Vec<Vec<Shape>>, String> {
     too_small("A box", &[b.w, b.d, b.h])?;
     if lid.is_nan() || lid < 5.0 {
         return Err("The lid needs to be at least 5 mm deep.".into());

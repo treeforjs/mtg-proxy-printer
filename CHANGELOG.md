@@ -49,6 +49,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   material, each with a hole for its string; and a cake topper of your own words,
   welded to a bar with stakes below. Each is cut round with its folds scored, grouped
   and placed in the middle of the material.
+- **A deck box for a deck**, from **Make a deck box for this deck** in the command
+  palette while a card project is open: a new design with a box sized for the
+  project's cards, how many there are and the sleeves they're in (none, penny,
+  standard or double-sleeved), with a little room to spare. It's a tuck box, or a box
+  with a lid that the cards lie flat in, and **Deck box** under Templates makes one
+  for any number of cards of any size.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

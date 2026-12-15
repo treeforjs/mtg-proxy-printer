@@ -110,7 +110,7 @@ pub const COMMANDS: &[Command] = &[
         cmd("design.shapes", "Find a shape…", "Design › Shapes", Some("shapes")),
         "library more arrow speech bubble frame banner ribbon badge label flower leaf holiday christmas halloween",
     ),
-    kw(cmd("design.templates", "Templates…", "Design", Some("package")), "box tuck lid envelope folded card gift tag cake topper net"),
+    kw(cmd("design.templates", "Templates…", "Design", Some("package")), "box tuck lid envelope folded card gift tag cake topper net deck sleeves"),
     kw(
         cmd("design.import", "Import a drawing or picture…", "Design", Some("file-up")),
         "open outline vector cut file svg dxf inkscape illustrator cad png jpg jpeg photo image picture",
@@ -202,6 +202,7 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("cards.fill_tokens", "Fill the last sheet with tokens", "Cards", Some("layout-grid")), "empty spots gaps spare emblem treasure"),
     kw(cmd("cards.fill_reprints", "Fill the last sheet from Reprints", "Cards", Some("layout-grid")), "empty spots gaps again misprint miscut"),
     kw(cmd("cards.fill_copies", "Fill the last sheet with the selected card", "Cards", Some("layout-grid")), "empty spots gaps spare copies extra"),
+    kw(cmd("cards.deck_box", "Make a deck box for this deck", "Cards", Some("package")), "tuck box case sleeves sleeved double template"),
     kw(
         cmd("cards.export_list", "Export card list", "Cards", Some("file-output")),
         "moxfield archidekt mtggoldfish tappedout deckstats aetherhub cube cobra csv copy text deck",

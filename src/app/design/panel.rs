@@ -79,6 +79,9 @@ impl App {
         if let Some(on) = self.print_command_enabled(id) {
             return Some(on);
         }
+        if let Some(on) = self.deck_command_enabled(id) {
+            return Some(on);
+        }
         let doc = self.doc().filter(|d| d.project.is_design());
         let design = doc.and_then(Doc::design);
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
@@ -112,7 +115,7 @@ impl App {
     /// Delete, mean something else when a card project is open).
     pub(in crate::app) fn run_design(&mut self, ctx: &egui::Context, id: &str) -> bool {
         let now = ctx.input(|i| i.time);
-        if self.run_print_command(ctx, id) {
+        if self.run_print_command(ctx, id) || self.run_deck_command(ctx, id) {
             return true;
         }
         if id == "file.new_design" {

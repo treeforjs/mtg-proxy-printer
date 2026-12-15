@@ -699,6 +699,14 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     sit on, with stakes to push into the cake (one on a small topper, two on a wider
     one). A font with heavy letters holds up best; dots that don't touch the rest
     (like an i's) are pointed out, as they'd come away as loose pieces.
+  - a **deck box** for a deck of cards: their size (Magic's 63 × 88 mm, poker,
+    Japanese small or your own), how many there are and the sleeves they're in
+    (none, penny, standard or double-sleeved) give the size inside, with 2 mm to
+    spare round the cards and room for five more. It's a tuck box, the cards standing
+    up in it, or a box with a lid, the cards lying flat. When it's too wide for the
+    material, a tuck box is turned if that fits, and a lid goes below its box. With a
+    card project open, **Make a deck box for this deck** in the command palette makes
+    one for its cards, at the project's card size, in a new design.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour, each piece

@@ -1,14 +1,19 @@
 //! The Templates section of the design inspector: a box, an envelope, a folded card, gift
-//! tags or a cake topper, made to the size typed in and added to the design.
+//! tags, a cake topper or a deck box, made to the size typed in and added to the design.
+//! A card project can make a deck box for its deck, in a new design.
 
 use egui::{Id, Ui};
 
-use craft_ui::{Tokens, Variant};
+use craft_ui::{Toast, Tokens, Variant};
 
+use super::super::App;
+use super::super::commands::Mode;
 use super::super::doc::Doc;
 use super::panel::{font_picker, length, note, row};
+use crate::design::games::{Deck, DeckStyle, Sleeves};
 use crate::design::template::{self, BoxSize, CARD_SIZES, Flap, Fold, TagShape, Templates, Which};
-use crate::design::{Design, Shape};
+use crate::design::{Design, Shape, length_text};
+use crate::layout::LayoutSettings;
 
 const SECTION: &str = "design_templates";
 
@@ -77,6 +82,57 @@ fn card_sizes(ui: &mut Ui, salt: &str, size: &mut (f64, f64)) {
             }
         }
     });
+}
+
+/// A deck's cards: their size, how many, the sleeves they're in, and the box's style.
+fn deck_rows(ui: &mut Ui, deck: &mut Deck, inches: bool, t: &Tokens) {
+    row(ui, "Cards", t, |ui| {
+        let near = |c: &crate::layout::CardSize| (c.width - deck.card.0).abs() < 0.05 && (c.height - deck.card.1).abs() < 0.05;
+        let current = crate::layout::CARD_SIZES.iter().find(|c| near(c)).map_or("Custom", |c| c.label);
+        egui::ComboBox::from_id_salt("design_template_deck_card").selected_text(current).width(ui.available_width()).show_ui(ui, |ui| {
+            for c in crate::layout::CARD_SIZES {
+                if ui.selectable_label(current == c.label, c.label).clicked() {
+                    deck.card = (c.width, c.height);
+                }
+            }
+        });
+    });
+    if let Some(v) = row(ui, "", t, |ui| pair(ui, deck.card, inches)) {
+        deck.card = v;
+    }
+    row(ui, "How many", t, |ui| ui.add(egui::DragValue::new(&mut deck.cards).range(1..=1000).speed(0.25)));
+    row(ui, "Sleeves", t, |ui| {
+        egui::ComboBox::from_id_salt("design_template_sleeves").selected_text(deck.sleeves.label()).width(ui.available_width()).show_ui(ui, |ui| {
+            for v in Sleeves::ALL {
+                if ui.selectable_label(deck.sleeves == v, v.label()).clicked() {
+                    deck.sleeves = v;
+                }
+            }
+        });
+    });
+    row(ui, "Style", t, |ui| choice(ui, &mut deck.style, &DeckStyle::ALL, DeckStyle::label));
+}
+
+/// What a deck box holds, and how big it is inside.
+fn deck_note(deck: &Deck, inches: bool) -> String {
+    let inside = deck.inside();
+    let (w, h, deep) = match deck.style {
+        DeckStyle::Tuck => (inside.w, inside.h, inside.d),
+        DeckStyle::Lid => (inside.w, inside.d, inside.h),
+    };
+    let (sw, sh) = deck.sleeves.sleeved(deck.card);
+    let cards = if deck.cards == 1 { "1 card".to_owned() } else { format!("{} cards", deck.cards) };
+    let what = match deck.sleeves {
+        Sleeves::None => format!("{cards}, {} × {}", length_text(sw, inches), length_text(sh, inches)),
+        s => format!("{cards} in {}, {} × {}", s.label().to_lowercase(), length_text(sw, inches), length_text(sh, inches)),
+    };
+    format!(
+        "Inside it's {} × {} and {} deep: {what}, with room for {} more.",
+        length_text(w, inches),
+        length_text(h, inches),
+        length_text(deep, inches),
+        crate::design::games::SPARE_CARDS
+    )
 }
 
 fn choice<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, all: &[T], label: impl Fn(T) -> &'static str) {
@@ -156,8 +212,12 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
                     s.stake = v;
                 }
             }
+            Which::DeckBox => deck_rows(ui, &mut s.deck, inches, t),
         }
         note(ui, s.which.about(), t);
+        if s.which == Which::DeckBox {
+            note(ui, &deck_note(&s.deck, inches), t);
+        }
         let m = made(ui.ctx(), &s, design.material.w);
         let mut add = None;
         match &m.parts {
@@ -206,6 +266,61 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
     });
 }
 
+impl App {
+    /// Whether a command for a card project's deck can run now; None for other commands.
+    pub(in crate::app) fn deck_command_enabled(&self, id: &str) -> Option<bool> {
+        let deck = self.doc().is_some_and(|d| !d.project.is_design() && !d.project.cards.is_empty());
+        match id {
+            "cards.deck_box" => Some(deck),
+            _ => None,
+        }
+    }
+
+    /// Run a command for a card project's deck. False for other commands.
+    pub(in crate::app) fn run_deck_command(&mut self, ctx: &egui::Context, id: &str) -> bool {
+        match id {
+            "cards.deck_box" => self.deck_box_for_deck(ctx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// A new design with a deck box in it for the open project's cards, at their size, and
+    /// the Templates section open to change it.
+    fn deck_box_for_deck(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        let Some(d) = self.doc().filter(|d| !d.project.is_design() && !d.project.cards.is_empty()) else { return };
+        let (title, layout) = (d.title(), d.project.layout.clone());
+        let mut s = kept(ctx);
+        s.which = Which::DeckBox;
+        s.deck.cards = u32::try_from(d.project.total_cards()).unwrap_or(u32::MAX);
+        s.deck.card = crate::layout::card_size(&layout.card).map_or(Deck::default().card, |c| (c.width, c.height));
+        ctx.data_mut(|d| d.insert_temp(settings_id(), s.clone()));
+        let Some(doc) = self.design_for_deck(&title, layout, "deck box") else { return };
+        let Some(material_w) = doc.design().map(|d| d.material.w) else { return };
+        match s.make(material_w) {
+            Ok(parts) => doc.edit_design("", now, |d| {
+                d.add_template(parts);
+            }),
+            Err(e) => self.toasts.push(Toast::error(e)),
+        }
+    }
+
+    /// Open a new design for a card project's deck, named after it, printing on its paper
+    /// with its registration marks, with the Templates section open.
+    fn design_for_deck(&mut self, title: &str, layout: LayoutSettings, what: &str) -> Option<&mut Doc> {
+        self.new_design();
+        self.home = false;
+        self.mode = Mode::Cards;
+        let doc = self.doc_mut()?;
+        doc.name = Some(format!("{title} {what}"));
+        doc.project.layout = layout;
+        doc.relayout();
+        doc.view.open_templates = true;
+        Some(doc)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::super::App;
@@ -249,5 +364,47 @@ mod tests {
         frame(&ctx, &mut app, &mut time);
         assert!(ctx.data(|d| d.get_temp::<Made>(made_id)).unwrap().parts.is_err());
         assert_eq!(kept(&ctx).which, Which::Topper, "the settings are kept");
+    }
+
+    #[test]
+    fn a_card_project_makes_a_deck_box_for_its_deck() {
+        use crate::project::{CardEntry, Project};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        assert!(!app.command_enabled("cards.deck_box"), "no deck");
+        let card = |name: &str, copies| CardEntry { copies, ..CardEntry::from_image(std::path::Path::new(name)) };
+        let mut project = Project { cards: vec![card("island.png", 40), card("brainstorm.png", 20)], ..Project::default() };
+        project.layout.card = "poker".into();
+        project.layout.paper = "a4".into();
+        let id = app.new_doc_id();
+        let mut doc = Doc::new(id, project, None);
+        doc.name = Some("Mono Blue".into());
+        app.add_doc(doc);
+        assert!(app.command_enabled("cards.deck_box"));
+        app.pending.push("cards.deck_box".into());
+        frame(&ctx, &mut app, &mut time);
+        // A new design, named for the deck, printing on its paper.
+        assert!(app.designing());
+        assert!(!app.command_enabled("cards.deck_box"), "not from a design");
+        let doc = app.doc().unwrap();
+        assert_eq!(doc.title(), "Mono Blue deck box");
+        assert_eq!(doc.project.layout.paper, "a4");
+        // The Templates section is set to the deck: 60 poker-size cards.
+        let s = kept(&ctx);
+        assert_eq!(s.which, Which::DeckBox);
+        assert_eq!((s.deck.cards, s.deck.card), (60, (63.5, 88.9)));
+        // The box is in it, folds and all, as one undo step.
+        let design = doc.design().unwrap();
+        let inside = s.deck.inside();
+        assert_eq!(design.shapes.len(), 2);
+        let folds = design.shapes.iter().find(|s| s.op == crate::design::Op::Score).unwrap();
+        let tall = folds.polys().iter().filter(|p| ((p.pts[1].1 - p.pts[0].1).abs() - inside.h).abs() < 0.01).count();
+        assert_eq!(tall, 4, "the walls are as tall as a sleeved poker card and a little more");
+        assert!(inside.h > 88.9 + 3.0 && inside.w > 63.5 + 3.0);
+        let doc = app.doc_mut().unwrap();
+        assert!(doc.undo());
+        assert!(doc.design().unwrap().shapes.is_empty());
+        assert!(!doc.can_undo());
     }
 }
