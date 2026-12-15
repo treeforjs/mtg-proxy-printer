@@ -122,6 +122,7 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.slice", "Slice", "Design › Combine", Some("slice")), "cut divide split pieces knife line"),
     kw(cmd("design.uncombine", "Uncombine", "Design › Combine", Some("split")), "take apart separate break"),
     kw(cmd("design.offset", "Offset", "Design", Some("square-square")), "outline border sticker shadow grow shrink inset outset layer"),
+    kw(cmd("design.stencil", "Stencil: add bridges", "Design", Some("spray-can")), "bridges islands middles letters hold sheet spray paint"),
     kw(
         cmd("design.show_every_piece", "Show every piece of the outline", "Design › Contour", Some("eye")),
         "contour left out hidden holes bring back restore",
@@ -330,6 +331,7 @@ pub const ICONS_USED: &[&str] = &[
     "slice",
     "split",
     "square-square",
+    "spray-can",
     "link",
     "unlink",
     "package",

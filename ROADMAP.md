@@ -47,7 +47,7 @@ Ticked off as each one is done:
 - [x] Score fold lines
 - [x] Perforated and dashed cuts
 - [x] Fills for pens: a shape's inside shaded with pen lines, for pens and the Heat Pen
-- [ ] Stencil bridges, so the middles of letters like O and A stay on
+- [x] Stencil bridges, so the middles of letters like O and A stay on
 - [x] Both tool holders in one job, in the right order
 - [x] The Kraft and rotary blades, the punch tool (rhinestone templates) and the Heat Pen
 - [x] Inner cuts before outer ones

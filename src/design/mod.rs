@@ -22,6 +22,7 @@ pub mod picture;
 pub mod print;
 pub mod render;
 pub mod rhinestone;
+pub mod stencil;
 pub mod sticker;
 pub mod template;
 pub mod text;

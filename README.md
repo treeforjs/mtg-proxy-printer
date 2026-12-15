@@ -778,6 +778,15 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   one outline round them all, joined where they come near each other, or one for
   each. The offset goes behind the selection in a colour no other shape has, so it
   stands out. A line gets a band round it, as wide on each side as the distance.
+- **Stencil** holds the middles of letters on, so they don't fall out when you cut
+  a stencil: the middle of an O, an A or a 4, or a hole in any shape. With shapes or
+  text selected that have middles, the inspector shows how many there are and a
+  picture of the result. Set how wide the bridges are (1.5 mm to start with), one or
+  two to each middle (with two an O is cut as a left and a right half, with one as
+  a C), and their angle (upright to start with). **Add the bridges**
+  replaces the selection with its bridged outline in one step, text included; a
+  middle inside a middle is held on too, and shapes with no middles are left as they
+  were.
 - **Contour** leaves out some of the separate outlines a shape is drawn with: the
   hole in a letter, to fill it in, or one piece of an imported drawing you don't
   want cut. Select the shape and click the piece in the picture under Contour in

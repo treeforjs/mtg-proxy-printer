@@ -1,7 +1,9 @@
 //! The selection's outline, in the inspector: warps, the pieces of an outline left out, weld,
-//! slice and the other ways of combining shapes, and offsets; and the commands behind them.
+//! slice and the other ways of combining shapes, offsets and stencil bridges; and the commands
+//! behind them.
 
 mod contour;
+mod stencil;
 mod warp;
 
 use egui::{RichText, Ui, vec2};
@@ -19,7 +21,7 @@ use crate::design::{Design, MM_PER_INCH};
 const SLICE_TIP: &str = "Slice: cut two overlapping shapes into their separate pieces, or a shape in two along a line across it";
 
 /// The commands here, besides Combine's.
-const COMMANDS: [&str; 4] = ["design.slice", "design.uncombine", "design.offset", "design.show_every_piece"];
+const COMMANDS: [&str; 5] = ["design.slice", "design.uncombine", "design.offset", "design.show_every_piece", "design.stencil"];
 
 /// Where the offset settings are kept between offsets (and between runs of the app).
 fn offset_id() -> egui::Id {
@@ -55,7 +57,7 @@ impl App {
         Some(match id {
             "design.slice" => two(design, sel),
             "design.uncombine" => combined(design, sel),
-            "design.offset" => !sel.is_empty(),
+            "design.offset" | "design.stencil" => !sel.is_empty(),
             "design.show_every_piece" => sel.iter().any(|i| design.get(*i).is_some_and(|s| !s.left_out.is_empty())),
             _ => sel.len() >= 2,
         })
@@ -69,6 +71,8 @@ impl App {
         }
         let now = ctx.input(|i| i.time);
         let offset = offset_settings(ctx);
+        let bridges = stencil::settings(ctx);
+        let mut left_alone = 0;
         let outcome = {
             let Some(d) = self.doc_mut() else { return true };
             let sel = d.view.selection.clone();
@@ -78,6 +82,10 @@ impl App {
                     (Some(how), _) => design.combine(&sel, how).map(|id| vec![id]),
                     (None, "design.slice") => design.slice(&sel),
                     (None, "design.offset") => design.offset(&sel, &offset),
+                    (None, "design.stencil") => design.stencil(&sel, &bridges).map(|(ids, left)| {
+                        left_alone = left;
+                        ids
+                    }),
                     (None, "design.show_every_piece") => {
                         design.show_every_piece(&sel);
                         Ok(Vec::new())
@@ -95,6 +103,14 @@ impl App {
         if let Err(e) = outcome {
             self.toasts.push(Toast::error(e));
         }
+        if left_alone > 0 {
+            let said = if left_alone == 1 {
+                "One of the shapes has no middles to hold on, so it's left as it was.".to_owned()
+            } else {
+                format!("{left_alone} of the shapes have no middles to hold on, so they're left as they were.")
+            };
+            self.toasts.push(Toast::info(said));
+        }
         true
     }
 }
@@ -109,6 +125,7 @@ pub(super) fn sections(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64],
         combine_section(ui, design, sel, t, pending);
     }
     offset_section(ui, design, sel, t, pending);
+    stencil::section(ui, design, sel, t, pending);
 }
 
 /// A distance in or out, in the design's units; the new distance in millimetres when it's
@@ -278,6 +295,44 @@ mod tests {
         // The settings are drawn in the inspector, in inches too.
         run(&ctx, &mut app, size, &mut time, &["edit.select_all", "design.units"]);
         frame_with(&ctx, &mut app, size, &mut time, Vec::new());
+    }
+
+    #[test]
+    fn a_stencil_holds_the_middles_on_in_one_step() {
+        use crate::design::stencil::Stencil;
+        use crate::design::text::Text;
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let (size, mut time) = (vec2(1280.0, 900.0), 0.0);
+        run(&ctx, &mut app, size, &mut time, &["file.new_design", "design.add_square"]);
+        let square = app.doc().unwrap().view.selection.clone();
+        assert!(app.command_enabled("design.stencil"));
+        // A square has no middle: it's said, and nothing changes.
+        run(&ctx, &mut app, size, &mut time, &["design.stencil"]);
+        assert!(toasts(&app).iter().any(|m| m.starts_with("This shape has no middles")), "{:?}", toasts(&app));
+        assert!(matches!(design(&app).shapes[0].kind, Kind::Rect { .. }));
+        let mut id = 0;
+        if let Some(d) = app.doc_mut() {
+            d.edit_design("", 0.0, |d| id = d.add(Shape::new(Kind::Text(Text { size: 30.0, ..Text::new("BOB") }), (150.0, 150.0))));
+            d.view.selection = vec![id, square[0]];
+        }
+        ctx.data_mut(|d| d.insert_persisted(egui::Id::new("design_stencil_settings"), Stencil { two: false, ..Stencil::default() }));
+        // The inspector shows the bridges, in inches too.
+        run(&ctx, &mut app, size, &mut time, &["design.units", "design.units"]);
+        let before = design(&app).clone();
+        run(&ctx, &mut app, size, &mut time, &["design.stencil"]);
+        let d = design(&app);
+        assert!(matches!(d.get(id).unwrap().kind, Kind::Path { .. }), "the text is an outline now");
+        assert_eq!(app.doc().unwrap().view.selection, vec![id], "what was bridged is selected");
+        assert!(toasts(&app).iter().any(|m| m == "One of the shapes has no middles to hold on, so it's left as it was."), "{:?}", toasts(&app));
+        let area = crate::design::boolean::area(d.get(id).unwrap());
+        assert!(crate::design::stencil::islands(&area).is_empty(), "no middle left loose");
+        assert_eq!(area.len(), 3, "a B, an O and a B, each held by one bridge");
+        // One step to undo.
+        run(&ctx, &mut app, size, &mut time, &["edit.undo"]);
+        assert_eq!(design(&app), &before);
+        run(&ctx, &mut app, size, &mut time, &["edit.redo"]);
+        assert!(matches!(design(&app).get(id).unwrap().kind, Kind::Path { .. }));
     }
 
     #[test]
