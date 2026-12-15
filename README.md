@@ -718,6 +718,11 @@ square on the mat.
 Cut the calibration sheet again to check: every reading should be close to 0. Each
 sheet refines the last.
 
+The calibration sheet is laid out on the open project's page: its paper, and its
+registration marks as you've set them. On the command line, `calibration-pdf`,
+`cut-calibration` and `calibrate` take `--project PROJECT` to do the same (give it to
+all three); without it they use letter paper (or `--paper`) and the usual marks.
+
 ### 5. Designs of your own
 
 Not everything has to be a card. **New design** (on Home, or Ctrl+Shift+N) opens a
@@ -1549,10 +1554,14 @@ magiccraft test-cut [--card mtg|poker|japanese] [--dry-run] [--material NAME]
 magiccraft materials                List the materials and how each is cut. A cut
                                     takes its design's material, or the paper's
                                     for cards, unless --material names another
-magiccraft calibration-pdf OUT.pdf [--paper letter|a4|legal]
-magiccraft cut-calibration [--paper letter|a4|legal] [--dry-run]
-magiccraft calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
-                                    Enter the readings at targets 1 to 5
+magiccraft calibration-pdf OUT.pdf [--paper letter|a4|legal] [--project PROJECT]
+magiccraft cut-calibration [--paper letter|a4|legal] [--project PROJECT]
+                  [--dry-run]
+magiccraft calibrate [--paper letter|a4|legal] [--project PROJECT]
+                  X,Y X,Y X,Y X,Y X,Y
+                                    Enter the readings at targets 1 to 5.
+                                    --project lays the sheet out on that
+                                    project's page, marks and all
 magiccraft calibrate --reset        Forget the calibration
 magiccraft back-test-pdf OUT.pdf [--paper letter|a4|legal]
                                     The back alignment test: print page 1, turn

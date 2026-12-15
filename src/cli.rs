@@ -149,11 +149,16 @@ Usage:
   magiccraft materials                List the materials and how each is cut. A cut
                                       uses its design's material, or the paper's for
                                       cards, unless --material names another
-  magiccraft calibration-pdf OUT.pdf [--paper letter|a4|legal]
-  magiccraft cut-calibration [--paper letter|a4|legal] [--dry-run]
-  magiccraft calibrate [--paper letter|a4|legal] X,Y X,Y X,Y X,Y X,Y
+  magiccraft calibration-pdf OUT.pdf [--paper letter|a4|legal] [--project PROJECT]
+  magiccraft cut-calibration [--paper letter|a4|legal] [--project PROJECT]
+                    [--dry-run]
+  magiccraft calibrate [--paper letter|a4|legal] [--project PROJECT]
+                    X,Y X,Y X,Y X,Y X,Y
                                       Enter where the slits crossed the rulers at
-                                      targets 1 to 5 (right and down are positive)
+                                      targets 1 to 5 (right and down are positive).
+                                      --project lays the sheet out on that project's
+                                      page, with its paper, marks and margins, as the
+                                      app does; give the same to all three
   magiccraft calibrate --reset        Forget the calibration
   magiccraft back-test-pdf OUT.pdf [--paper letter|a4|legal]
                                       The back alignment test: print page 1, turn the
@@ -730,23 +735,24 @@ fn dispatch(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         "calibration-pdf" => {
-            let a = Args::parse(&rest, &["--paper"]);
-            let layout = compute_layout(&calibration_layout(a.value("--paper"))?).map_err(|e| e.to_string())?;
+            let a = Args::parse(&rest, &["--paper", "--project"]);
+            let settings = calibration_layout(a.value("--paper"), a.value("--project"))?;
+            let layout = compute_layout(&settings).map_err(|e| e.to_string())?;
             let out = a.arg(0, "the PDF to write")?;
-            std::fs::write(out, pdf::calibration_pdf(&layout, LayoutSettings::default().printer_margin_mm)).map_err(|e| e.to_string())?;
+            std::fs::write(out, pdf::calibration_pdf(&layout, settings.printer_margin_mm)).map_err(|e| e.to_string())?;
             println!("Wrote {out}. Print it at 100% (actual size).");
             Ok(())
         }
         "cut-calibration" => {
-            let a = Args::parse(&rest, &["--paper"]);
+            let a = Args::parse(&rest, &["--paper", "--project"]);
             a.unknown_flags(&["--dry-run"])?;
-            let layout = compute_layout(&calibration_layout(a.value("--paper"))?).map_err(|e| e.to_string())?;
+            let layout = compute_layout(&calibration_layout(a.value("--paper"), a.value("--project"))?).map_err(|e| e.to_string())?;
             cut(&project::calibration_job(&layout, &Settings::load().cut), a.flag("--dry-run"))
         }
         "calibrate" => {
-            let a = Args::parse(&rest, &["--paper"]);
+            let a = Args::parse(&rest, &["--paper", "--project"]);
             a.unknown_flags(&["--reset"])?;
-            let layout = compute_layout(&calibration_layout(a.value("--paper"))?).map_err(|e| e.to_string())?;
+            let layout = compute_layout(&calibration_layout(a.value("--paper"), a.value("--project"))?).map_err(|e| e.to_string())?;
             calibrate(&layout, &a.positional, a.flag("--reset"))
         }
         "collection" => {
@@ -756,7 +762,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
         }
         "back-test-pdf" => {
             let a = Args::parse(&rest, &["--paper"]);
-            let layout = compute_layout(&calibration_layout(a.value("--paper"))?).map_err(|e| e.to_string())?;
+            let layout = compute_layout(&calibration_layout(a.value("--paper"), None)?).map_err(|e| e.to_string())?;
             let out = a.arg(0, "the PDF to write")?;
             let b = Settings::load().print.backs;
             let pdf =
@@ -773,12 +779,21 @@ fn dispatch(args: &[String]) -> Result<(), String> {
     }
 }
 
-fn calibration_layout(paper: Option<&str>) -> Result<LayoutSettings, String> {
-    let paper = paper.unwrap_or("letter");
-    if paper_size(paper).is_none() {
-        return Err(format!("Unknown paper {paper}. Use letter, a4 or legal."));
+/// The page a calibration sheet is laid out on: `project`'s, with its paper, marks and
+/// margins, as the app uses the open project's; or letter, with the usual marks. `paper`
+/// changes the paper.
+fn calibration_layout(paper: Option<&str>, project: Option<&str>) -> Result<LayoutSettings, String> {
+    let mut layout = match project {
+        Some(path) => Project::load(Path::new(path)).map_err(|e| e.to_string())?.layout,
+        None => LayoutSettings::default(),
+    };
+    if let Some(paper) = paper {
+        if paper_size(paper).is_none() {
+            return Err(format!("Unknown paper {paper}. Use letter, a4 or legal."));
+        }
+        layout.paper = paper.into();
     }
-    Ok(LayoutSettings { paper: paper.into(), ..Default::default() })
+    Ok(layout)
 }
 
 /// Import a collection from a file, forget it, or say what's in it.
@@ -1727,6 +1742,29 @@ mod tests {
     fn dry_run_calibration_cut_succeeds() {
         assert_eq!(run(&s(&["cut-calibration", "--paper", "a4", "--dry-run"])), 0);
         assert_eq!(run(&s(&["cut-calibration", "--paper", "tabloid"])), 1);
+    }
+
+    #[test]
+    fn calibration_can_use_a_projects_marks() {
+        let dir = std::env::temp_dir().join(format!("cli-calibration-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Project::default();
+        (p.layout.paper, p.layout.reg_inset_mm, p.layout.reg_thickness_mm, p.layout.printer_margin_mm) = ("a4".into(), 11.0, 0.8, 5.0);
+        let file = dir.join("thick marks.mtgproxy");
+        p.save(&file).unwrap();
+        let f = file.to_str().unwrap();
+        let laid = calibration_layout(None, Some(f)).unwrap();
+        assert_eq!((laid.paper.as_str(), laid.reg_inset_mm, laid.reg_thickness_mm, laid.printer_margin_mm), ("a4", 11.0, 0.8, 5.0));
+        assert_eq!(calibration_layout(Some("legal"), Some(f)).unwrap().paper, "legal", "--paper still changes the paper");
+        assert_eq!(calibration_layout(None, None).unwrap(), LayoutSettings::default(), "the usual marks, on letter");
+        let marks = compute_layout(&laid).unwrap().marks;
+        assert_ne!(marks, compute_layout(&LayoutSettings { paper: "a4".into(), ..Default::default() }).unwrap().marks);
+        let pdf = dir.join("calibration.pdf");
+        assert_eq!(run(&s(&["calibration-pdf", pdf.to_str().unwrap(), "--project", f])), 0);
+        assert_eq!(run(&s(&["cut-calibration", "--project", f, "--dry-run"])), 0);
+        assert_eq!(run(&s(&["cut-calibration", "--project", "/home/player/nowhere.mtgproxy", "--dry-run"])), 1);
+        assert!(USAGE.contains("[--project PROJECT]"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -405,6 +405,10 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   cutter says another cutting blade is in that holder, with that one, at its own force
   and speed, saying so, rather than stopping because it isn't the blade. A pen there
   still stops it. `test-cut` on the command line does the same.
+- The command line's `calibration-pdf`, `cut-calibration` and `calibrate` take
+  `--project PROJECT`, to lay the calibration sheet out on that project's page with
+  its paper and registration marks, as the app does with the open project. Without
+  it, they use the usual marks, as before.
 - **Test press**, under Textured foil, tries a foil and its stylus settings on a spare
   piece: a 30 mm square of the first card's texture, where it has the most grooves,
   pressed from the mat's corner with nothing printed, rather than a project with one
