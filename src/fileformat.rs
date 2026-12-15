@@ -48,7 +48,8 @@ impl Kind {
     pub const fn current(self) -> Version {
         match self {
             Kind::Project => Version { major: 2, minor: 0 },
-            Kind::Settings | Kind::Collection | Kind::Recovery => Version { major: 1, minor: 0 },
+            Kind::Settings => Version { major: 1, minor: 1 },
+            Kind::Collection | Kind::Recovery => Version { major: 1, minor: 0 },
         }
     }
 }
@@ -465,10 +466,10 @@ mod tests {
         // Another older one beside it doesn't replace the first.
         std::fs::write(&file, "{\"format\":1}").unwrap();
         assert_eq!(save(&file, Kind::Project, b"{\"format\":2}").unwrap(), Some(dir.join("deck.format-1-backup-2.mtgproxy")));
-        // Settings that don't say are the first version, which is still current.
+        // Settings that don't say are 1.0, older than this version's, so they're kept too.
         let settings = dir.join("settings.json");
         std::fs::write(&settings, "{\"cut\":{}}").unwrap();
-        assert_eq!(save(&settings, Kind::Settings, b"{\"format\":1}").unwrap(), None);
+        assert_eq!(save(&settings, Kind::Settings, b"{\"format\":1}").unwrap(), Some(dir.join("settings.format-1-backup.json")));
         std::fs::write(&settings, "{\"format\":2,\"format_minor\":5}").unwrap();
         assert_eq!(save(&settings, Kind::Settings, b"{\"format\":1}").unwrap(), Some(dir.join("settings.format-2.5-backup.json")));
         // Anything else there is saved over, as before.

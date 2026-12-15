@@ -84,7 +84,7 @@ Ticked off as each one is done:
 - [x] Cutting from the roll, without a mat
 - [x] Weeding lines and boxes
 - [x] Registration marks for layered vinyl, so each colour lines up on the one below
-- [ ] Material stock: what's left of each roll or pack, taken off after each cut
+- [x] Material stock: what's left of each roll or pack, taken off after each cut
 - [ ] Cut history: past jobs and their settings, to cut one again or note how it went
 
 ## 0.4.0: tried on real hardware

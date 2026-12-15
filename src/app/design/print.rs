@@ -497,7 +497,15 @@ impl App {
         if let Err(e) = print::check(&design, &project.layout) {
             return self.toasts.push(Toast::error(e));
         }
-        self.jobs.spawn(ctx, "Printing", false, move |r| {
+        // A sheet of the paper in the printer for each page.
+        let takes = match print::page(&design, &project.layout) {
+            Ok(page) => {
+                let pages = crate::design::pages::filled(&design).len();
+                vec![crate::stock::Take::paper(&print.paper.name, u32::try_from(pages).unwrap_or(u32::MAX), page.paper.height)]
+            }
+            Err(_) => Vec::new(),
+        };
+        let job = self.jobs.spawn(ctx, "Printing", false, move |r| {
             r.progress("Drawing the design", None);
             let bytes = print::pdf(&design, &project.layout, &title)?;
             let page = print::page(&design, &project.layout)?;
@@ -519,6 +527,7 @@ impl App {
             });
             Ok(())
         });
+        self.track(job, takes.clone(), &takes);
     }
 
     /// Save the design's page as a PDF, chosen in the save dialog.

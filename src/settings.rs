@@ -48,6 +48,10 @@ pub struct Settings {
     /// The material the blade settings were filled in from, by id, while they're its.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cut_material: Option<String>,
+    /// How much you have of the materials you keep count of, by id. A paper's is kept with
+    /// the paper.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stock: Vec<crate::stock::Stock>,
     /// What settings saved by a newer version of the app had that this one doesn't know, to
     /// save with the rest.
     #[serde(skip)]
@@ -161,17 +165,31 @@ mod tests {
         assert!(matches!(Settings::from_text(r#"{"format": 2, "cut": {"force": 12}}"#), Err(Problem::Newer(_))));
         assert!(Settings::newer(fileformat::Version { major: 2, minor: 0 }).starts_with("Your settings were saved by a newer version of MagicCraft"));
         // A newer minor version's settings keep what this version doesn't know, wherever it was.
-        let text = r#"{"format": 1, "format_minor": 2, "cut": {"force": 12, "wobble": 3},
+        let text = r#"{"format": 1, "format_minor": 9, "cut": {"force": 12, "wobble": 3},
             "materials": [{"id": "own-1", "name": "Felt", "tool": "rotary", "holder": 1, "depth": 0, "force": 20, "speed": 3, "passes": 1, "nap": "long"}],
             "sound": "chime"}"#;
         let mut s = Settings::from_text(text).unwrap();
         assert_eq!((s.cut.force, s.materials.len()), (12, 1));
         s.cut.force = 14;
         let saved: serde_json::Value = serde_json::from_str(&s.to_text().unwrap()).unwrap();
-        assert_eq!((saved["format"].as_u64(), saved["format_minor"].as_u64()), (Some(1), Some(0)));
+        assert_eq!((saved["format"].as_u64(), saved["format_minor"].as_u64()), (Some(1), Some(u64::from(Kind::Settings.current().minor))));
         assert_eq!((saved["cut"]["force"].as_u64(), saved["cut"]["wobble"].as_u64()), (Some(14), Some(3)));
         assert_eq!((saved["materials"][0]["nap"].as_str(), saved["sound"].as_str()), (Some("long"), Some("chime")));
         assert_eq!(Settings::from_text(&s.to_text().unwrap()).unwrap().cut.force, 14);
+    }
+
+    #[test]
+    fn stock_is_kept_with_the_settings() {
+        let mut s = Settings::default();
+        crate::stock::set_material(&mut s.stock, "vinyl", Some(crate::stock::Stock::roll("", 1450.0, 304.8)));
+        s.print.paper.stock = Some(crate::stock::Stock::sheets("", 40));
+        let text = s.to_text().unwrap();
+        assert!(text.contains("\"stock\": [\n    {\n      \"id\": \"vinyl\",\n      \"roll\""), "{text}");
+        assert_eq!(Settings::from_text(&text).unwrap(), s);
+        // Settings from before there was stock have none, and settings without it save none.
+        let old = Settings::from_text(r#"{"format": 1, "format_minor": 0, "print": {"paper": {"name": "Matte"}}}"#).unwrap();
+        assert!(old.stock.is_empty() && old.print.paper.stock.is_none());
+        assert!(!Settings::default().to_text().unwrap().contains("\"stock\""));
     }
 
     #[test]

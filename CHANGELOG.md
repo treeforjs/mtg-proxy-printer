@@ -343,6 +343,16 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   feeds it out below the cut at the end, to be cut off there. With a mat for each
   colour on, each colour is a roll of its own; a design that prints is still cut on
   a mat.
+- **Stock**: keep count of what's left of each material (under Cut › Stock) and
+  paper (in the Print panel, under the paper), as sheets or as a roll with its length
+  and width. Each real cut takes off a sheet for each mat or tile, or the length of
+  roll it used with 10 mm either end to feed it in and cut it off; printing takes a
+  sheet of the paper for each sheet or page. Dry runs, stopped cuts, test cuts and
+  test prints take nothing. **I bought more** adds to what's left. The material says
+  when it's running low (at 5 sheets or 500 mm, or as you set it), so does its name
+  in the list, and Home lists everything running low; a cut or a print that needs
+  more than there is says so before it starts. Kept with the settings, which are now
+  format 1.1.
 
 ### Cards
 

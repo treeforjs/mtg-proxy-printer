@@ -9,7 +9,7 @@ opens files saved by every release (kept in `tests/fixtures`) to hold it to that
 | --- | --- | --- |
 | [Project](#projects-and-designs) | `*.mtgproxy`, wherever you save it | 2.0 |
 | [Design](#designs) | `*.mcdesign`, wherever you save it: a project with a design in it | 2.0 |
-| [Settings](#settings) | `~/.config/magiccraft/settings.json` | 1.0 |
+| [Settings](#settings) | `~/.config/magiccraft/settings.json` | 1.1 |
 | [Collection](#collection) | `~/.local/share/magiccraft/collection.json` | 1.0 |
 | [Crash copies](#crash-copies) | `~/.local/share/magiccraft/recovery/PID-N.json` | 1.0 |
 
@@ -80,6 +80,7 @@ change the version in `Kind::current`, describe the change here and in
 | Project 1 | 0.3.0, before it was released | Added `design` (`.mcdesign` files) and `texture`. |
 | Project 2 | 0.3.0 | Added `format_minor`. The step from 1: a textured-foil project from before there was a choice of foils named only how the foil went on (`laminate`, `stock` or `sticker`), and is given the foil it was (`holo-laminate`, `metallic-stock` or `gold-mirror`). Nothing else changes. |
 | Settings 1 | 0.1.0 on | `format` and `format_minor` written from 0.3.0. Fields are added with defaults, so every version reads every other's. |
+| Settings 1.1 | 0.3.0 | Added `stock`, and each paper's `stock`. |
 | Collection 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0. |
 | Crash copy 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0; the project inside has its own version. |
 
@@ -328,7 +329,7 @@ defaults where the file doesn't have it, so settings from any version read in an
 
 | Field | Type | Default | What it is |
 | --- | --- | --- | --- |
-| `format`, `format_minor` | number | 1, 0 | The [version](#versions): 1 and 0 now. |
+| `format`, `format_minor` | number | 1, 0 | The [version](#versions): 1 and 1 now. |
 | `cut` | [cut settings](#cut-settings) | | The blade, the other tools and the cutter's calibration. |
 | `print` | [print settings](#print-settings) | | The printer, the papers and the card backs. |
 | `scan` | `{"even_any"}` | false | Even out the scanner lamp's light however much it varies. |
@@ -344,6 +345,7 @@ defaults where the file doesn't have it, so settings from any version read in an
 | `pause_after_marks` | true/false | false | Wait after the cutter reads a sheet's marks. |
 | `materials` | list of [materials](#materials) | `[]`, *left out when* empty | Your own materials, and your changes to the built-in ones. |
 | `cut_material` | text | none, *left out when* none | The material the blade settings were filled in from, by id. |
+| `stock` | list of [stock](#stock) | `[]`, *left out when* empty | How much you have of each material you keep count of, each with its material's `id`. |
 
 ### Cut settings
 
@@ -390,6 +392,7 @@ Settings saved before papers were kept apart (before 0.1.0) had a `media_type` a
 | `lamp` | object | none, *left out when* none | The scanner's lamp, calibrated from a blank sheet of it: `at`, the scan's `width` and `height`, `across` (`step` and per-channel `coef`), `white`, `unevenness`, `down`, `patchiness` and `left_out`. |
 | `price` | number | 0, *left out when* 0 | A sheet's price; 0 when not known. |
 | `material` | text | none, *left out when* none | The [material](#materials) it's cut as, by id. |
+| `stock` | [stock](#stock) | none, *left out when* none | How many sheets of it you have, when you keep count; with no `id`. |
 
 ### Materials
 
@@ -397,6 +400,22 @@ Settings saved before papers were kept apart (before 0.1.0) had a `media_type` a
 `name`, `tool` (`autoblade`, `ratchet`, `kraft` or `rotary`), `holder`, `depth` (0 to
 10), `force` (1 to 33), `speed` (1 to 30) and `passes`. A built-in material listed here
 is your change to it.
+
+### Stock
+
+How much there is of a material or a paper: sheets, counted, or a roll, by the length
+left.
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `id` | text | `""`, *left out when* empty | The [material](#materials) it is, in `stock`; a paper's has none. |
+| `sheets` | number | 0, *left out when* a roll | Sheets left. |
+| `roll` | `{"length", "width"}` | none, *left out when* none | A roll instead of sheets: the length left on it, and its width. |
+| `low` | number | 5 sheets or 500 mm, *left out when* that | Running low at this much or less, in sheets or millimetres of the roll. |
+
+```json
+{"id": "vinyl", "roll": {"length": 1450.0, "width": 304.8}, "low": 600.0}
+```
 
 ## Collection
 

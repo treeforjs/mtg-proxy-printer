@@ -156,6 +156,7 @@ impl App {
                     self.checklist(ui, &steps, t);
                     ui.add_space(space::XL);
                 }
+                self.running_low(ui, t);
                 ui.columns(2, |cols| {
                     if let [left, right] = cols {
                         left.label(RichText::new("Recent").font(craft_ui::fonts::semibold(left.ctx(), type_size::TITLE)).color(t.text));

@@ -43,6 +43,9 @@ out with rounded corners. No Silhouette Studio, no Windows.
   quality and paper type. You can also save the sheets as a PDF.
 - **Papers**: each paper or card stock you use keeps its own paper type and colour
   settings, so switching stock is one choice in the Print panel.
+- **Stock**: keep count of each material and paper, as sheets or a roll. Each cut or
+  print takes off what it used, Home lists what's running low, and a job that needs
+  more than is left says so before it starts.
 - **Measure colour with a scanner.** Print a colour chart, with proxies of cards you
   own, and scan it next to the real cards. The app measures how the printer prints on
   that paper and corrects each colour channel to match. Every reading is taken
@@ -636,6 +639,23 @@ kept with the material (**Back to its starting settings** undoes it), or make a
 material of your own from the blade settings with **+**. Link each paper to its
 material with **Cut as** in the Print panel, and choosing the paper you print on
 chooses how its cards are cut. `magiccraft materials` lists them all.
+
+**Stock.** To keep count of what you have, choose **Keep count** under Cut › **Stock**
+with the material chosen, and say whether it comes as **Sheets** or **A roll**, and
+how much is left: sheets, or the length left on the roll and its width. A paper's
+sheets are counted the same way in the Print panel, under the paper. Each real cut
+takes off what it used once it finishes: a sheet for each mat or tile, or from the
+roll the length the cut reaches, with 10 mm at the start where it's fed in and 10 mm
+below the cut where it's cut off (a piece cut off the roll for a mat is as long as
+the material). Printing takes a sheet of the paper in the printer for each sheet's
+front or each page; its back goes on the same sheet, and cutting printed sheets takes
+nothing more. A dry run, a cut that's stopped or fails, and test cuts and test prints
+take nothing. When you buy more, **I bought more** adds it to what's left. At or
+below **Low at** (5 sheets or 500 mm unless you change it) the stock is running low:
+the Material section says so under the material, its name in the list says how much
+is left, and Home lists everything running low. Before a cut or a print, the app says
+when the job needs more than is left, and goes ahead anyway, in case you have more
+than you counted. **Stop counting it** (the ×) forgets the count.
 
 ### 4. Calibrate (once per printer)
 

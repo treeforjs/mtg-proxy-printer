@@ -122,11 +122,11 @@ fn settings_saved_by_0_1_0_open() {
     assert_eq!(s.recent, [PathBuf::from("/home/player/Decks/Izzet Tempo.mtgproxy"), PathBuf::from("/home/player/Decks/Burn.mtgproxy")]);
     assert!(s.skip_basics && !s.skip_owned);
     // What came after 0.1.0 starts as it does for anyone.
-    assert!(s.materials.is_empty() && s.foil_stylus.is_empty() && !s.pause_after_marks);
+    assert!(s.materials.is_empty() && s.foil_stylus.is_empty() && !s.pause_after_marks && s.stock.is_empty());
     // Saved again, they read back the same, and an older version can still read them: the
     // version only adds two fields.
     let text = s.to_text().unwrap();
-    assert!(text.starts_with("{\n  \"format\": 1,\n  \"format_minor\": 0,\n"));
+    assert!(text.starts_with("{\n  \"format\": 1,\n  \"format_minor\": 1,\n"));
     assert_eq!(Settings::from_text(&text).unwrap(), s);
 }
 

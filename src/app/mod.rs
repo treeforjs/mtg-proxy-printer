@@ -18,6 +18,7 @@ mod playtest;
 mod printings;
 mod search;
 mod setup;
+mod stock;
 mod thumbs;
 mod updates;
 
@@ -148,6 +149,8 @@ pub struct App {
     ink: HashMap<PathBuf, f64>,
     ink_asked: HashSet<PathBuf>,
     pending: Vec<String>,
+    /// Jobs under way that take from stock once they're done.
+    tracked: Vec<stock::Tracked>,
     screenshot: Option<Screenshot>,
     title: String,
 }
@@ -289,6 +292,7 @@ impl App {
             ink: HashMap::new(),
             ink_asked: HashSet::new(),
             pending: Vec::new(),
+            tracked: Vec::new(),
             screenshot: std::env::var_os("MTGPP_SCREENSHOT").map(|p| Screenshot { path: p.into(), frame: 0, requested: false }),
             title: String::new(),
         };
@@ -1459,7 +1463,15 @@ impl App {
         let (print, media) = (self.settings.print.clone(), layout.paper.cups_media);
         // Every sheet is just every sheet.
         let sheets = sheets.filter(|r| *r != (0..count));
-        self.jobs.spawn(ctx, "Printing", false, move |r| {
+        // A front takes a fresh sheet of the paper; its back goes on the same one.
+        let takes = match sides {
+            Sides::Backs => Vec::new(),
+            _ => {
+                let n = sheets.as_ref().map_or(count, |r| r.len());
+                vec![crate::stock::Take::paper(&print.paper.name, u32::try_from(n).unwrap_or(u32::MAX), layout.paper.height)]
+            }
+        };
+        let job = self.jobs.spawn(ctx, "Printing", false, move |r| {
             if sides == Sides::Backs {
                 r.progress("Getting the card back", None);
             }
@@ -1496,6 +1508,7 @@ impl App {
             r.send(Msg::Printed { doc, message, next, sides, sheets: sheets.unwrap_or(0..count) });
             Ok(())
         });
+        self.track(job, takes.clone(), &takes);
     }
 
     /// Print one card at several colour settings around the current ones, to choose from.
@@ -1707,7 +1720,13 @@ impl App {
         self.go_on = Arc::new(AtomicBool::new(false));
         self.marks_found = false;
         let go_on = (self.settings.pause_after_marks && matches!(kind, CutKind::Sheet | CutKind::Texture)).then(|| self.go_on.clone());
-        self.jobs.spawn(ctx, "Cutting", true, move |r| {
+        // What it takes from stock, and all the design still needs, to say first if that's
+        // more than there is.
+        let (takes, needs) = match kind {
+            CutKind::Design => (self.design_cut_takes(mat.as_ref().map(|m| (m.mat, &m.design)), tile.is_some()), self.design_cut_needs()),
+            _ => (Vec::new(), Vec::new()),
+        };
+        let job = self.jobs.spawn(ctx, "Cutting", true, move |r| {
             let stages = stages()?;
             // What the stage under way does, when a job has more than one.
             let mut under_way = None;
@@ -1790,6 +1809,9 @@ impl App {
             });
             Ok(())
         });
+        if !dry {
+            self.track(job, takes, &needs);
+        }
     }
 
     fn handle_messages(&mut self, ctx: &egui::Context) {
@@ -1799,9 +1821,11 @@ impl App {
                 Msg::Progress { .. } => {}
                 Msg::Finished { job } => {
                     self.search.adding.remove(&job);
+                    self.job_ended(job, true, now);
                 }
                 Msg::Failed { job, message } => {
                     self.search.adding.remove(&job);
+                    self.job_ended(job, false, now);
                     self.toasts.push(Toast::error(message));
                 }
                 Msg::SearchResults { generation, page, more } => self.search.receive(generation, page, more),

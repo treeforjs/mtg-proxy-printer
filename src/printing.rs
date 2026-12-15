@@ -139,6 +139,9 @@ pub struct Paper {
     /// the blade settings from it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
+    /// How many sheets of it you have, when you keep count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stock: Option<crate::stock::Stock>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -172,6 +175,7 @@ impl Paper {
             lamp: None,
             price: 0.0,
             material: None,
+            stock: None,
         }
     }
 

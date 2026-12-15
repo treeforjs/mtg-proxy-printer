@@ -105,7 +105,7 @@ impl Doc {
     }
 
     /// Whether mat `k` has been cut, as it is now.
-    fn mat_is_cut(&self, design: &Design, plans: &[MatPlan], k: usize) -> bool {
+    pub(in crate::app) fn mat_is_cut(&self, design: &Design, plans: &[MatPlan], k: usize) -> bool {
         let now = mats::on_mat(design, plans, k);
         self.view.mats.cut.iter().any(|(m, d)| *m == k && now.as_ref() == Some(d))
     }

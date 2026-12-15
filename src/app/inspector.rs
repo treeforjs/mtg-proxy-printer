@@ -656,6 +656,8 @@ impl App {
         let measuring = self.jobs.is_running("Measuring ink");
         let ink_pages = self.ink_estimate();
         let cost = self.docs.get(self.active).and_then(|d| crate::cost::run_cost(&d.project, &self.settings.print, ink_pages));
+        // The sheets printing the fronts takes, to say if there aren't that many.
+        let fronts = self.docs.get(self.active).map(|d| u32::try_from(d.print_range().len()).unwrap_or(u32::MAX));
         let print = &mut self.settings.print;
         let printer_before = print.printer.clone();
         let queue = if print.printer.is_empty() {
@@ -756,6 +758,7 @@ impl App {
             }
             changed |= paper_type(ui, &mut print.paper, info, t);
             changed |= super::materials::cut_as_row(ui, &mut print.paper, &self.settings.materials, t);
+            changed |= super::stock::paper_rows(ui, &mut print.paper, fronts, t);
             note(ui, "Each paper keeps its own colour settings. Sheets always print at 100%: scaling would move every cut.", t);
         });
         craft_ui::section(ui, "color", "Colour", true, |ui| {
@@ -1162,6 +1165,7 @@ impl App {
             });
         });
         self.material_section(ui, t);
+        self.stock_section(ui, t);
         let bleed = self.doc().map(|d| d.project.layout.bleed_mm).unwrap_or_else(|| LayoutSettings::default().bleed_mm);
         let design = self.doc().and_then(|d| d.project.design.clone());
         let s = &mut self.settings.cut;

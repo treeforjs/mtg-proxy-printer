@@ -9,15 +9,16 @@ use egui::Ui;
 use craft_ui::{Tip, Tokens};
 
 use super::App;
-use super::inspector::{combo, note, row};
+use super::inspector::{combo, note, row, warning};
 use crate::materials::{self, Material, Tool};
 use crate::printing::Paper;
 
 /// A choice from the materials drop-down: a material's id, or None for none.
 type Choice = Option<Option<String>>;
 
-/// The materials drop-down: None, the built-in materials, then your own.
-fn material_combo(ui: &mut Ui, id: &str, current: Option<&str>, all: &[Material], width: f32) -> Choice {
+/// The materials drop-down: None, the built-in materials, then your own, each running low
+/// saying how much is left.
+fn material_combo(ui: &mut Ui, id: &str, current: Option<&str>, all: &[Material], stock: &[crate::stock::Stock], width: f32) -> Choice {
     let mut chosen = None;
     let text = current.and_then(|c| all.iter().find(|m| m.id == c)).map_or("None", |m| m.name.as_str());
     combo(ui, id, text, width, |ui| {
@@ -31,7 +32,11 @@ fn material_combo(ui: &mut Ui, id: &str, current: Option<&str>, all: &[Material]
                 own_started = true;
                 ui.separator();
             }
-            if ui.selectable_label(current == Some(m.id.as_str()), &m.name).on_hover_text(m.summary()).clicked() {
+            let name = match super::stock::low_text(stock, &m.id) {
+                Some(left) => format!("{} ({left})", m.name),
+                None => m.name.clone(),
+            };
+            if ui.selectable_label(current == Some(m.id.as_str()), name).on_hover_text(m.summary()).clicked() {
                 chosen = Some(Some(m.id.clone()));
             }
         }
@@ -43,7 +48,7 @@ fn material_combo(ui: &mut Ui, id: &str, current: Option<&str>, all: &[Material]
 /// paper fills in the blade settings to cut it. True when it changed.
 pub(super) fn cut_as_row(ui: &mut Ui, paper: &mut Paper, own: &[Material], t: &Tokens) -> bool {
     let all = materials::library(own);
-    let chosen = row(ui, "Cut as", t, |ui| material_combo(ui, "paper_material", paper.material.as_deref(), &all, 176.0));
+    let chosen = row(ui, "Cut as", t, |ui| material_combo(ui, "paper_material", paper.material.as_deref(), &all, &[], 176.0));
     match chosen {
         Some(m) if m != paper.material => {
             paper.material = m;
@@ -118,7 +123,7 @@ impl App {
         let mut edited: Option<Material> = None;
         craft_ui::section(ui, "material", "Material", true, |ui| {
             row(ui, "Material", t, |ui| {
-                chosen = material_combo(ui, "cut_material", current.as_ref().map(|m| m.id.as_str()), &all, 176.0);
+                chosen = material_combo(ui, "cut_material", current.as_ref().map(|m| m.id.as_str()), &all, &self.settings.stock, 176.0);
                 add = craft_ui::icon_button(ui, "plus", &Tip::new("New material, from the blade settings below"), false).clicked();
                 match &current {
                     Some(m) if !materials::is_built_in(&m.id) => {
@@ -134,6 +139,9 @@ impl App {
                 note(ui, "Choose what you're cutting, and the blade settings are filled in for it.", t);
                 return;
             };
+            if let Some(left) = super::stock::low_text(&self.settings.stock, &m.id) {
+                warning(ui, &format!("Running low: {left}."), t);
+            }
             let mut new = m.clone();
             if !materials::is_built_in(&m.id) {
                 row(ui, "Name", t, |ui| ui.add(egui::TextEdit::singleline(&mut new.name).desired_width(176.0)));
