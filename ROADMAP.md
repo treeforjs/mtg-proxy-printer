@@ -69,7 +69,7 @@ Ticked off as each one is done:
 - [x] Tiling designs bigger than the mat
 - [x] Cutting from the roll, without a mat
 - [x] Weeding lines and boxes
-- [ ] Registration marks for layered vinyl, so each colour lines up on the one below
+- [x] Registration marks for layered vinyl, so each colour lines up on the one below
 
 ## 0.4.0: publishing
 

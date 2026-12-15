@@ -461,6 +461,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                         let what = crate::design::mats::material_text(whole, plans, *k, &settings.materials);
                         let title = if whole.mat == cutter::gpgl::Mat::None { "Roll" } else { "Mat" };
                         eprintln!("{title} {} of {}: load the {what}.", k + 1, plans.len());
+                        if crate::design::layering::on(whole) {
+                            eprintln!("With marks to line up the layers: weed it leaving its marks, and match them when you stack the layers.");
+                        }
                         crate::design::mats::on_mat(whole, plans, *k)
                     }
                     _ => None,
@@ -1647,6 +1650,33 @@ mod tests {
         assert!(std::fs::read_to_string(&svg).unwrap().contains("<path d=\"M"));
         std::fs::write(&drawing, "not a drawing").unwrap();
         assert_eq!(run(&s(&["cut", drawing.to_str().unwrap(), "--dry-run"])), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn each_mat_is_cut_with_the_marks_from_the_command_line() {
+        let dir = std::env::temp_dir().join(format!("cli-layers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Project::new_design();
+        if let Some(d) = &mut p.design {
+            let a = d.add(crate::design::Shape::new(crate::design::Kind::Ellipse { w: 80.0, h: 80.0 }, (150.0, 150.0)));
+            let b = d.add(crate::design::Shape::new(crate::design::Basic::Star.kind(), (150.0, 150.0)));
+            d.get_mut(a).unwrap().colour = [0xE0, 0x5A, 0x47];
+            d.get_mut(b).unwrap().colour = [0x4F, 0x5B, 0xD5];
+            d.by_colour = true;
+            d.layer_marks.on = true;
+        }
+        let file = dir.join("layered.mcdesign");
+        p.save(&file).unwrap();
+        let paths = |mat: &str| {
+            let svg = dir.join(format!("mat-{mat}.svg"));
+            assert_eq!(run(&s(&["cut", file.to_str().unwrap(), "--dry-run", "--mat", mat, "--svg", svg.to_str().unwrap()])), 0);
+            let text = std::fs::read_to_string(&svg).unwrap();
+            text.lines().filter(|l| l.starts_with("<path d=")).map(str::to_owned).collect::<std::collections::BTreeSet<String>>()
+        };
+        let (circle, star) = (paths("1"), paths("2"));
+        assert_eq!(circle.intersection(&star).count(), 3, "the three marks, in the same places on both mats");
+        assert!(circle.len() > 3 && star.len() > 3);
         let _ = std::fs::remove_dir_all(dir);
     }
 

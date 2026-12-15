@@ -1100,6 +1100,7 @@ impl App {
         if designing {
             self.design_cut_section(ui, t);
             self.weeding_section(ui, t);
+            self.layering_section(ui, t);
         }
         craft_ui::section(ui, "cutter", "Cutter", true, |ui| {
             match (&self.cutters, &self.cutter_info) {

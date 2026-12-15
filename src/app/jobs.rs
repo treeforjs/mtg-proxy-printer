@@ -88,7 +88,7 @@ pub enum Msg {
     /// A project's low-ink copy, to open as a new project.
     LowInkCopy {
         title: String,
-        copy: crate::lowink::LowInk,
+        copy: Box<crate::lowink::LowInk>,
     },
     /// What getting a new version came to.
     UpdateDone {

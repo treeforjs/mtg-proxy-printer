@@ -1,7 +1,9 @@
 //! The Cut step's mats: the design split across mats, a colour to each, as it will be cut.
 //! Every mat is down the side; on the one shown, pieces are dragged about the mat, or onto
 //! another mat down the side, and stay where they're put. The mats are cut one at a time.
-//! Cut from the roll, each colour is a roll of its own, and the same goes for them.
+//! Cut from the roll, each colour is a roll of its own, and the same goes for them. With
+//! marks to line up the layers, every piece is cut where it is in the design, the marks with
+//! it on every mat.
 
 use egui::{Align2, Color32, CornerRadius, Key, PointerButton, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
@@ -10,13 +12,15 @@ use craft_ui::{Tip, Toast, Tokens};
 
 use super::super::App;
 use super::super::doc::Doc;
+use super::panel::{length, note, row};
 use super::{MAT, MAT_BORDER_MM, MAT_EDGE, MATERIAL, Mapping, RULER, View, cut_order, fit, floating_frame, grid, outline, roll_used_line, rulers};
 use crate::cutter::Stage;
 use crate::cutter::gpgl::Mat;
-use crate::design::Design;
 use crate::design::geom::{Bounds, Point};
+use crate::design::layering::{self, MarkShape};
 use crate::design::mats::{self, MatPlan};
 use crate::design::render::{self, Placement};
+use crate::design::{Design, length_text};
 
 /// The width of the strip of mats down the left.
 const STRIP_W: f32 = 140.0;
@@ -153,9 +157,12 @@ impl App {
         let plans = d.mat_plans();
         let n = plans.len();
         let next = (mat + 1..n).chain(0..mat).find(|&k| !d.mat_is_cut(&design, &plans, k));
-        let (word, unload) = match design.mat {
-            Mat::None => ("roll", "Cut it off the roll below the cut, and peel the pieces off."),
-            _ => ("mat", "Unload it and peel the pieces off."),
+        let lined_up = layering::on(&design);
+        let (word, unload) = match (design.mat, lined_up) {
+            (Mat::None, false) => ("roll", "Cut it off the roll below the cut, and peel the pieces off."),
+            (Mat::None, true) => ("roll", "Cut it off the roll below the cut, and weed it, leaving the marks."),
+            (_, false) => ("mat", "Unload it and peel the pieces off."),
+            (_, true) => ("mat", "Unload it and weed it, leaving the marks."),
         };
         if of <= 1 {
             let unload = if word == "roll" { unload } else { "Unload the mat and peel the pieces off." };
@@ -170,7 +177,10 @@ impl App {
                 Toast::success(format!("{} {} cut. {unload} Next, {word} {}: the {what}.", title(&design), mat + 1, k + 1))
                     .with_action(format!("Cut {word} {}", k + 1), "cut.design")
             }
-            None => Toast::success(format!("{} {} cut, the last of them. {unload}", title(&design), mat + 1)),
+            None => {
+                let stack = if lined_up { " Then stack the layers with their marks matched." } else { "" };
+                Toast::success(format!("{} {} cut, the last of them. {unload}{stack}", title(&design), mat + 1))
+            }
         };
         self.toasts.push(toast);
     }
@@ -201,6 +211,76 @@ impl App {
             d.cut_material = fallback;
         });
         true
+    }
+
+    /// Layering, in the Cut step: marks cut on every colour's mat, outside the design, to
+    /// line up layered vinyl by, and how to use them.
+    pub(in crate::app) fn layering_section(&mut self, ui: &mut Ui, t: &Tokens) {
+        let now = ui.input(|i| i.time);
+        let Some(doc) = self.doc_mut() else { return };
+        // A design that prints is lined up by the printer's registration marks instead.
+        let Some(design) = doc.design().cloned().filter(|d| !crate::design::print::prints(d)) else { return };
+        let m = design.layer_marks;
+        let split = mats::split(&design);
+        let word = mats::word(&design);
+        craft_ui::section(ui, "design_layering", "Layering", m.on, |ui| {
+            note(ui, "For layered vinyl and the like: each colour cut on its own, then stacked.", t);
+            if design.tiling.on {
+                note(
+                    ui,
+                    "Cut in tiles, the design is cut as it's laid out rather than a colour at a time, so there are no marks for layers: the tiles have marks of their own.",
+                    t,
+                );
+            } else if !split {
+                note(ui, &format!("Turn on A {word} for each colour, above, to cut each colour on its own with marks to line the layers up by."), t);
+            }
+            let mut on = m.on;
+            let tip = format!(
+                "The same small marks are cut outside the design on every colour's {word}, and each colour where it is in the design, so the layers go one on another exactly"
+            );
+            if ui.add_enabled(split, egui::Checkbox::new(&mut on, "Marks to line up the layers")).on_hover_text(tip).changed() {
+                doc.edit_design("", now, |d| d.layer_marks.on = on);
+            }
+            if !(m.on && split) {
+                return;
+            }
+            row(ui, "Marks", t, |ui| {
+                let mut i = MarkShape::ALL.iter().position(|s| *s == m.shape).unwrap_or(0);
+                let labels: Vec<&str> = MarkShape::ALL.iter().map(|s| s.label()).collect();
+                let tip = "Squares are the easiest to weed; with crosses, the slightest turn shows";
+                if craft_ui::segmented(ui, &mut i, &labels).on_hover_text(tip).changed() {
+                    let shape = MarkShape::ALL.get(i).copied().unwrap_or_default();
+                    doc.edit_design("", now, |d| d.layer_marks.shape = shape);
+                }
+            });
+            if let Some(v) = row(ui, "Size", t, |ui| length(ui, m.size, design.inches, layering::SMALLEST_MM)) {
+                doc.edit_design("design.mark_size", now, |d| d.layer_marks.size = v.min(50.0));
+            }
+            if let Some(v) = row(ui, "Distance", t, |ui| length(ui, m.distance, design.inches, 0.0)) {
+                doc.edit_design("design.mark_distance", now, |d| d.layer_marks.distance = v.min(100.0));
+            }
+            let (size, out) = (length_text(m.size, design.inches), length_text(m.distance, design.inches));
+            let shapes = m.shape.label().to_lowercase();
+            note(
+                ui,
+                &format!(
+                    "Three {shapes} {size} across, {out} out from the design's corners, in the same places on every {word}. Each colour is cut where it is in the design: its pieces can go onto another {word}, but not move about it."
+                ),
+                t,
+            );
+            if !layering::fits(&design) {
+                super::super::inspector::warning(
+                    ui,
+                    "The design and its marks don't fit on the material: make the marks smaller or closer, or the material bigger.",
+                    t,
+                );
+            }
+            note(
+                ui,
+                "Weed each layer, leaving its marks. Lift the top layer with transfer tape and lay it on the next one down, still on its backing, with the marks matched. Press it down, lift the two together onto the next, and so on. Peel the marks off once the layers are stacked.",
+                t,
+            );
+        });
     }
 }
 
@@ -298,10 +378,15 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
 
     let attached = picked.first().is_some_and(|&id| mats::is_attached(&design, &plans, id));
     let word = mats::word(&design);
+    let lined_up = layering::on(&design);
     let hint = if plans.is_empty() {
         "There's nothing to cut: add a shape, or show the hidden ones.".to_owned()
     } else if !clear {
         "There's another piece there: put it down clear of the others.".to_owned()
+    } else if lined_up && moved.is_some() {
+        format!("Put it down on another {word} on the left. It's cut where it is in the design, to line up with the marks.")
+    } else if lined_up {
+        format!("Each piece is cut where it is in the design, to line up with the marks. Drag one onto another {word} on the left to cut it there.")
     } else if attached {
         format!("Attached, so it's cut where it is on the canvas. Detach it to move it about the {word}.")
     } else if moved.is_some() {
@@ -367,7 +452,8 @@ fn pick_and_drag(
         let area = Bounds::new(0.0, 0.0, design.material.w.min(mw), design.material.h.min(mh));
         *moved = match on.bounds(&shapes) {
             // Attached, it's cut where it is on the canvas: it can only go onto another mat.
-            _ if mats::is_attached(design, plans, id) => (0.0, 0.0),
+            // Lined up with the marks, it's cut where it is in the design, so the same.
+            _ if mats::is_attached(design, plans, id) || layering::on(design) => (0.0, 0.0),
             Some(b) => (dx.min(area.x1 - b.x1).max(area.x0 - b.x0), dy.min(area.y1 - b.y1).max(area.y0 - b.y0)),
             None => (dx, dy),
         };
@@ -794,6 +880,32 @@ mod tests {
         frame(&ctx, &mut app, &mut time, Vec::new());
         assert!(app.doc().unwrap().design().unwrap().shapes.iter().all(|s| s.attach.is_none()));
         assert_eq!(app.doc().unwrap().mat_plans().len(), 2);
+    }
+
+    #[test]
+    fn layers_are_cut_with_marks_to_line_them_up() {
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let (mut app, ids) = two_colours(&ctx, &mut time);
+        app.doc_mut().unwrap().edit_design("", 0.0, |d| d.layer_marks.on = true);
+        frame(&ctx, &mut app, &mut time, Vec::new());
+        let design = app.doc().unwrap().design().unwrap().clone();
+        let marks = |d: &Design| d.shapes.iter().filter(|s| design.get(s.id).is_none()).map(|s| s.bounds().unwrap()).collect::<Vec<_>>();
+        let (_, _, first) = app.mat_job().unwrap();
+        assert_eq!(marks(&first.design).len(), 3);
+        // Dragged about its mat, a piece stays where it is in the design.
+        let before = app.doc().unwrap().mat_plans();
+        let from = middle(&app, ids[0]);
+        drag(&ctx, &mut app, &mut time, from, from + vec2(40.0, 40.0));
+        assert_eq!(app.doc().unwrap().mat_plans(), before);
+        // Each mat cut is weeded leaving the marks; the next has the same marks.
+        let toasts = cut_and_wait(&ctx, &mut app, &mut time);
+        assert!(toasts.iter().any(|m| m.contains("weed it, leaving the marks")), "{toasts:?}");
+        let (_, _, second) = app.mat_job().unwrap();
+        assert_eq!(second.mat, 1);
+        assert_eq!(marks(&second.design), marks(&first.design));
+        let toasts = cut_and_wait(&ctx, &mut app, &mut time);
+        assert!(toasts.iter().any(|m| m.ends_with("Then stack the layers with their marks matched.")), "{toasts:?}");
     }
 
     #[test]

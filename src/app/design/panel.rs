@@ -372,7 +372,9 @@ impl App {
                     self.pending.push("cut.design".into());
                 }
             });
-            if n > 1 {
+            if n > 1 && crate::design::layering::on(&whole) {
+                note(ui, &format!("Each colour has a {word} of its own, cut where it is in the design, with marks to line up the layers by."), t);
+            } else if n > 1 {
                 note(ui, &format!("Each colour has a {word} of its own. Drag a piece about its {word}, or onto another {word} on the left."), t);
             }
             let (again_label, again_tip) = if roll {

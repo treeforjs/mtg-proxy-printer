@@ -93,6 +93,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   pieces, no further apart than you set. The lines stop just short of every outline,
   so they never cut into the design. They're cut after the design, and the mat shows
   them with it before anything is cut.
+- **Marks to line up layered vinyl**, under Layering in the Cut step, with a mat for
+  each colour on: every colour is cut where it is in the design, with the same small
+  squares or crosses cut outside it at three of its corners on every mat (or roll),
+  as big and as far out as you set. Weed each layer leaving its marks, then stack the
+  layers with transfer tape, the marks matched. The mats show the marks, a weeding
+  box takes them in, and `cut DESIGN.mcdesign --mat N` cuts them with each mat.
 - **Print, then cut** any design: turn on **Print** for a shape in the inspector
   and it prints in its colour, then cuts out where it printed. The design gets a
   Print step showing the page as it prints, with the registration marks and the

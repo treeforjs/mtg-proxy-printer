@@ -9,6 +9,7 @@ pub mod figure;
 pub mod flatten;
 pub mod geom;
 pub mod import;
+pub mod layering;
 pub mod library;
 pub mod mats;
 pub mod mirror;
@@ -575,6 +576,9 @@ pub struct Design {
     /// Cut on a mat for each colour, as the material to load, rather than as it's laid out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub by_colour: bool,
+    /// Marks cut on every colour's mat, to line the layers up by (see [`layering`]).
+    #[serde(skip_serializing_if = "layering::Marks::is_default")]
+    pub layer_marks: layering::Marks,
 }
 
 impl Default for Design {
@@ -595,6 +599,7 @@ impl Default for Design {
             cut_material: None,
             mats: Vec::new(),
             by_colour: false,
+            layer_marks: layering::Marks::default(),
         }
     }
 }

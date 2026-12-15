@@ -2,7 +2,9 @@
 //! of its own, its pieces packed from the top-left corner of the material. Pieces moved by
 //! hand, to another mat or about their mat, stay where they're put, and the layout saves
 //! with the design. Shapes attached together are one piece whatever their colours, cut
-//! where they are on the canvas; the others are arranged around them.
+//! where they are on the canvas; the others are arranged around them. With marks to line up
+//! the layers (see [`super::layering`]), every piece is cut where it is in the design, the
+//! design moved into the corner as a whole, the same way on every mat.
 //!
 //! [`pack`] is the one place pieces are arranged, so better nesting can take its place.
 
@@ -167,15 +169,18 @@ fn placed_bounds(design: &Design, p: &Placed) -> Option<Bounds> {
 /// The mats to cut the design on: as they were laid out by hand, if they were, with anything
 /// new or changed since put where there's room on a mat of its colour (or on a mat of its
 /// own). Attached pieces go where they are on the canvas, first, and the others around
-/// them. Mats left empty are dropped.
+/// them; with marks to line up the layers, every piece goes where it is in the design. Mats
+/// left empty are dropped.
 pub fn layout(design: &Design) -> Vec<MatPlan> {
     let area = material_area(design);
     let all = pieces(design);
+    let lined_up = super::layering::on(design);
+    let (dx, dy) = if lined_up { super::layering::shift(design).unwrap_or_default() } else { (0.0, 0.0) };
     let mut mats: Vec<MatPlan> = design.mats.iter().map(|m| MatPlan { pieces: Vec::new(), ..m.clone() }).collect();
     let mut boxes: Vec<Vec<Bounds>> = vec![Vec::new(); mats.len()];
     let mut claimed: Vec<(usize, usize)> = Vec::new();
     let mut left: Vec<&Piece> = Vec::new();
-    let (fixed, loose): (Vec<&Piece>, Vec<&Piece>) = all.iter().partition(|p| p.attached);
+    let (fixed, loose): (Vec<&Piece>, Vec<&Piece>) = all.iter().partition(|p| p.attached || lined_up);
     for piece in fixed.into_iter().chain(loose) {
         // The placement it was given: the one sharing the most of its shapes.
         let best = design
@@ -187,10 +192,12 @@ pub fn layout(design: &Design) -> Vec<MatPlan> {
             .map(|(m, i, p)| (m, i, p, p.shapes.iter().filter(|s| piece.shapes.contains(s)).count()))
             .filter(|(.., shared)| *shared > 0)
             .fold(None::<(usize, usize, &Placed, usize)>, |best, c| if best.is_some_and(|b| b.3 >= c.3) { best } else { Some(c) });
-        if piece.attached {
-            // Where it is on the canvas: on the mat it was put on, if it's clear of the
-            // others there, or else on the first of its colour it's clear on.
-            let at = piece.bounds;
+        if piece.attached || lined_up {
+            // Where it is on the canvas (or in the design, moved with the marks): on the mat
+            // it was put on, if it's clear of the others there, or else on the first of its
+            // colour it's clear on.
+            let b = piece.bounds;
+            let at = Bounds::new(b.x0 + dx, b.y0 + dy, b.x1 + dx, b.y1 + dy);
             let room = |m: usize| boxes.get(m).is_some_and(|b| !b.iter().any(|o| crowds(&at, o, 0.0)));
             let stored = best.map(|(m, i, ..)| (m, i));
             let found = stored
@@ -279,7 +286,8 @@ pub fn layout(design: &Design) -> Vec<MatPlan> {
 }
 
 /// The design as it's cut on mat `k` of `mats`: only that mat's shapes, each moved to its
-/// place on the mat, and the mat's material.
+/// place on the mat, and the mat's material, with the marks to line up the layers if
+/// they're on.
 pub fn on_mat(design: &Design, mats: &[MatPlan], k: usize) -> Option<Design> {
     let plan = mats.get(k)?;
     let mut moves: Vec<(u64, f64, f64)> = Vec::new();
@@ -296,12 +304,19 @@ pub fn on_mat(design: &Design, mats: &[MatPlan], k: usize) -> Option<Design> {
         })
         .collect();
     let cut_material = plan.material.clone().or_else(|| design.cut_material.clone());
-    Some(Design { shapes, mats: Vec::new(), cut_material, ..design.clone() })
+    let mut out = Design { shapes, mats: Vec::new(), cut_material, ..design.clone() };
+    if super::layering::on(design) {
+        for mark in super::layering::shapes(design, plan.colour) {
+            let id = out.new_id();
+            out.shapes.push(Shape { id, ..mark });
+        }
+    }
+    Some(out)
 }
 
 /// The mats with the piece holding `shape` moved to mat `to`, or to a mat of its own when
 /// `to` is past the last: placed where there's room, or where it is when there's none (or
-/// when it's attached, and so stays where it is on the canvas).
+/// when it's attached, or lined up with the marks, and so stays where it is).
 pub fn move_piece(design: &Design, mats: &[MatPlan], shape: u64, to: usize) -> Vec<MatPlan> {
     let mut mats = mats.to_vec();
     let Some((from, i)) = find(&mats, shape) else { return mats };
@@ -314,7 +329,7 @@ pub fn move_piece(design: &Design, mats: &[MatPlan], shape: u64, to: usize) -> V
     let Some(plan) = mats.get_mut(to) else { return mats };
     let taken: Vec<Vec<Poly>> = plan.pieces.iter().filter_map(|p| placed_bounds(design, p)).map(|b| box_outline(&b)).collect();
     let item = outlines(design, &placed.shapes);
-    let attached = placed.shapes.iter().any(|id| design.get(*id).is_some_and(|s| s.attach.is_some()));
+    let attached = super::layering::on(design) || placed.shapes.iter().any(|id| design.get(*id).is_some_and(|s| s.attach.is_some()));
     let spot = if attached { None } else { pack(area, &taken, std::slice::from_ref(&item), GAP_MM).first().copied().flatten() };
     let (x, y) = match (spot, Bounds::of_polys(&item)) {
         (Some((dx, dy)), Some(b)) => (b.x0 + dx, b.y0 + dy),

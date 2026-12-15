@@ -1422,7 +1422,7 @@ impl App {
         self.jobs.spawn(ctx, LOW_INK_JOB, true, move |r| {
             let dir = crate::playtest::dir().ok_or("There\u{2019}s no folder to keep the cards in.")?;
             let copy = crate::lowink::copy(&project, &mut scryfall::Client::new(), &dir, &mut |line, f| r.progress(line, f), &|| r.cancelled())?;
-            r.send(Msg::LowInkCopy { title, copy });
+            r.send(Msg::LowInkCopy { title, copy: Box::new(copy) });
             Ok(())
         });
     }
@@ -1845,7 +1845,7 @@ impl App {
                 }
                 Msg::LatestRelease(found) => self.latest_release(found),
                 Msg::UpdateDone { release, done } => self.update_done(release, done),
-                Msg::LowInkCopy { title, copy } => self.low_ink_made(title, copy),
+                Msg::LowInkCopy { title, copy } => self.low_ink_made(title, *copy),
                 Msg::DeckChanged { doc, changes } => {
                     let title = self.doc_by_id(doc).map(|d| d.title()).unwrap_or_default();
                     if changes.is_empty() {

@@ -890,6 +890,20 @@ leave the insides of letters and holes alone. Weeding is cut after the design, s
 on the mat with it, and saved with the design, so `cut` on the command line cuts it
 too.
 
+**Layering.** For layered vinyl, a colour cut at a time and the layers stacked, turn on
+**Marks to line up the layers** under Layering in the Cut step, with **A mat for each
+colour** on. Each colour is then cut where it is in the design, the design moved into
+the corner of the material as a whole, and the same small marks are cut on every mat
+(or roll), outside the design at three of its corners: squares or crosses, as big and
+as far out as you set. Three rather than four, so a layer can't go on the wrong way
+round. Pieces can go onto another mat, but not move about it. Weed each layer, leaving
+its marks. Lift the top layer with transfer tape and lay it on the next one down, still
+on its backing, with the marks matched; press it down, lift the two together onto the
+next, and so on, and peel the marks off at the end. The mats show the marks, a weeding
+box takes them in, and `cut DESIGN.mcdesign --mat N` cuts them with each mat. A design
+cut in tiles is cut as it's laid out, so there are no marks for layers: the tiles are
+lined up by marks of their own.
+
 A design cut in tiles is cut a tile at a time: the Cut step shows the tile to cut
 next, outlined, with what it cuts, and arrows to choose another. Put that tile's
 material in the mat's corner and choose **Cut tile 1**; when it's done, unload, load
