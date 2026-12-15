@@ -91,6 +91,9 @@ impl App {
         if let Some(on) = self.text_path_command_enabled(id) {
             return Some(on);
         }
+        if let Some(on) = self.guides_command_enabled(id) {
+            return Some(on);
+        }
         let doc = self.doc().filter(|d| d.project.is_design());
         let design = doc.and_then(Doc::design);
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
@@ -210,7 +213,7 @@ impl App {
         if self.run_repeat(ctx, id) || self.run_export(ctx, id) {
             return true;
         }
-        if self.run_text_path(ctx, id) {
+        if self.run_text_path(ctx, id) || self.run_guides(ctx, id) {
             return true;
         }
         let Some(d) = self.doc_mut() else { return false };
@@ -946,9 +949,10 @@ fn mat_section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens
             }
         });
         let mut snap = design.snap;
-        if ui.checkbox(&mut snap, "Snap to the grid and other shapes").on_hover_text("Hold Alt while dragging to place freely.").changed() {
+        if ui.checkbox(&mut snap, "Snap to the grid, guides and other shapes").on_hover_text("Hold Alt while dragging to place freely.").changed() {
             doc.edit_design("", now, |d| d.snap = snap);
         }
+        super::guides::mat_rows(ui, doc, design, now, t);
         let fit = if roll { "Fit the roll in the window" } else { "Fit the mat in the window" };
         if craft_ui::button(ui, fit, Variant::Ghost).clicked() {
             doc.view.fit_next = true;

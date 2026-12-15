@@ -47,6 +47,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   outline starts, and text longer than an open line is pointed out. **Take the text
   off the path** makes it straight again; Into letters, Into a shape and weld take the
   letters where they are along it.
+- **Guides** dragged out of the rulers onto the mat, across it from the top ruler or
+  down it from the left, showing where they are as you drag. Shapes, points and the
+  pen snap to them. Drag one to move it, or back onto its ruler to take it away; show
+  or hide them, lock them, or clear them all under Mat. They're saved with the design
+  and never cut, printed or exported.
 - **Import SVG and DXF files** into a design, from the rail, by dropping them on
   the window, or by opening them with MagicCraft. SVGs keep their size, colours and
   place on the page, text included; DXFs keep their units and layers, and loose

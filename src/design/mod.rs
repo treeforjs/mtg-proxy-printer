@@ -11,6 +11,7 @@ pub mod flatten;
 pub mod freehand;
 pub mod games;
 pub mod geom;
+pub mod guides;
 pub mod hatch;
 pub mod import;
 pub mod layering;
@@ -592,6 +593,9 @@ pub struct Design {
     /// Marks cut on every colour's mat, to line the layers up by (see [`layering`]).
     #[serde(skip_serializing_if = "layering::Marks::is_default")]
     pub layer_marks: layering::Marks,
+    /// Lines dragged out of the rulers for shapes to snap to: never cut, printed or exported.
+    #[serde(skip_serializing_if = "guides::Guides::is_default")]
+    pub guides: guides::Guides,
 }
 
 impl Default for Design {
@@ -613,6 +617,7 @@ impl Default for Design {
             mats: Vec::new(),
             by_colour: false,
             layer_marks: layering::Marks::default(),
+            guides: guides::Guides::default(),
         }
     }
 }

@@ -194,6 +194,9 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.back", "Send to back", "Design › Arrange", Some("send-to-back")), "bottom order layer lower"),
     kw(cmd("design.nest", "Nest shapes to save material", "Design", Some("layout-dashboard")), "pack fit close together waste arrange"),
     kw(cmd("design.snap", "Snap on or off", "Design", Some("magnet")), "grid guides align"),
+    kw(cmd("design.show_guides", "Show the guides", "Design › Guides", Some("eye")), "hide on off ruler lines snap"),
+    kw(cmd("design.lock_guides", "Lock the guides", "Design › Guides", Some("lock")), "unlock fix ruler lines"),
+    kw(cmd("design.clear_guides", "Clear the guides", "Design › Guides", Some("eraser")), "remove delete ruler lines"),
     kw(cmd("design.units", "Measure in inches or millimetres", "Design", Some("ruler")), "units mm in imperial metric"),
     kw(cmd("design.toggle_print", "Print the selection, then cut it out", "Design", Some("printer")), "print then cut colour fill inkjet sticker"),
     kw(cmd("design.print", "Print the design", "Print", Some("printer")), "print then cut page registration marks inkjet"),
@@ -386,6 +389,7 @@ pub const ICONS_USED: &[&str] = &[
     "pen-tool",
     "signature",
     "route",
+    "eraser",
 ];
 
 #[cfg(test)]

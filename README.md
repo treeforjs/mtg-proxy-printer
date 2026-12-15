@@ -838,6 +838,13 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
 - **Snapping**: moving and sizing snap to the grid and to the edges and middles of
   other shapes and of the material, with a guide showing what lined up. Hold Alt to
   place freely, or turn snapping off under Mat.
+- **Guides**: drag from the top ruler onto the mat for a guide across it, or from
+  the left ruler for one down it; the position shows as you drag. Shapes, points and
+  the pen snap to guides as they do to other shapes. Drag a guide to move it, or back
+  onto its ruler to take it away. Under Mat, **Show the guides** hides them and shows
+  them again, **Lock the guides** stops them moving, and **Clear the guides** takes
+  them all away. Guides are saved with the design but never cut, printed or
+  exported.
 - **The inspector** shows the selection's position, size (with its proportions kept
   or not), turn and colour, and what its kind of shape has: a rectangle's corners, a
   polygon's sides, a star's points, an arrow's thickness, a flower's petals.

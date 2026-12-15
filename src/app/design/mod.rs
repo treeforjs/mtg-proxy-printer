@@ -4,6 +4,7 @@
 mod draw;
 mod export;
 mod geometry;
+mod guides;
 mod layout;
 mod library;
 mod mats;
@@ -61,6 +62,8 @@ pub struct View {
     preview: Option<Design>,
     preview_generation: u64,
     guides: Vec<Guide>,
+    /// A guide being dragged out of a ruler, or about the mat.
+    ruler_guide: Option<guides::Dragging>,
     texture: Option<(RenderKey, egui::TextureHandle)>,
     /// Fit the mat to the window on the next frame.
     pub fit_next: bool,
@@ -224,11 +227,13 @@ fn snap_axis(values: &[f64], targets: &[f64], grid: Option<f64>, tol: f64) -> (f
     (0.0, None)
 }
 
-/// The edges and middles that moving shapes snap to: the material's and every other shape's.
+/// The edges and middles that moving shapes snap to: the material's and every other shape's;
+/// and the guides dragged out of the rulers.
 fn snap_targets(design: &Design, moving: &[u64]) -> (Vec<f64>, Vec<f64>) {
     let (w, h) = (design.material.w, design.material.h);
-    let mut xs = vec![0.0, w / 2.0, w];
-    let mut ys = vec![0.0, h / 2.0, h];
+    let (mut xs, mut ys) = design.guides.snap_lines();
+    xs.extend([0.0, w / 2.0, w]);
+    ys.extend([0.0, h / 2.0, h]);
     for s in design.shapes.iter().filter(|s| !s.hidden && !moving.contains(&s.id)) {
         if let Some(b) = s.bounds() {
             xs.extend([b.x0, b.center().0, b.x1]);
@@ -265,6 +270,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     if cut_step {
         doc.view.drag = None;
         doc.view.preview = None;
+        doc.view.ruler_guide = None;
         if doc.design().is_some_and(crate::design::mats::split) {
             mats::show(ui, doc, t);
             return commands;
@@ -301,7 +307,9 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     let slop = f64::from(4.0 / m.zoom);
 
     if !cut_step {
+        guides::rulers(ui, doc, area, draw, m);
         pointer(ui, doc, &design, &resp, m, slop);
+        guides::follow(ui, doc, &design, draw, m);
         draw::keys(ui, doc);
         points::keys(ui, doc, &design);
         keys(ui, doc, &design);
@@ -337,6 +345,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         rulers(ui, area, draw, m, &design, t);
         return commands;
     }
+    guides::paint(ui, &painter, doc, &design, resp.hover_pos(), m, t);
     overlay(ui, &painter, doc, &shown, &resp, m, t);
     picture::trace_preview(&painter, doc, &shown, m);
     separation::preview(&painter, doc, &shown, m);
@@ -454,6 +463,9 @@ fn angle_of(centre: Point, p: Point) -> f64 {
 /// Clicks select, drags move, size or turn the selection, or draw a box to select within.
 fn pointer(ui: &Ui, doc: &mut Doc, design: &Design, resp: &egui::Response, m: Mapping, slop: f64) {
     if draw::pointer(ui, doc, design, resp, m) || points::pointer(ui, doc, design, resp, m, slop) {
+        return;
+    }
+    if guides::pointer(ui, doc, design, resp, m, slop) {
         return;
     }
     let (shift, alt, origin) = ui.input(|i| (i.modifiers.shift || i.modifiers.command, i.modifiers.alt, i.pointer.press_origin()));
