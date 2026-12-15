@@ -132,6 +132,12 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.points_curved", "Make the lines between the points curved", "Design › Points", Some("spline")), "segments nodes bezier bend"),
     kw(cmd("design.points_split", "Split the outline at the points", "Design › Points", Some("unlink-2")), "break open cut nodes"),
     kw(cmd("design.points_join", "Join the two end points", "Design › Points", Some("link-2")), "close connect nodes"),
+    kw(cmd("design.select_tool", "Select tool", "Design › Tools", Some("mouse-pointer-2")), "arrow pointer move pick"),
+    kw(
+        cmd("design.pen", "Pen", "Design › Tools", Some("pen-tool")),
+        "draw line curve bezier path points nodes polygon outline own shape cricut silhouette inkscape",
+    ),
+    kw(cmd("design.freehand", "Freehand", "Design › Tools", Some("signature")), "draw sketch pencil hand doodle stroke scribble line"),
     kw(cmd("design.weld", "Weld", "Design › Combine", Some("merge")), "join fuse union merge outline overlap cricut silhouette"),
     kw(cmd("design.unite", "Unite", "Design › Combine", Some("blend")), "join union merge combine"),
     kw(cmd("design.subtract", "Subtract", "Design › Combine", Some("copy-minus")), "cut out punch knock minus difference remove"),
@@ -367,6 +373,9 @@ pub const ICONS_USED: &[&str] = &[
     "slash",
     "unlink-2",
     "link-2",
+    "mouse-pointer-2",
+    "pen-tool",
+    "signature",
 ];
 
 #[cfg(test)]

@@ -76,6 +76,9 @@ impl App {
         if let Some(enabled) = self.points_command_enabled(id) {
             return Some(enabled);
         }
+        if let Some(enabled) = self.draw_command_enabled(id) {
+            return Some(enabled);
+        }
         if let Some(enabled) = self.geometry_command_enabled(id) {
             return Some(enabled);
         }
@@ -118,7 +121,7 @@ impl App {
     /// Delete, mean something else when a card project is open).
     pub(in crate::app) fn run_design(&mut self, ctx: &egui::Context, id: &str) -> bool {
         let now = ctx.input(|i| i.time);
-        if self.run_points(ctx, id) || self.run_print_command(ctx, id) || self.run_deck_command(ctx, id) {
+        if self.run_points(ctx, id) || self.run_drawing(id) || self.run_print_command(ctx, id) || self.run_deck_command(ctx, id) {
             return true;
         }
         if id == "file.new_design" {
@@ -183,6 +186,7 @@ impl App {
                 });
                 d.view.selection = vec![added];
                 d.view.edit_text = text;
+                super::draw::leave(&mut d.view);
             }
             return true;
         }

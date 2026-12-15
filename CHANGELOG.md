@@ -30,6 +30,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   ends to close a line or make two lines one. Any shape but a picture can be edited:
   it becomes an outline of its own where it was, warp and all, and text is turned
   into a shape first. Each drag is one step to undo.
+- **Pen and freehand** tools, at the top of the rail, to draw shapes of your own on
+  the mat. The pen puts down a point at each click, a corner, or a smooth point when
+  you drag to pull out its curve; click the first point to close the shape, or press
+  Enter or double-click to finish it as a line. Points snap as shapes do when
+  they're moved. Freehand follows a drag and makes it a few smooth curves, keeping
+  the corners where it turns sharply, and closes it when it ends where it started.
+  The new shape is selected, in the design's next colour, as one step to undo.
 - **Import SVG and DXF files** into a design, from the rail, by dropping them on
   the window, or by opening them with MagicCraft. SVGs keep their size, colours and
   place on the page, text included; DXFs keep their units and layers, and loose

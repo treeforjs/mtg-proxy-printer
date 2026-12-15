@@ -694,27 +694,27 @@ pub(super) fn section(ui: &mut Ui, doc: &Doc, design: &Design, t: &Tokens, pendi
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use egui::{Event, PointerButton, Vec2};
 
     use super::super::super::App;
     use super::*;
 
     /// The app, drawn a frame at a time with the events given.
-    struct Window {
+    pub(in crate::app::design) struct Window {
         ctx: egui::Context,
-        app: App,
+        pub app: App,
         time: f64,
     }
 
     impl Window {
-        fn new() -> Self {
+        pub fn new() -> Self {
             let ctx = egui::Context::default();
             let app = App::new(&ctx, Vec::new());
             Self { ctx, app, time: 0.0 }
         }
 
-        fn frame(&mut self, events: Vec<Event>) {
+        pub fn frame(&mut self, events: Vec<Event>) {
             self.time += 0.05;
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0));
             let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.time), events, ..Default::default() };
@@ -724,7 +724,7 @@ mod tests {
         }
 
         /// Run the commands, then draw what they did.
-        fn run(&mut self, commands: &[&str]) {
+        pub fn run(&mut self, commands: &[&str]) {
             for c in commands {
                 self.app.pending.push((*c).into());
                 self.frame(Vec::new());
@@ -732,7 +732,7 @@ mod tests {
             self.frame(Vec::new());
         }
 
-        fn doc(&self) -> &Doc {
+        pub fn doc(&self) -> &Doc {
             self.app.doc().unwrap()
         }
 
@@ -745,12 +745,12 @@ mod tests {
         }
 
         /// Where a point on the mat is on screen.
-        fn screen(&self, p: Point) -> Pos2 {
+        pub fn screen(&self, p: Point) -> Pos2 {
             let v = &self.doc().view;
             v.origin + vec2(p.0 as f32 * v.zoom, p.1 as f32 * v.zoom)
         }
 
-        fn mm(&self) -> f32 {
+        pub fn mm(&self) -> f32 {
             self.doc().view.zoom
         }
 
@@ -761,18 +761,18 @@ mod tests {
             o.every().into_iter().map(|at| o.node(at).unwrap().at).collect()
         }
 
-        fn press(&mut self, at: Pos2, pressed: bool) {
+        pub fn press(&mut self, at: Pos2, pressed: bool) {
             self.frame(vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Default::default() }]);
         }
 
-        fn click(&mut self, at: Pos2) {
+        pub fn click(&mut self, at: Pos2) {
             self.frame(vec![Event::PointerMoved(at)]);
             self.press(at, true);
             self.press(at, false);
             self.frame(Vec::new());
         }
 
-        fn drag(&mut self, from: Pos2, by: Vec2) {
+        pub fn drag(&mut self, from: Pos2, by: Vec2) {
             self.frame(vec![Event::PointerMoved(from)]);
             self.press(from, true);
             for i in 1..=5 {
@@ -782,7 +782,7 @@ mod tests {
             self.frame(Vec::new());
         }
 
-        fn key(&mut self, key: egui::Key) {
+        pub fn key(&mut self, key: egui::Key) {
             let e = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
             self.frame(vec![e(true), e(false)]);
         }

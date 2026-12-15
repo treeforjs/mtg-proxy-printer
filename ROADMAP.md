@@ -34,7 +34,7 @@ Ticked off as each one is done:
 - [x] Templates: boxes, envelopes, gift tags, folded cards and cake toppers
 - [x] Point editing: move, add and delete a shape's points and curves, and split and
       join outlines
-- [ ] Pen and freehand tools, to draw lines and curves straight on the canvas
+- [x] Pen and freehand tools, to draw lines and curves straight on the canvas
 - [x] Repeats: copies of a shape in a grid or round a circle
 - [x] Export a design as SVG, DXF, PDF or PNG
 - [x] A deck box sized for the deck in a project and the sleeves it's in

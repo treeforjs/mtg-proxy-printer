@@ -1,6 +1,7 @@
 //! The design canvas: the mat and its shapes, with a rail of shapes to add, rulers along the
 //! top and left, and selecting, moving, sizing and turning shapes with the mouse.
 
+mod draw;
 mod export;
 mod geometry;
 mod layout;
@@ -80,6 +81,8 @@ pub struct View {
     pub open_templates: bool,
     /// The shape whose points are being edited.
     pub points: Option<points::Editing>,
+    /// The tool a drag on the canvas is for, and what it's drawing.
+    pub drawing: draw::Drawing,
 }
 
 impl View {
@@ -270,12 +273,13 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     let area = Rect::from_min_max(pos2(rail.right(), full.top()), full.max);
     let draw = Rect::from_min_max(area.min + vec2(RULER, RULER), area.max);
     if !cut_step {
-        tool_rail(ui, rail, t, &mut commands);
+        tool_rail(ui, rail, t, doc.view.drawing.tool, &mut commands);
     }
 
     let Some(design) = doc.project.design.clone() else { return commands };
     doc.view.selection.retain(|id| design.get(*id).is_some_and(|s| !s.hidden));
     points::check(&mut doc.view, &design, cut_step);
+    draw::check(&mut doc.view, cut_step);
     let (mat_w, mat_h) = design.mat_size();
     if doc.view.zoom <= 0.0 || doc.view.fit_next {
         // A roll is fitted by its top: the rest of a long one is scrolled to.
@@ -294,6 +298,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
 
     if !cut_step {
         pointer(ui, doc, &design, &resp, m, slop);
+        draw::keys(ui, doc);
         points::keys(ui, doc, &design);
         keys(ui, doc, &design);
     }
@@ -333,7 +338,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     repeat::preview(&painter, doc, &shown, m);
 
     rulers(ui, area, draw, m, &design, t);
-    if design.shapes.is_empty() {
+    if design.shapes.is_empty() && !doc.view.drawing.on() {
         let hint = "Add a shape from the rail on the left.";
         painter.text(
             pos2(draw.center().x, draw.bottom() - space::XL),
@@ -345,6 +350,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     } else if doc.view.points.is_some() {
         points::action_bar(ui, doc, &design, m, draw, t, &mut commands);
     } else if doc.view.drag.is_none()
+        && !doc.view.drawing.on()
         && let Some(f) = frame(&design, &doc.view.selection)
     {
         action_bar(ui, doc, &design, &f, m, draw, t, &mut commands);
@@ -442,7 +448,7 @@ fn angle_of(centre: Point, p: Point) -> f64 {
 
 /// Clicks select, drags move, size or turn the selection, or draw a box to select within.
 fn pointer(ui: &Ui, doc: &mut Doc, design: &Design, resp: &egui::Response, m: Mapping, slop: f64) {
-    if points::pointer(ui, doc, design, resp, m, slop) {
+    if draw::pointer(ui, doc, design, resp, m) || points::pointer(ui, doc, design, resp, m, slop) {
         return;
     }
     let (shift, alt, origin) = ui.input(|i| (i.modifiers.shift || i.modifiers.command, i.modifiers.alt, i.pointer.press_origin()));
@@ -757,6 +763,7 @@ fn outline(painter: &egui::Painter, s: &Shape, m: Mapping, stroke: Stroke) {
 fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, resp: &egui::Response, m: Mapping, t: &Tokens) {
     let sel = &doc.view.selection;
     if doc.view.drag.is_none()
+        && !doc.view.drawing.on()
         && let Some(id) = resp.hover_pos().and_then(|p| design.hit(m.mm(p), f64::from(4.0 / m.zoom)))
         && !sel.contains(&id)
     {
@@ -769,6 +776,7 @@ fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, resp: &
     }
     if let Some(f) = frame(design, sel)
         && doc.view.points.is_none()
+        && !doc.view.drawing.on()
     {
         let corners: Vec<Pos2> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter().map(|&(x, y)| m.pos(f.point(x, y))).collect();
         painter.add(egui::Shape::closed_line(corners, Stroke::new(1.0, t.accent.gamma_multiply(0.8))));
@@ -808,6 +816,7 @@ fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, design: &Design, resp: &
         painter.rect(r, 0.0, t.accent.gamma_multiply(0.08), Stroke::new(1.0, t.accent), StrokeKind::Inside);
     }
     points::overlay(ui, painter, doc, design, resp.hover_pos(), m, t);
+    draw::overlay(ui, painter, doc, m, t);
     if matches!(doc.view.drag, Some(Drag::Move { .. })) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     }
@@ -945,13 +954,15 @@ fn rulers(ui: &Ui, area: Rect, draw: Rect, m: Mapping, design: &Design, t: &Toke
     p.text(Rect::from_min_max(area.min, draw.min).center(), Align2::CENTER_CENTER, units, font, t.text_muted);
 }
 
-/// The rail of things to add, down the left of the canvas.
-fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, commands: &mut Commands) {
+/// The rail of tools and things to add, down the left of the canvas.
+fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, tool: draw::Tool, commands: &mut Commands) {
     ui.painter().rect_filled(rail, 0.0, t.surface);
     ui.painter().vline(rail.right() - 0.5, rail.y_range(), Stroke::new(1.0, t.divider));
     ui.scope_builder(UiBuilder::new().max_rect(rail.shrink2(vec2(6.0, space::SM))), |ui| {
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = space::XS;
+            draw::rail_buttons(ui, tool, commands);
+            ui.add_space(space::MD);
             let tools = [
                 (Basic::Square, "square"),
                 (Basic::Circle, "circle"),

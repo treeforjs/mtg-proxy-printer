@@ -1,6 +1,6 @@
 //! Editing an outline point by point: the points it goes through, the handles that bend the
 //! curves either side of each, and the pieces it's drawn in, which can be split open and
-//! joined up again.
+//! joined up again. The pen draws a new one the same way, a point at a time.
 
 use super::geom::{self, Affine, El, Point};
 use super::{Design, Kind, Shape};
@@ -283,6 +283,35 @@ impl Piece {
             self.push_els(&mut out);
         }
         out
+    }
+
+    // ---- The pen, a point at a time ----
+
+    /// Put down a corner point at `at`.
+    pub fn place(&mut self, at: Point) {
+        self.nodes.push(Node::corner(at));
+    }
+
+    /// Pull handles out of point `i`, towards `to` and as far the other way: a smooth point
+    /// the curves either side go through.
+    pub fn pull(&mut self, i: usize, to: Point) {
+        let Some(n) = self.nodes.get_mut(i) else { return };
+        if to == n.at {
+            *n = Node::corner(n.at);
+            return;
+        }
+        n.after = Some(to);
+        n.before = Some(sub(scale(n.at, 2.0), to));
+        n.smooth = true;
+    }
+
+    /// Whether it has enough to it to make a loop.
+    pub fn can_close(&self) -> bool {
+        match self.nodes.len() {
+            0 | 1 => false,
+            2 => self.nodes.iter().any(|n| n.before.is_some() || n.after.is_some()),
+            _ => true,
+        }
     }
 }
 
@@ -926,5 +955,29 @@ mod tests {
         assert_eq!(d.get(id).unwrap().points().unwrap().to_els(), kept.to_els());
         // Deleting every point deletes the shape.
         assert!(d.set_points(id, &Outline::default()).is_none() && d.get(id).is_none());
+    }
+
+    #[test]
+    fn the_pen_makes_corners_and_curves() {
+        let mut pen = Piece::default();
+        pen.place((0.0, 0.0));
+        pen.place((10.0, 0.0));
+        pen.pull(1, (12.0, 5.0));
+        pen.place((20.0, 0.0));
+        assert_eq!(
+            pen.to_els(),
+            vec![El::Move((0.0, 0.0)), El::Cubic((0.0, 0.0), (8.0, -5.0), (10.0, 0.0)), El::Cubic((12.0, 5.0), (20.0, 0.0), (20.0, 0.0))]
+        );
+        assert!(pen.nodes[1].smooth && pen.can_close());
+        pen.closed = true;
+        assert_eq!(pen.to_els().last(), Some(&El::Close));
+        assert!(valid(&pen.to_els()));
+        // Pulling nowhere leaves a corner.
+        let mut two = Piece::default();
+        two.place((0.0, 0.0));
+        two.pull(0, (0.0, 0.0));
+        two.place((5.0, 0.0));
+        assert!(!two.can_close());
+        assert_eq!(two.to_els(), vec![El::Move((0.0, 0.0)), El::Line((5.0, 0.0))]);
     }
 }

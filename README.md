@@ -762,6 +762,17 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   done. Any shape but a picture can be edited: a square or a star becomes an outline
   of its own, where it was, once you change it, and text is turned into a shape
   first.
+- **Draw with the pen or freehand**, from the tools at the top of the rail. With
+  the **pen**, click to put down a corner, or drag to put down a smooth point and
+  pull out the handles of its curve. Click the first point again to close the shape,
+  or press Enter or double-click to finish it as a line; Backspace takes back the
+  last point, and Escape lets go of the shape you're drawing. Points snap to the
+  other shapes, the material, the grid and the shape's own points, as shapes do when
+  they're moved (hold Alt not to snap). With **freehand**, drag to draw: the stroke
+  becomes a few smooth curves that keep close to it, with a corner wherever it turns
+  sharply, and a closed shape when it ends where it started. Each new shape is
+  selected, in the design's next colour, and the tool stays on to draw another;
+  press Escape, or the arrow at the top of the rail, to go back to selecting.
 - **Import SVG and DXF files** with the import button on the rail, by dropping
   them on the window, or by opening them with MagicCraft from your file manager. An
   SVG comes in a shape for each path (and its text as outlines), in its own colours,
