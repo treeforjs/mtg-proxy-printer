@@ -44,7 +44,7 @@ const SECTION: &str = "design_templates";
 /// The job that looks up a deck's sets and colours for its dividers.
 const LOOKUP_JOB: &str = "Looking up the deck";
 
-fn settings_id() -> Id {
+pub(super) fn settings_id() -> Id {
     Id::new("design_template_settings")
 }
 
@@ -622,7 +622,7 @@ fn popup_rows(ui: &mut Ui, c: &mut PopUpCard, inches: bool, t: &Tokens) {
         let Some(p) = c.pops.get_mut(i) else { continue };
         row(ui, &format!("Pop-up {}", i + 1), t, |ui| {
             let mut kind = p.kind;
-            let width = (ui.available_width() - 80.0).max(60.0);
+            let width = (ui.available_width() - 90.0).max(60.0);
             egui::ComboBox::from_id_salt(("design_template_pop", i)).selected_text(kind.label()).width(width).show_ui(ui, |ui| {
                 for k in Pop::ALL {
                     ui.add_enabled_ui(k != Pop::Picture || !picture_taken, |ui| {

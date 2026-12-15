@@ -151,7 +151,12 @@ impl App {
         let mut edited: Option<Material> = None;
         craft_ui::section(ui, "material", "Material", true, |ui| {
             row(ui, "Material", t, |ui| {
-                chosen = material_combo(ui, "cut_material", current.as_ref().map(|m| m.id.as_str()), &all, &self.settings.stock, 176.0);
+                // Narrower when the buttons beside it are more than fit after it: a long name
+                // is cut short to fit.
+                let own = current.as_ref().is_some_and(|m| !materials::is_built_in(&m.id) || materials::changed(&self.settings.materials, &m.id));
+                let buttons = if own { 2.0 } else { 1.0 };
+                let width = (ui.available_width() - buttons * (t.density.tool_size() + ui.spacing().item_spacing.x)).min(176.0);
+                chosen = material_combo(ui, "cut_material", current.as_ref().map(|m| m.id.as_str()), &all, &self.settings.stock, width);
                 add = craft_ui::icon_button(ui, "plus", &Tip::new("New material, from the blade settings below"), false).clicked();
                 match &current {
                     Some(m) if !materials::is_built_in(&m.id) => {

@@ -56,7 +56,7 @@ impl Range {
             Range::To20 => "1–20",
             Range::To40 => "1–40",
             Range::To99 => "0–99",
-            Range::Own => "Your own",
+            Range::Own => "Other",
         }
     }
 }

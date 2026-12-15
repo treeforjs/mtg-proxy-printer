@@ -463,6 +463,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   again** to put the blade and the material back as they were for it, **Open** its
   file at the Cut step, and **Export CSV…** for a spreadsheet. Saved as
   `history.json` in the data folder, the newest 1000 jobs.
+- **The inspector stays inside the window**: nothing in it reaches past the window's
+  right-hand edge any more, whatever's selected and whichever sections are open. The
+  size lock sits right next to the height, the material list is narrower when it has
+  two buttons beside it, and a few choices have shorter names, each saying more on
+  hover: **Dark** to trace round, **Clipped** and **Rounded** gift tags, a **Framed**
+  monogram, **Other** numbers on a life counter, and **Add one** and **Take one away**
+  by a design's **Pages**.
 
 ### Speed
 

@@ -935,7 +935,7 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     or bars under 1 mm as fiddly to weed. Stick it down with its clear border free.
   - a **monogram** of one to three initials, in any font with letters to cut round
     (in bold, when it has one). **Letters** sets them side by side, the middle of
-    three (the surname's, typed second) bigger; **In a frame** puts them in a circle,
+    three (the surname's, typed second) bigger; **Framed** puts them in a circle,
     square, diamond or scalloped circle, as big as fits; **Split letter** cuts one big
     letter across its middle and puts a word, a name say, in the band, between bars
     that hold the two halves together. **Spacing** less than 0 overlaps the letters,
@@ -1065,19 +1065,19 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   - a **life counter** that spins down: two discs, printed and then cut out, joined
     through their middles with a brad (the holes are 3.2 mm, ⅛ in, as a brad's hole
     punch makes). The back disc has the numbers round its edge, **1–20**, **1–40** or
-    a range of **Your own** (up to 60 numbers), evenly spaced, each turned to read the
-    right way up when it's in the window. The front disc is a little smaller, so the
-    back one's edge, with grip lines printed on it, shows all round to turn it by; it
-    has a window that shows one number at a time, and a pointer to it. **0–99** makes
-    two back discs, the tens and the units, side by side under one front with a window
-    over each. **Size** is how big the back disc is across (100 mm to start with, 60
-    to 250 mm); the numbers are as big as the window lets them be while it shows only
-    one, and when that's too small to read the section says so. The numbers print in
-    black or white, whichever shows on the **Back** colour, and the window's frame and
-    pointer likewise on the **Front** colour. Select a picture of your own first to put
-    it on the front, as big as fits. The pieces are laid out inside the registration
-    marks of the page; push the brad through the middle of the front, then the back,
-    and open its legs behind.
+    **Other**, a range of your own (up to 60 numbers), evenly spaced, each turned to
+    read the right way up when it's in the window. The front disc is a little smaller,
+    so the back one's edge, with grip lines printed on it, shows all round to turn it
+    by; it has a window that shows one number at a time, and a pointer to it. **0–99**
+    makes two back discs, the tens and the units, side by side under one front with a
+    window over each. **Size** is how big the back disc is across (100 mm to start
+    with, 60 to 250 mm); the numbers are as big as the window lets them be while it
+    shows only one, and when that's too small to read the section says so. The numbers
+    print in black or white, whichever shows on the **Back** colour, and the window's
+    frame and pointer likewise on the **Front** colour. Select a picture of your own
+    first to put it on the front, as big as fits. The pieces are laid out inside the
+    registration marks of the page; push the brad through the middle of the front,
+    then the back, and open its legs behind.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour (the lines the
@@ -1535,13 +1535,13 @@ paper). The bleed never prints outside the registration marks or in the space ro
 them, and the cuts don't move.
 
 **Several pages.** When the printed pieces don't fit one page, give the design
-another: **Add a page** under Mat, or in the Print step. The pages sit side by side on
-the canvas, each a sheet on a mat of its own, and a shape is on the page the middle of
-it is over, so you move a piece to another page by dragging it across, or by choosing
-its **Page** in the inspector (**A new page** adds one). Dividers, counters and
-printed QR codes or barcodes from the templates that don't fit one page fill page
-after page and are added all at once. A page with nothing on it is left out, and
-**Take the last away** removes an empty last page. Every page prints in one go, one
+another: **Add one** by **Pages** under Mat, or in the Print step. The pages sit side
+by side on the canvas, each a sheet on a mat of its own, and a shape is on the page
+the middle of it is over, so you move a piece to another page by dragging it across,
+or by choosing its **Page** in the inspector (**A new page** adds one). Dividers,
+counters and printed QR codes or barcodes from the templates that don't fit one page
+fill page after page and are added all at once. A page with nothing on it is left out,
+and **Take one away** removes an empty last page. Every page prints in one go, one
 print job or one PDF, each page with its own registration marks and only its own
 pieces. The Cut step then cuts a page at a time: it shows the page to cut next, with
 arrows to choose another, and a list of the pages that ticks each one off when it's

@@ -149,7 +149,9 @@ fn trace_section(ui: &mut Ui, doc: &mut Doc, id: u64, p: &Picture, now: f64, t: 
     row(ui, "Round", t, |ui| {
         let ways = [TraceBy::Lightness, TraceBy::Colour, TraceBy::Shape];
         let mut i = ways.iter().position(|w| *w == tr.by).unwrap_or(0);
-        if craft_ui::segmented(ui, &mut i, &["Dark parts", "A colour", "Its shape"]).changed() {
+        // Short, to fit beside the row's name: what each does is on hover.
+        let tip = "Dark: round the parts darker than a lightness. A colour: round the parts of one colour. Its shape: round all of it once the background is out";
+        if craft_ui::segmented(ui, &mut i, &["Dark", "A colour", "Its shape"]).on_hover_text(tip).changed() {
             tr.by = ways.get(i).copied().unwrap_or_default();
             if tr.by == TraceBy::Colour
                 && let Some(c) = p.colours().into_iter().find(|c| Some(*c) != p.edge_colour())

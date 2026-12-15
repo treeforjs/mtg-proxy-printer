@@ -111,14 +111,15 @@ pub(super) fn rows(ui: &mut Ui, design: &Design, t: &Tokens) -> Option<usize> {
     let mut to = None;
     row(ui, "Pages", t, |ui| {
         ui.label(RichText::new(n.to_string()).size(type_size::BODY));
-        if craft_ui::button(ui, "Add a page", Variant::Secondary)
+        // Short, to fit beside the count: what they do is on hover.
+        if craft_ui::button(ui, "Add one", Variant::Secondary)
             .on_hover_text("Another page beside the last, for more than fits on one: every page prints in one go")
             .clicked()
         {
             to = Some(n + 1);
         }
         if pages::can_remove_last(design)
-            && craft_ui::button(ui, "Take the last away", Variant::Ghost).on_hover_text("It has nothing on it").clicked()
+            && craft_ui::button(ui, "Take one away", Variant::Ghost).on_hover_text("The last page, as it has nothing on it").clicked()
         {
             to = Some(n - 1);
         }

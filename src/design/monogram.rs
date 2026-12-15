@@ -33,7 +33,7 @@ impl Style {
     pub fn label(self) -> &'static str {
         match self {
             Style::Classic => "Letters",
-            Style::Framed => "In a frame",
+            Style::Framed => "Framed",
             Style::Split => "Split letter",
         }
     }

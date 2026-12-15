@@ -342,42 +342,4 @@ mod tests {
         assert_eq!(design(&w).shapes.len(), 1);
         assert!(w.app.toasts.items().iter().any(|t| t.message.starts_with("Nothing to copy")));
     }
-
-    /// The section fits inside the inspector, as the others do: nothing in it is wider, so
-    /// nothing pushes the inspector out past the window's edge.
-    #[test]
-    fn the_section_is_no_wider_than_the_inspector() {
-        let inside = super::super::super::INSPECTOR_W - 2.0 * craft_ui::tokens::space::MD;
-        let screen = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1400.0, 1000.0));
-        // The app's own fonts and spacing, a heart selected.
-        let ctx = egui::Context::default();
-        let mut app = App::new(&ctx, Vec::new());
-        app.pending.push("design.add_heart".into());
-        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-        ctx.run_ui(input, |ui| app.draw(ui)).textures_delta.clear();
-        let t = craft_ui::style::tokens(&ctx);
-        // Open, with the heart selected, each way it can be set, in millimetres and inches.
-        let ways =
-            [Symmetry { on: true, ..Symmetry::default() }, Symmetry { on: true, mirror: false, join: Join::Weld, count: 24, ..Symmetry::default() }];
-        for (how, inches) in ways.into_iter().flat_map(|how| [(how, false), (how, true)]) {
-            let doc = app.doc_mut().unwrap();
-            doc.edit_design("", 0.0, |d| (d.symmetry, d.inches) = (how, inches));
-            let design = doc.design().unwrap().clone();
-            let mut wide = 0.0;
-            for _ in 0..2 {
-                let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
-                let mut out = ctx.run_ui(input, |ui| {
-                    let room = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(inside, screen.height()));
-                    wide = ui
-                        .scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
-                            section(ui, doc, &design, 0.0, &t, &mut Vec::new());
-                            ui.min_rect().width()
-                        })
-                        .inner;
-                });
-                out.textures_delta.clear();
-            }
-            assert!(wide <= inside + 0.5, "{wide} wide in {inside}: {how:?}, inches {inches}");
-        }
-    }
 }

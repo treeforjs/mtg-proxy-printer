@@ -580,6 +580,10 @@ fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
                 let f = if w > 1e-9 { nw / w } else { 1.0 };
                 changed = Some((f, if keep { f } else { 1.0 }));
             }
+            // Only a little gap between the height and the lock, so the lock's right-hand edge
+            // lines up with the rows' (its button has room round its icon): with the usual
+            // gap the row is wider than the inspector.
+            ui.spacing_mut().item_spacing.x = 2.0;
             if !is_line && let Some(nh) = length(ui, h, inches, crate::design::MIN_SIZE_MM) {
                 let f = if h > 1e-9 { nh / h } else { 1.0 };
                 changed = Some((if keep { f } else { 1.0 }, f));
@@ -1050,4 +1054,399 @@ fn mat_section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: &Tokens
             doc.view.fit_next = true;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use egui::accesskit::{Action, ActionRequest, Node, NodeId, Role, Toggled, TreeId, TreeUpdate};
+    use egui::{Event, Pos2};
+
+    use super::super::super::{INSPECTOR_W, TOP_BAR_H};
+    use super::*;
+    use crate::design::geom::El;
+    use crate::design::picture::{self, Picture};
+    use crate::design::template::{Templates, Which};
+    use crate::design::{Op, Shape};
+
+    /// A laptop's window, the inspector down its right-hand side.
+    const SCREEN: (f32, f32) = (1400.0, 1000.0);
+
+    /// The inspector's inside, left to right: where every section's controls have to fit.
+    fn inside() -> (f64, f64) {
+        (f64::from(SCREEN.0 - INSPECTOR_W + space::MD), f64::from(SCREEN.0 - space::MD))
+    }
+
+    /// The app drawn a frame at a time with the screen reader's tree on, to read back where
+    /// every control is.
+    struct Window {
+        ctx: egui::Context,
+        app: App,
+        time: f64,
+        /// Every section looked in.
+        sections: std::collections::BTreeSet<String>,
+    }
+
+    impl Window {
+        fn new() -> Self {
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            let app = App::new(&ctx, Vec::new());
+            Self { ctx, app, time: 0.0, sections: Default::default() }
+        }
+
+        fn frame(&mut self, events: Vec<Event>) -> TreeUpdate {
+            self.time += 0.05;
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(SCREEN.0, SCREEN.1));
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.time), events, ..Default::default() };
+            let app = &mut self.app;
+            let mut out = self.ctx.run_ui(input, |ui| app.draw(ui));
+            out.textures_delta.clear();
+            // Keep the test from saving anyone's settings.
+            self.app.settings_changed_at = None;
+            out.platform_output.accesskit_update.expect("the screen reader's tree")
+        }
+
+        fn run(&mut self, commands: &[&str]) {
+            for c in commands {
+                self.app.pending.push((*c).into());
+                self.frame(Vec::new());
+            }
+            self.frame(Vec::new());
+        }
+
+        /// The design, made again by `f` from a new one, in inches or millimetres, with what
+        /// `f` returns selected, in the Design step.
+        fn design(&mut self, inches: bool, f: impl FnOnce(&mut Design) -> Vec<u64>) {
+            if self.app.doc().and_then(Doc::design).is_none() {
+                self.run(&["file.new_design"]);
+            }
+            self.run(&["mode.cards"]);
+            let mut sel = Vec::new();
+            if let Some(d) = self.app.doc_mut() {
+                d.edit_design("", 0.0, |d| {
+                    *d = Design { inches, ..Design::default() };
+                    sel = f(d);
+                });
+                d.view.selection = sel;
+                d.view.points = None;
+                d.view.edit_text = false;
+            }
+            self.template(Which::default());
+        }
+
+        /// The Templates section making `which`.
+        fn template(&mut self, which: Which) {
+            self.ctx.data_mut(|d| d.insert_temp(super::super::templates::settings_id(), Templates { which, ..Templates::default() }));
+            self.frame(Vec::new());
+        }
+
+        /// Click every closed section's heading, as a screen reader would, until they're all
+        /// open. A heading says whether it's open as it was before the frame's click, and one
+        /// opened moves those below it, so each click is looked at a frame later.
+        fn open_every_section(&mut self) {
+            let mut clicks = Vec::new();
+            for _ in 0..40 {
+                self.frame(clicks);
+                let tree = self.frame(Vec::new());
+                clicks = tree
+                    .nodes
+                    .iter()
+                    .filter(|(_, n)| heading(n) && n.toggled() == Some(Toggled::False))
+                    .map(|(id, _)| {
+                        Event::AccessKitActionRequest(ActionRequest {
+                            action: Action::Click,
+                            target_tree: TreeId::ROOT,
+                            target_node: *id,
+                            data: None,
+                        })
+                    })
+                    .collect();
+                if clicks.is_empty() {
+                    return;
+                }
+            }
+            panic!("sections close again as soon as they're opened");
+        }
+
+        /// With every section open, each thing in the inspector that's wider than its inside,
+        /// `what` being shown: the first, and each after it that's wider still (what comes
+        /// after something too wide is pushed out with it). Each is said with the section
+        /// it's in.
+        fn too_wide(&mut self, what: &str) -> Vec<(String, String)> {
+            self.open_every_section();
+            let tree = self.frame(Vec::new());
+            let nodes: HashMap<NodeId, &Node> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
+            let (left, right) = inside();
+            // Controls and text, top to bottom: not what holds them, as wide as the widest
+            // thing in it.
+            let mut shown: Vec<(&Node, egui::accesskit::Rect)> = tree
+                .nodes
+                .iter()
+                .filter(|(_, n)| !matches!(n.role(), Role::GenericContainer | Role::Group | Role::ScrollBar | Role::Window | Role::Pane))
+                .filter_map(|(_, n)| Some((n, n.bounds()?)))
+                .filter(|(_, b)| b.x0 >= left - 1.0 && b.y0 >= f64::from(TOP_BAR_H))
+                .collect();
+            shown.sort_by(|(_, a), (_, b)| (a.y0, a.x0).partial_cmp(&(b.y0, b.x0)).unwrap_or(std::cmp::Ordering::Equal));
+            let (mut edge, mut section) = (right + 0.5, "Above the sections".to_owned());
+            let mut found = Vec::new();
+            for (n, b) in shown {
+                if heading(n) {
+                    self.sections.insert(name(n, &nodes));
+                    section = format!("In the \"{}\" section", name(n, &nodes));
+                    continue;
+                }
+                // A heading is as wide as it's given, and so is text wrapped onto more lines
+                // than one: they only show what something else pushed out.
+                let wrapped = matches!(n.role(), Role::Label | Role::TextRun) && (n.role() == Role::TextRun || b.height() > 24.0);
+                if b.x1 > edge && !wrapped {
+                    let thing = format!("{section}, {:?} {:?} reaches {:.1} px past the edge", n.role(), name(n, &nodes), b.x1 - right);
+                    found.push((thing, what.to_owned()));
+                    edge = b.x1;
+                }
+            }
+            found
+        }
+    }
+
+    /// A section's heading: a toggle as wide as the inspector, at its left.
+    fn heading(n: &Node) -> bool {
+        n.role() == Role::Button && n.toggled().is_some() && n.bounds().is_some_and(|b| (b.x0 - inside().0).abs() < 1.0 && b.width() > 200.0)
+    }
+
+    fn name(n: &Node, nodes: &HashMap<NodeId, &Node>) -> String {
+        let own = |n: &Node| n.label().or(n.value()).map(str::to_owned);
+        own(n).or_else(|| n.labelled_by().iter().find_map(|l| nodes.get(l).and_then(|l| own(l)))).unwrap_or_default()
+    }
+
+    fn photo() -> Shape {
+        let img = image::RgbaImage::from_fn(120, 80, |x, y| {
+            image::Rgba(if (x / 20 + y / 20) % 2 == 0 { [200, 40, 40, 255] } else { [250, 250, 250, 255] })
+        });
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        picture::shape(Picture::from_bytes(png).unwrap(), "Photo")
+    }
+
+    fn basic(b: Basic) -> Shape {
+        Shape::new(b.kind(), (100.0, 100.0))
+    }
+
+    /// A design made for a test, returning what's selected.
+    type Make = fn(&mut Design) -> Vec<u64>;
+    /// A design made to cut.
+    type MakeToCut = fn(&mut Design);
+
+    fn pen_line() -> Shape {
+        let mut s = Shape::from_path(&[El::Move((20.0, 20.0)), El::Line((60.0, 40.0)), El::Cubic((80.0, 50.0), (90.0, 70.0), (70.0, 90.0))], "Line");
+        s.op = Op::Draw;
+        s
+    }
+
+    /// Nothing in the inspector is wider than its inside, whatever's selected and whichever
+    /// sections are open, with every template, in every step, in millimetres and inches:
+    /// something wider pushes the whole inspector out past the window's edge.
+    #[test]
+    fn nothing_in_the_inspector_is_wider_than_it() {
+        let mut w = Window::new();
+        let mut found = Vec::new();
+        let selections: [(&str, Make); 11] = [
+            ("an empty design", |_| Vec::new()),
+            ("nothing selected", |d| {
+                d.add(basic(Basic::Heart));
+                Vec::new()
+            }),
+            ("a shape", |d| vec![d.add(basic(Basic::Star))]),
+            ("a square", |d| vec![d.add(basic(Basic::Square))]),
+            ("text", |d| vec![d.add(Shape::new(Kind::Text(Text::new("Text")), (100.0, 100.0)))]),
+            ("a picture", |d| vec![d.add(photo())]),
+            ("a group", |d| {
+                let all = vec![d.add(basic(Basic::Heart)), d.add(basic(Basic::Square))];
+                d.group(&all);
+                all
+            }),
+            ("a pen line", |d| vec![d.add(pen_line())]),
+            ("several shapes", |d| vec![d.add(basic(Basic::Heart)), d.add(basic(Basic::Circle)), d.add(pen_line())]),
+            ("a shape that prints", |d| {
+                let id = d.add(basic(Basic::Heart));
+                if let Some(s) = d.get_mut(id) {
+                    s.print = true;
+                }
+                vec![id]
+            }),
+            ("a shape that prints, on two pages", |d| {
+                d.pages = 2;
+                let id = d.add(basic(Basic::Hexagon));
+                if let Some(s) = d.get_mut(id) {
+                    s.print = true;
+                }
+                vec![id]
+            }),
+        ];
+        // To cut: each way of cutting a shape, by colour, from a roll, printed first, in tiles
+        // and on pages.
+        let cuts: [(&str, MakeToCut); 6] = [
+            ("shapes cut, scored, drawn and perforated", |d| {
+                let mut ops = [Op::Cut, Op::Score, Op::Draw, Op::Perforate { cut: 5.0, gap: 1.0 }].into_iter();
+                for b in [Basic::Star, Basic::Line, Basic::Heart, Basic::Circle] {
+                    let id = d.add(basic(b));
+                    if let (Some(s), Some(op)) = (d.get_mut(id), ops.next()) {
+                        s.op = op;
+                    }
+                }
+            }),
+            ("a mat for each colour", |d| {
+                let a = d.add(basic(Basic::Star));
+                let b = d.add(basic(Basic::Heart));
+                if let Some(s) = d.get_mut(b) {
+                    s.colour = [200, 30, 30];
+                }
+                d.by_colour = true;
+                d.move_by(&[a], -60.0, 0.0);
+            }),
+            ("a roll", |d| {
+                d.add(basic(Basic::Star));
+                d.mat = Mat::None;
+            }),
+            ("printed, then cut out", |d| {
+                let id = d.add(photo());
+                d.add(basic(Basic::Heart));
+                if let Some(s) = d.get_mut(id) {
+                    s.print = true;
+                }
+            }),
+            ("in tiles", |d| {
+                let id = d.add(basic(Basic::Square));
+                if let Some(s) = d.get_mut(id) {
+                    s.set_size(500.0, 500.0);
+                }
+                d.tiling.on = true;
+            }),
+            ("on two pages", |d| {
+                d.add(basic(Basic::Star));
+                d.pages = 2;
+            }),
+        ];
+        for inches in [false, true] {
+            let units = if inches { "in inches" } else { "in mm" };
+            for (what, make) in selections {
+                w.design(inches, make);
+                found.extend(w.too_wide(&format!("Design step, {what}, {units}")));
+            }
+            // Each template, and those that use a picture with one selected.
+            w.design(inches, |_| Vec::new());
+            for which in Which::ALL {
+                w.template(which);
+                found.extend(w.too_wide(&format!("Design step, the {} template, {units}", which.label())));
+            }
+            w.design(inches, |d| vec![d.add(photo())]);
+            for which in [Which::Jigsaw, Which::PopUp, Which::ShadowBox, Which::LifeCounter] {
+                w.template(which);
+                found.extend(w.too_wide(&format!("Design step, the {} template over a picture, {units}", which.label())));
+            }
+            // Moving a shape's points.
+            w.design(inches, |d| vec![d.add(basic(Basic::Heart))]);
+            w.run(&["design.edit_points"]);
+            found.extend(w.too_wide(&format!("Design step, moving a heart's points, {units}")));
+            for (what, make) in cuts {
+                w.design(inches, |d| {
+                    make(d);
+                    Vec::new()
+                });
+                w.run(&["mode.cut"]);
+                found.extend(w.too_wide(&format!("Cut step, {what}, {units}")));
+            }
+            // The material it's cut from: none, one that comes with the app, one of those
+            // changed, and one of your own with a long name.
+            let built_in = crate::materials::library(&[]).remove(0);
+            let own = crate::materials::Material { id: "own-1".into(), name: "Glitter card from the craft shop in town".into(), ..built_in.clone() };
+            for (what, id, mine) in [
+                ("no material", None, Vec::new()),
+                ("a material", Some(built_in.id.clone()), Vec::new()),
+                ("a material changed", Some(built_in.id.clone()), vec![built_in.clone()]),
+                ("a material of your own", Some(own.id.clone()), vec![own.clone()]),
+            ] {
+                w.app.settings.materials = mine;
+                w.app.settings.cut_material = None;
+                w.design(inches, |d| {
+                    d.add(basic(Basic::Star));
+                    d.cut_material = id;
+                    Vec::new()
+                });
+                w.run(&["mode.cut"]);
+                found.extend(w.too_wide(&format!("Cut step, {what}, {units}")));
+            }
+            w.app.settings.materials = Vec::new();
+            w.app.settings.cut_material = None;
+            // To print: a page, pages, and a sticker sheet.
+            for (what, pages, stickers) in [("a picture", 1, false), ("two pages", 2, false), ("a sticker sheet", 1, true)] {
+                w.design(inches, |d| {
+                    let id = d.add(photo());
+                    if let Some(s) = d.get_mut(id) {
+                        s.print = true;
+                    }
+                    d.pages = pages;
+                    d.stickers = stickers.then(Default::default);
+                    Vec::new()
+                });
+                w.run(&["mode.print"]);
+                found.extend(w.too_wide(&format!("Print step, {what}, {units}")));
+            }
+        }
+        // Every section was looked in, open.
+        let every = [
+            "Arrange",
+            "Combine",
+            "Contour",
+            "Draw it with the pen",
+            "Layers",
+            "Layers of vinyl, a colour each",
+            "Mat",
+            "Nesting",
+            "Offset",
+            "Picture",
+            "Points",
+            "Repeat",
+            "Rhinestone template",
+            "Seam allowance",
+            "Stencil",
+            "Symmetry",
+            "Templates",
+            "Trace a cut outline",
+            "Warp",
+            // The Cut step.
+            "Advanced",
+            "Blade",
+            "Calibration",
+            "Cut history",
+            "Cutter",
+            "Folds",
+            "Layering",
+            "Material",
+            "Pen",
+            "Stock",
+            "The design",
+            "Tool holders",
+            "Weeding",
+            // The Print step.
+            "Printer",
+            "Registration marks",
+            "Sticker sheet",
+            "The page",
+            "The pages",
+        ];
+        let missed: Vec<&str> = every.into_iter().filter(|s| !w.sections.contains(*s)).collect();
+        assert!(missed.is_empty(), "Never looked in: {missed:?}");
+        // Each thing too wide, and where it's too wide.
+        let mut by_thing: Vec<(String, Vec<String>)> = Vec::new();
+        for (thing, what) in found {
+            match by_thing.iter_mut().find(|(t, _)| *t == thing) {
+                Some((_, whats)) => whats.push(what),
+                None => by_thing.push((thing, vec![what])),
+            }
+        }
+        let said: Vec<String> = by_thing.iter().map(|(thing, whats)| format!("{thing}\n    with {}", whats.join("; "))).collect();
+        assert!(said.is_empty(), "Too wide for the inspector:\n{}", said.join("\n"));
+    }
 }

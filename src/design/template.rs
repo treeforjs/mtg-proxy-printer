@@ -274,8 +274,8 @@ impl TagShape {
 
     pub fn label(self) -> &'static str {
         match self {
-            TagShape::Clipped => "Clipped corners",
-            TagShape::Rounded => "Rounded corners",
+            TagShape::Clipped => "Clipped",
+            TagShape::Rounded => "Rounded",
         }
     }
 }
