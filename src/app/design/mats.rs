@@ -45,8 +45,9 @@ pub struct MatsView {
     current: usize,
     /// The mats cut, with their shapes as they were cut: one changed since is to cut again.
     cut: Vec<(usize, Design)>,
-    /// The layout, for a revision of the design.
-    laid: Option<(u64, Vec<MatPlan>)>,
+    /// The layout, for a revision of the design: laid out once, as the Cut panel asks for it
+    /// on every frame.
+    laid: std::cell::RefCell<Option<(u64, Vec<MatPlan>)>>,
     /// The piece picked out on the mat shown, by one of its shapes.
     picked: Option<u64>,
     /// Where the picked piece was picked up on the mat, and how far it's been dragged, in
@@ -83,15 +84,25 @@ pub struct MatCut {
 impl Doc {
     /// The mats the design is cut on, laid out again only when it changes.
     pub fn mat_plans(&self) -> Vec<MatPlan> {
-        match &self.view.mats.laid {
-            Some((revision, plans)) if *revision == self.revision => plans.clone(),
-            _ => self.design().map(mats::layout).unwrap_or_default(),
+        self.with_mat_plans(<[MatPlan]>::to_vec)
+    }
+
+    fn with_mat_plans<R>(&self, f: impl FnOnce(&[MatPlan]) -> R) -> R {
+        let mut laid = self.view.mats.laid.borrow_mut();
+        match &*laid {
+            Some((revision, plans)) if *revision == self.revision => f(plans),
+            _ => {
+                let plans = self.design().map(mats::layout).unwrap_or_default();
+                let out = f(&plans);
+                *laid = Some((self.revision, plans));
+                out
+            }
         }
     }
 
     /// The mat to cut next (from 0), and how many mats there are.
     pub fn mat_to_cut(&self) -> (usize, usize) {
-        let n = self.mat_plans().len();
+        let n = self.with_mat_plans(<[MatPlan]>::len);
         (self.view.mats.current.min(n.saturating_sub(1)), n)
     }
 
@@ -292,7 +303,6 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     ui.painter().rect_filled(full, 0.0, t.bg);
     let Some(design) = doc.design().cloned() else { return };
     let plans = doc.mat_plans();
-    doc.view.mats.laid = Some((doc.revision, plans.clone()));
     doc.view.mats.current = doc.view.mats.current.min(plans.len().saturating_sub(1));
     let strip = Rect::from_min_max(full.min, pos2(full.left() + STRIP_W, full.bottom()));
     let area = Rect::from_min_max(pos2(strip.right(), full.top()), full.max);
@@ -338,10 +348,11 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
         origin: [m.origin.x.to_bits(), m.origin.y.to_bits()],
         size: [0, 0],
     };
-    if let Some(tex) = pieces_texture(ui, &mut doc.view.mats, key, draw, m, &shown) {
+    if let Some(tex) = pieces_texture(ui, &mut doc.view.mats, key.clone(), draw, m, &shown) {
         painter.image(tex, draw, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::from_white_alpha(110));
     }
-    cut_order(&painter, &crate::design::cut::plan(&shown), (0.0, 0.0), m, t);
+    let plan = super::memo(ui, ("mat_cut_order", doc.id), (key.revision, key.mat, key.moved, picked.clone()), || crate::design::cut::plan(&shown));
+    cut_order(&painter, &plan, (0.0, 0.0), m, t);
     roll_used_line(&painter, &design, used, m, t);
     // Attached pieces are marked: they stay where they are.
     for p in plans.get(k).map_or(&[][..], |plan| plan.pieces.as_slice()) {
@@ -777,6 +788,26 @@ mod tests {
         app.choose_material(None, 0.0);
         let d = app.doc().unwrap().design().unwrap();
         assert_eq!((d.mats[0].material.as_deref(), d.mats[1].material.as_deref(), d.cut_material.as_deref()), (Some("card-stock"), None, None));
+    }
+
+    #[test]
+    fn the_mats_are_laid_out_again_after_each_change() {
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let (mut app, ids) = two_colours(&ctx, &mut time);
+        let laid_out = |app: &App| mats::layout(app.doc().unwrap().design().unwrap());
+        assert_eq!(app.doc().unwrap().mat_plans(), laid_out(&app));
+        assert_eq!(app.doc().unwrap().mat_to_cut(), (0, 2));
+        // The circle the squares' colour: one mat.
+        let blue = app.doc().unwrap().design().unwrap().get(ids[0]).unwrap().colour;
+        app.doc_mut().unwrap().edit_design("", 0.0, |d| d.get_mut(ids[2]).unwrap().colour = blue);
+        assert_eq!(app.doc().unwrap().mat_to_cut(), (0, 1));
+        assert_eq!(app.doc().unwrap().mat_plans(), laid_out(&app));
+        frame(&ctx, &mut app, &mut time, Vec::new());
+        app.doc_mut().unwrap().undo();
+        assert_eq!(app.doc().unwrap().mat_to_cut(), (0, 2));
+        assert_eq!(app.doc().unwrap().mat_plans(), laid_out(&app));
+        frame(&ctx, &mut app, &mut time, Vec::new());
     }
 
     #[test]

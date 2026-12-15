@@ -338,6 +338,7 @@ impl App {
         let now = ui.input(|i| i.time);
         let Some(doc) = self.doc() else { return };
         let Some(whole) = doc.design().cloned() else { return };
+        let (doc_id, revision) = (doc.id, doc.revision);
         let layout = doc.project.layout.clone();
         let printed = crate::design::print::prints(&whole);
         let split = crate::design::mats::split(&whole);
@@ -381,20 +382,21 @@ impl App {
                 let load = if roll { format!("Load the {what} from the roll, with no mat.") } else { format!("Load the {what}.") };
                 note(ui, &load, t);
             }
-            let job =
-                crate::design::print::check_cut(&design, &layout).and_then(|()| crate::design::sticker::jobs(&design, &layout, &self.settings.cut));
-            match job {
-                Err(e) => super::super::inspector::warning(ui, &e, t),
+            // Worked out again only when the design, its layout or the blade settings change:
+            // putting many shapes in order to cut takes a while.
+            let key = (revision, k, layout.clone(), self.settings.cut.clone());
+            let summary = super::memo(ui, ("cut_summary", doc_id), key, || CutSummary::of(&design, &layout, &self.settings.cut));
+            match &summary.job {
+                Err(e) => super::super::inspector::warning(ui, e, t),
                 Ok(stages) => {
-                    let shown = crate::design::sticker::as_cut(&design, &layout);
-                    let cuts = crate::design::cut::steps(&shown).iter().any(|(s, _)| *s == crate::design::cut::Step::Cut);
+                    let cuts = summary.cuts;
                     // As far as the tools go along the material: perforations only their dashes.
                     let length: f64 = stages.iter().map(|s| crate::cutpaths::paths_length(&s.job.paths)).sum();
                     let times = if passes == 1 || !cuts { String::new() } else { format!(", each {passes} times") };
-                    let what = crate::design::cut::describe(&shown);
+                    let what = &summary.what;
                     note(ui, &format!("{what}{times}, {} in all.", crate::design::distance_text(length, design.inches)), t);
                     // What goes in which holder, and anything else to set up before starting.
-                    for put in crate::cutter::tools::instructions(&stages) {
+                    for put in crate::cutter::tools::instructions(stages) {
                         note(ui, &put, t);
                     }
                     let (w, h) = design.mat_size();
@@ -411,7 +413,7 @@ impl App {
                         format!("On the {mat} mat, measured from its top-left corner.")
                     };
                     note(ui, &format!("{place} Cuts inside a shape go before the shape itself, so nothing comes loose early."), t);
-                    let off = crate::design::cut::off_material(&design);
+                    let off = &summary.off;
                     if !off.is_empty() {
                         let names: Vec<String> = off.iter().filter_map(|id| design.get(*id).map(|s| s.name.clone())).collect();
                         super::super::inspector::warning(
@@ -500,6 +502,27 @@ impl App {
         }
         layers_section(ui, doc, &design, now, t);
         mat_section(ui, doc, &design, now, t);
+    }
+}
+
+/// What the Cut panel says about cutting a design: its job, or what stands in the way of it,
+/// whether it cuts anything, what it does, and the shapes past the edge of the material.
+struct CutSummary {
+    job: Result<Vec<crate::cutter::Stage>, String>,
+    cuts: bool,
+    what: String,
+    off: Vec<u64>,
+}
+
+impl CutSummary {
+    fn of(design: &Design, layout: &crate::layout::LayoutSettings, blade: &crate::cutter::gpgl::CutSettings) -> Self {
+        let job = crate::design::print::check_cut(design, layout).and_then(|()| crate::design::sticker::jobs(design, layout, blade));
+        if job.is_err() {
+            return Self { job, cuts: false, what: String::new(), off: Vec::new() };
+        }
+        let shown = crate::design::sticker::as_cut(design, layout);
+        let cuts = crate::design::cut::steps(&shown).iter().any(|(s, _)| *s == crate::design::cut::Step::Cut);
+        Self { job, cuts, what: crate::design::cut::describe(&shown), off: crate::design::cut::off_material(design) }
     }
 }
 

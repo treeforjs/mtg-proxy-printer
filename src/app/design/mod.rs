@@ -780,6 +780,24 @@ fn keys(ui: &Ui, doc: &mut Doc, design: &Design) {
     }
 }
 
+/// Something worked out from a design, kept for the next frames until `key` changes: what
+/// takes a while for a design of many shapes, such as the order the blade cuts them in.
+fn memo<K, V>(ui: &Ui, id: impl std::hash::Hash + std::fmt::Debug, key: K, make: impl FnOnce() -> V) -> std::sync::Arc<V>
+where
+    K: Clone + PartialEq + Send + Sync + 'static,
+    V: Send + Sync + 'static,
+{
+    let id = egui::Id::new(("design_memo", id));
+    if let Some((k, v)) = ui.data(|d| d.get_temp::<(K, std::sync::Arc<V>)>(id))
+        && k == key
+    {
+        return v;
+    }
+    let v = std::sync::Arc::new(make());
+    ui.data_mut(|d| d.insert_temp(id, (key, v.clone())));
+    v
+}
+
 /// The shapes as pixels, drawn again only when they or the view change.
 fn shapes_texture(ui: &Ui, doc: &mut Doc, draw: Rect, shown: &Design) {
     let ppp = ui.ctx().pixels_per_point();
@@ -1423,6 +1441,25 @@ mod tests {
         let shapes = clip_shapes(&text).unwrap();
         assert_eq!(shapes[0].kind, d.get(id).unwrap().kind);
         assert!(clip_shapes("hello").is_none() && clip_text(&d, &[]).is_none());
+    }
+
+    #[test]
+    fn worked_out_again_only_when_its_key_changes() {
+        let ctx = egui::Context::default();
+        let mut made = Vec::new();
+        for key in [1, 1, 2, 2, 1] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let v = memo(ui, "test", key, || {
+                    made.push(key);
+                    key * 10
+                });
+                assert_eq!(*v, key * 10);
+                // Kept apart from what's worked out under another name.
+                assert_eq!(*memo(ui, "other", 0, || 5), 5);
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(made, [1, 2, 1]);
     }
 
     #[test]

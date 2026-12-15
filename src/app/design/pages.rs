@@ -2,6 +2,8 @@
 //! number; the pages in the inspector, to add one, take an empty one away, or move the
 //! selection onto another; and the Cut step, which cuts a page at a time and ticks each off.
 
+use std::sync::Arc;
+
 use egui::{Align2, Color32, CornerRadius, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use craft_ui::tokens::{space, type_size};
@@ -85,14 +87,17 @@ pub(super) fn to_cut(doc: &Doc, design: &Design) -> Option<usize> {
 
 /// What the Cut step shows being cut on the page to cut next, where it is along the canvas,
 /// and where the blade starts.
-pub(super) fn cut_preview(doc: &Doc, design: &Design) -> (Vec<Piece>, Point) {
-    let Some(k) = current(doc, design) else { return (Vec::new(), (0.0, 0.0)) };
-    let Some(on) = pages::on_page(design, k) else { return (Vec::new(), (0.0, 0.0)) };
+pub(super) fn cut_preview(ui: &Ui, doc: &Doc, design: &Design) -> (Arc<Vec<Piece>>, Point) {
+    let Some(k) = current(doc, design) else { return (Arc::default(), (0.0, 0.0)) };
     let dx = pages::offset(design, k);
-    let pieces = crate::design::cut::plan(&sticker::as_cut(&on, &doc.project.layout))
-        .into_iter()
-        .map(|p| Piece { poly: Poly { pts: p.poly.pts.iter().map(|&(x, y)| (x + dx, y)).collect(), ..p.poly }, ..p })
-        .collect();
+    let key = (doc.revision, k, doc.project.layout.clone());
+    let pieces = super::memo(ui, ("page_cut_preview", doc.id), key, || {
+        let Some(on) = pages::on_page(design, k) else { return Vec::new() };
+        crate::design::cut::plan(&sticker::as_cut(&on, &doc.project.layout))
+            .into_iter()
+            .map(|p| Piece { poly: Poly { pts: p.poly.pts.iter().map(|&(x, y)| (x + dx, y)).collect(), ..p.poly }, ..p })
+            .collect()
+    });
     (pieces, (dx, 0.0))
 }
 

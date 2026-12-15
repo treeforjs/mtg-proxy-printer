@@ -441,6 +441,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   file at the Cut step, and **Export CSV…** for a spreadsheet. Saved as
   `history.json` in the data folder, the newest 1000 jobs.
 
+### Speed
+
+- **The Cut step of a busy design** keeps up: the order of the cuts, the mats for each
+  colour and what the panel says about the job are worked out once after each change,
+  not on every frame. A design of 2,000 shapes draws its Cut step in 8 ms rather than
+  620.
+
 ### Cards
 
 - **Textured foil.** Lay foil over a printed sheet, and a stylus in the Cameo's

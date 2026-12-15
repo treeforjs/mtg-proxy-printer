@@ -102,15 +102,18 @@ pub(super) fn tile_grid(ui: &Ui, painter: &Painter, doc: &Doc, design: &Design, 
 
 /// What the Cut step shows being cut, and where the blade starts: the tile to cut next, when
 /// the design is cut in tiles.
-pub(super) fn cut_preview(ui: &Ui, doc: &Doc, design: &Design) -> (Vec<Piece>, Point) {
+pub(super) fn cut_preview(ui: &Ui, doc: &Doc, design: &Design) -> (Arc<Vec<Piece>>, Point) {
     if crate::design::pages::count(design) > 1 {
-        return super::pages::cut_preview(doc, design);
+        return super::pages::cut_preview(ui, doc, design);
     }
     if !design.tiling.on {
         // As the blade cuts it: mirrored for iron-on, a sticker round its border.
-        return (cut::plan(&crate::design::sticker::as_cut(design, &doc.project.layout)), (0.0, 0.0));
+        let key = (doc.revision, doc.project.layout.clone());
+        let plan = super::memo(ui, ("cut_preview", doc.id), key, || cut::plan(&crate::design::sticker::as_cut(design, &doc.project.layout)));
+        return (plan, (0.0, 0.0));
     }
-    tile_preview(&cached(ui, doc, design), doc.view.tile)
+    let (pieces, at) = tile_preview(&cached(ui, doc, design), doc.view.tile);
+    (Arc::new(pieces), at)
 }
 
 /// What the tile to cut next cuts, and its corner, where the blade starts.
@@ -586,6 +589,42 @@ mod tests {
     }
 
     /// Weeding set in the Cut step is shown there with the design and cut after it.
+    #[test]
+    fn the_cut_step_shows_the_cuts_as_they_are_now() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        run(&ctx, &mut app, &mut time, &["design.add_star", "design.add_circle", "mode.cut"]);
+        let shown = |app: &App| {
+            let (doc, mut out) = (app.doc().unwrap(), None);
+            ctx.run_ui(egui::RawInput::default(), |ui| out = Some(cut_preview(ui, doc, doc.design().unwrap()))).textures_delta.clear();
+            out.unwrap()
+        };
+        let now = |app: &App| cut::plan(&crate::design::sticker::as_cut(design(app), &app.doc().unwrap().project.layout));
+        let (first, _) = shown(&app);
+        assert_eq!(*first, now(&app));
+        // Moved, the next frame shows it moved; undone, back where it was.
+        let star = design(&app).shapes[0].id;
+        app.doc_mut().unwrap().edit_design("", 0.0, |d| d.move_by(&[star], 30.0, 0.0));
+        let (moved, _) = shown(&app);
+        assert_ne!(*moved, *first);
+        assert_eq!(*moved, now(&app));
+        app.doc_mut().unwrap().undo();
+        assert_eq!(*shown(&app).0, *first);
+        // Over two pages, the page to cut next.
+        app.doc_mut().unwrap().edit_design("", 0.0, |d| {
+            d.pages = 2;
+            for s in &mut d.shapes {
+                s.print = true;
+            }
+        });
+        let (page, at) = shown(&app);
+        assert_eq!(at, (0.0, 0.0), "the first page");
+        let on = crate::design::pages::on_page(design(&app), 0).unwrap();
+        assert_eq!(*page, cut::plan(&crate::design::sticker::as_cut(&on, &app.doc().unwrap().project.layout)));
+        assert!(!page.is_empty());
+    }
+
     #[test]
     fn weeding_is_shown_and_cut_with_the_design() {
         let ctx = egui::Context::default();
