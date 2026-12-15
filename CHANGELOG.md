@@ -398,6 +398,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - A **Dry run** in the app no longer ticks anything off as done: not *Try a test
   cut* on Home, nor a sheet, mat, page or tile it went through. It says so when it's
   done instead, as `--dry-run` on the command line never ticked anything.
+- **Test cut** works with the Kraft and rotary blades. It's cut with the tool the Cut
+  step names in the blade's holder (the Kraft blade for chipboard, say), and when the
+  cutter says another cutting blade is in that holder, with that one, at its own force
+  and speed, saying so, rather than stopping because it isn't the blade. A pen there
+  still stops it. `test-cut` on the command line does the same.
 
 ### Files
 

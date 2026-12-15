@@ -209,6 +209,32 @@ impl Tools {
     }
 }
 
+/// The cutting tool a code from the tool query names (see `gpgl::tool_name`): the blade for
+/// the ratchet, AutoBlade and deep-cut blades, the Kraft blade, or the rotary blade. None for
+/// anything else: an empty holder, the pen, or a tool it can't name.
+pub fn cutting_tool(code: u32) -> Option<ToolKind> {
+    ToolKind::CUTTERS.into_iter().find(|k| k.codes().contains(&code))
+}
+
+/// The settings to cut with `kind` in the holder the Blade settings name: the Blade settings
+/// themselves for the blade; for another cutting tool, its own force and speed, with the
+/// blade's offset only for a swivel blade and no AutoBlade depth.
+pub fn cutting_settings(blade: &super::gpgl::CutSettings, kind: ToolKind) -> super::gpgl::CutSettings {
+    match blade.tools.force_speed(kind) {
+        Some((force, speed)) if kind != ToolKind::Blade => {
+            super::gpgl::CutSettings { force, speed, autoblade: false, blade_offset_mm: kind.offset(blade.blade_offset_mm), ..blade.clone() }
+        }
+        _ => blade.clone(),
+    }
+}
+
+/// What to say when a test cut was done with the cutting tool found in holder `holder`,
+/// `kind`, rather than the one the Cut step names: which, and its settings from `blade`.
+pub fn fitted(kind: ToolKind, blade: &super::gpgl::CutSettings, holder: u32) -> String {
+    let s = cutting_settings(blade, kind);
+    format!("Tool holder {holder} has the {} in it, so the test cut was cut with that, at force {} and speed {}.", kind.name(), s.force, s.speed)
+}
+
 /// The holder the blade isn't in.
 pub fn other_holder(blade_holder: u32) -> u32 {
     if blade_holder == 2 { 1 } else { 2 }
@@ -299,6 +325,11 @@ mod tests {
             assert!(!k.is_wrong(7) && !k.is_wrong(0), "{k:?}");
         }
         assert!(before_starting(ToolKind::HeatPen).is_some_and(|s| s.contains("temperature")));
+        // What a test cut takes each code in a holder for.
+        assert_eq!(
+            [1, 2, 3, 4, 5, 7, 0, 255].map(cutting_tool),
+            [Some(ToolKind::Blade), Some(ToolKind::Blade), Some(ToolKind::Blade), Some(ToolKind::Kraft), Some(ToolKind::Rotary), None, None, None]
+        );
         assert_eq!(before_starting(ToolKind::Pen), None);
     }
 

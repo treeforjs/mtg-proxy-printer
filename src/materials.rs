@@ -401,6 +401,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(stages.first().map(|s| (s.tool, s.job.settings.force)), Some((ToolKind::Kraft, chipboard.force)));
+        // Its test cut too, in holder 2, with no AutoBlade depth.
+        let l = crate::layout::compute_layout(&crate::layout::LayoutSettings::default()).unwrap();
+        let test = crate::cutter::test_cut(crate::project::test_cut_job(&l, &s), &s);
+        assert_eq!(
+            (test.tool, test.job.settings.tool_holder, test.job.settings.force, test.job.settings.autoblade),
+            (ToolKind::Kraft, 2, chipboard.force, false)
+        );
+        let mut t = crate::cutter::DryRunTransport::for_stages(std::slice::from_ref(&test));
+        crate::cutter::run_stages(&mut t, std::slice::from_ref(&test), &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap();
         // Back to card stock: the blade again.
         find(&[], "card-stock").unwrap().apply_to(&mut s);
         assert_eq!(s.tools.cutter, ToolKind::Blade);

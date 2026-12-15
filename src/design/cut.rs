@@ -70,8 +70,7 @@ impl Step {
         let (force, speed) = tools.force_speed(kind).unwrap_or((blade.force, blade.speed));
         let offset = kind.offset(blade.blade_offset_mm);
         match self {
-            Step::Cut if kind == ToolKind::Blade => blade.clone(),
-            Step::Cut => CutSettings { force, speed, autoblade: false, blade_offset_mm: offset, ..blade.clone() },
+            Step::Cut => crate::cutter::tools::cutting_settings(blade, kind),
             Step::Draw | Step::Score if ToolKind::OTHER.contains(&kind) => CutSettings {
                 force,
                 speed,

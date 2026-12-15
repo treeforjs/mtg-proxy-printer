@@ -572,7 +572,12 @@ calibration applied.
    with 3 mm corners for standard cards).
 
 The test cut uses the project's card size, so open a project with poker or Japanese
-cards to test those sizes.
+cards to test those sizes. It's cut with the blade the Cut step names, in the holder
+it names: choose the material first, and its blade is used (the Kraft blade in holder
+2 for chipboard, say). If the cutter says another cutting blade is in that holder,
+such as the Kraft or the rotary blade where the AutoBlade was expected, the test cut
+is cut with that one, at its own force and speed, and the app says so. A pen there
+still stops it before anything moves.
 
 **Cutting printed sheets.**
 

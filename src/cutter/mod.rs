@@ -403,21 +403,39 @@ pub fn run_stages_pausing<T: Transport>(
     stages: &[Stage],
     cancel: &AtomicBool,
     go_on: Option<&AtomicBool>,
-    mut progress: impl FnMut(Progress),
+    progress: impl FnMut(Progress),
 ) -> Result<(), CutterError> {
+    run_stages_fitting(transport, stages, cancel, go_on, None, progress).map(|_| ())
+}
+
+/// The stage's paths as they're sent, in the cutter's coordinates when it reads marks.
+fn stream(stage: &Stage) -> Result<Vec<u8>, CutterError> {
+    let job = &stage.job;
+    let paths = match &job.marks {
+        Some(marks) => {
+            crate::cutpaths::to_cutter_coords(&job.paths, marks, &job.settings.correction()).map_err(|e| CutterError::Io(e.to_string()))?
+        }
+        None => job.paths.clone(),
+    };
+    Ok(gpgl::encode(&gpgl::path_commands(&paths)))
+}
+
+/// [`run_stages_pausing`], for a test cut: with `fit` (the Blade settings, and the other
+/// tools' force and speed), a stage that cuts is done with whichever cutting tool the cutter
+/// says is in its holder, the blade, the Kraft blade or the rotary blade, with that tool's
+/// settings from `fit`, rather than stopped because the Cut step names another. Returns the
+/// tool it was cut with when that's the case.
+pub fn run_stages_fitting<T: Transport>(
+    transport: T,
+    stages: &[Stage],
+    cancel: &AtomicBool,
+    go_on: Option<&AtomicBool>,
+    fit: Option<&CutSettings>,
+    mut progress: impl FnMut(Progress),
+) -> Result<Option<tools::ToolKind>, CutterError> {
+    let mut stages = stages.to_vec();
     // Every stage's paths first, so one that can't be cut stops the job before anything moves.
-    let mut streams = Vec::with_capacity(stages.len());
-    for stage in stages {
-        let job = &stage.job;
-        let paths = match &job.marks {
-            Some(marks) => {
-                crate::cutpaths::to_cutter_coords(&job.paths, marks, &job.settings.correction()).map_err(|e| CutterError::Io(e.to_string()))?
-            }
-            None => job.paths.clone(),
-        };
-        streams.push(gpgl::encode(&gpgl::path_commands(&paths)));
-    }
-    let total: usize = streams.iter().map(Vec::len).sum();
+    let mut streams = stages.iter().map(stream).collect::<Result<Vec<_>, _>>()?;
 
     let mut c = Cameo::new(transport);
     let info = c.connect()?;
@@ -428,17 +446,25 @@ pub fn run_stages_pausing<T: Transport>(
         return Err(CutterError::OneHolder(model.name));
     }
     // The right tool in each holder, as far as the cutter can tell, before anything moves.
+    let mut fitted = None;
     if model.two_tool_holders {
         let codes = c.tool_codes();
-        for stage in stages {
+        for (stage, stream) in stages.iter_mut().zip(&mut streams) {
             let holder = stage.job.settings.tool_holder.clamp(1, 2);
-            if let Some(&code) = codes.get((holder - 1) as usize)
-                && stage.tool.is_wrong(code)
-            {
-                return Err(CutterError::WrongTool { holder, found: gpgl::tool_name(code), wanted: stage.tool.name() });
+            let Some(&code) = codes.get((holder - 1) as usize).filter(|&&code| stage.tool.is_wrong(code)) else { continue };
+            match (fit, tools::cutting_tool(code)) {
+                (Some(blade), Some(found)) if tools::ToolKind::CUTTERS.contains(&stage.tool) => {
+                    let settings = CutSettings { tool_holder: holder, ..tools::cutting_settings(blade, found) };
+                    *stage = Stage { job: CutJob { settings, ..stage.job.clone() }, tool: found, ..stage.clone() };
+                    *stream = self::stream(stage)?;
+                    fitted = Some(found);
+                }
+                _ => return Err(CutterError::WrongTool { holder, found: gpgl::tool_name(code), wanted: stage.tool.name() }),
             }
         }
     }
+    let total: usize = streams.iter().map(Vec::len).sum();
+    let stages = &stages;
     let result = (|| {
         let mut sent = 0;
         // Only the first time the marks are read: the sticky note is off after that.
@@ -502,7 +528,14 @@ pub fn run_stages_pausing<T: Transport>(
     result?;
     homed?;
     progress(Progress::Finished);
-    Ok(())
+    Ok(fitted)
+}
+
+/// A test cut's stage: done with the cutting tool the Cut step says is in the blade's holder
+/// (the blade, unless it's the Kraft or rotary blade), with its settings from `blade`.
+pub fn test_cut(job: CutJob, blade: &CutSettings) -> Stage {
+    let tool = blade.tools.cutter;
+    Stage { job: CutJob { settings: tools::cutting_settings(blade, tool), ..job }, doing: String::new(), tool }
 }
 
 #[cfg(test)]
@@ -693,6 +726,42 @@ mod tests {
         assert!(!sent.contains("FX"), "nothing set up: {sent}");
         // A card job with the pen in the blade's holder.
         assert!(matches!(run(b"7,0", &[blade]).0, Err(CutterError::WrongTool { holder: 1, found: "pen", wanted: "blade" })));
+    }
+
+    #[test]
+    fn a_test_cut_is_cut_with_whichever_blade_is_in_the_holder() {
+        use tools::ToolKind;
+        let l = compute_layout(&LayoutSettings::default()).unwrap();
+        let blade = CutSettings { tool_holder: 2, ..CutSettings::default() };
+        let stage = test_cut(crate::project::test_cut_job(&l, &blade), &blade);
+        assert_eq!(stage.tool, ToolKind::Blade);
+        let run = |answer: &'static [u8], fit: Option<&CutSettings>| {
+            let mut t = DryRunTransport { tools: answer.to_vec(), ..DryRunTransport::new() };
+            let r = run_stages_fitting(&mut t, std::slice::from_ref(&stage), &AtomicBool::new(false), None, fit, |_| {});
+            (r, String::from_utf8_lossy(&t.sent).into_owned())
+        };
+        // The Kraft blade in holder 2 stops a job that needs the blade there; a test cut is cut
+        // with it, at its own force and speed.
+        let (r, sent) = run(b"2,4", None);
+        assert!(matches!(r, Err(CutterError::WrongTool { holder: 2, found: "kraft blade", wanted: "blade" })), "{r:?}");
+        assert!(!sent.contains("FX"), "nothing set up");
+        let (force, speed) = blade.tools.force_speed(ToolKind::Kraft).unwrap();
+        let (r, sent) = run(b"2,4", Some(&blade));
+        assert_eq!(r.unwrap(), Some(ToolKind::Kraft));
+        assert!(sent.contains(&format!("\x03FX{force},2\x03")) && sent.contains(&format!("\x03!{speed},2\x03")), "{sent:?}");
+        assert!(sent.contains("FC18,1,2") && sent.contains("\x03D"), "with the blade's offset, and cut: {sent:?}");
+        // The rotary blade, which the cutter turns itself: no offset.
+        let (r, sent) = run(b"2,5", Some(&blade));
+        assert_eq!(r.unwrap(), Some(ToolKind::Rotary));
+        assert!(!sent.contains("FC18,") && sent.contains("\x03D"), "{sent:?}");
+        // The blade it was set for is cut with as ever; the pen is no blade, and still stops it.
+        assert_eq!(run(b"2,2", Some(&blade)).0.unwrap(), None);
+        let (r, _) = run(b"2,7", Some(&blade));
+        assert!(matches!(r, Err(CutterError::WrongTool { holder: 2, found: "pen", wanted: "blade" })), "{r:?}");
+        assert!(
+            tools::fitted(ToolKind::Kraft, &blade, 2)
+                .starts_with("Tool holder 2 has the kraft blade in it, so the test cut was cut with that, at force 33")
+        );
     }
 
     #[test]

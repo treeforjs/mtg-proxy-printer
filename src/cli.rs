@@ -674,7 +674,9 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 layout.card.height,
                 cutpaths::TEST_CUT_INSET_MM
             );
-            cut(&job, a.flag("--dry-run"))?;
+            // With the cutting tool the settings name, or whichever the cutter has in the holder.
+            let stage = cutter::test_cut(job, &settings.cut);
+            run_on_cutter_fitting(std::slice::from_ref(&stage), a.flag("--dry-run"), None, false, Some(&settings.cut))?;
             if !a.flag("--dry-run") {
                 // Ticks off the step in the app's setup checklist.
                 let mut settings = Settings::load();
@@ -1327,6 +1329,18 @@ enum Pressing {
 /// `pressing`: the textured foil job this is, when it is one. `pause`: wait for Enter after
 /// the marks are read.
 fn run_on_cutter(stages: &[cutter::Stage], dry_run: bool, pressing: Option<Pressing>, pause: bool) -> Result<(), String> {
+    run_on_cutter_fitting(stages, dry_run, pressing, pause, None)
+}
+
+/// [`run_on_cutter`], cutting with whichever cutting tool the cutter has in the holder, with its
+/// settings from `fit`, as a test cut does (see [`cutter::run_stages_fitting`]).
+fn run_on_cutter_fitting(
+    stages: &[cutter::Stage],
+    dry_run: bool,
+    pressing: Option<Pressing>,
+    pause: bool,
+    fit: Option<&cutter::gpgl::CutSettings>,
+) -> Result<(), String> {
     let cancel = AtomicBool::new(false);
     let go_on = AtomicBool::new(false);
     let blank = stages.iter().all(|s| s.job.marks.is_none());
@@ -1361,14 +1375,17 @@ fn run_on_cutter(stages: &[cutter::Stage], dry_run: bool, pressing: Option<Press
     let result = if dry_run {
         let mut t = DryRunTransport::for_stages(stages);
         // Run against a recorder so we can say how much would be sent.
-        let r = cutter::run_stages_pausing(&mut t, stages, &cancel, pause.then_some(&go_on), report);
+        let r = cutter::run_stages_fitting(&mut t, stages, &cancel, pause.then_some(&go_on), fit, report);
         eprintln!("Dry run: {} bytes of commands would be sent.", t.sent.len());
         r
     } else {
         let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
-        cutter::run_stages_pausing(t, stages, &cancel, pause.then_some(&go_on), report)
+        cutter::run_stages_fitting(t, stages, &cancel, pause.then_some(&go_on), fit, report)
     };
-    result.map_err(|e| e.to_string())
+    if let (Some(found), Some(blade), Some(stage)) = (result.map_err(|e| e.to_string())?, fit, stages.first()) {
+        eprintln!("{}", cutter::tools::fitted(found, blade, stage.job.settings.tool_holder));
+    }
+    Ok(())
 }
 
 /// A cut's progress, on the terminal. `blank`: cut from the corner of blank material.

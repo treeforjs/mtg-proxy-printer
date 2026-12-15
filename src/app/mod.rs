@@ -1664,11 +1664,15 @@ impl App {
                     Ok(l) => l,
                     Err(e) => return self.toasts.push(Toast::error(e)),
                 };
-                let job = match kind {
-                    CutKind::Test => project::test_cut_job(&l, &self.settings.cut),
-                    _ => project::calibration_job(&l, &self.settings.cut),
-                };
-                (self.doc().map_or(0, |d| d.id), None, ready(job))
+                let doc = self.doc().map_or(0, |d| d.id);
+                match kind {
+                    // With the cutting tool the Cut step names, or whichever the cutter has in.
+                    CutKind::Test => {
+                        let stage = cutter::test_cut(project::test_cut_job(&l, &self.settings.cut), &self.settings.cut);
+                        (doc, None, Box::new(move || Ok(vec![stage])))
+                    }
+                    _ => (doc, None, ready(project::calibration_job(&l, &self.settings.cut))),
+                }
             }
             CutKind::Reference => match measure::reference_cut(self) {
                 Ok(j) => (self.doc().map_or(0, |d| d.id), None, ready(j)),
@@ -1729,6 +1733,8 @@ impl App {
         for put in instructions {
             self.toasts.push(Toast::info(put));
         }
+        // A test cut is cut with whichever cutting tool the cutter has in the holder.
+        let fit = (kind == CutKind::Test).then(|| self.settings.cut.clone());
         let dry = self.dry_run;
         #[cfg(test)]
         let pretend = self.pretend_cutter;
@@ -1816,12 +1822,14 @@ impl App {
             let cancel = r.cancel.clone();
             let go_on = go_on.as_deref();
             let result = if dry || pretend {
-                cutter::run_stages_pausing(DryRunTransport::for_stages(&stages), &stages, &cancel, go_on, report)
+                cutter::run_stages_fitting(DryRunTransport::for_stages(&stages), &stages, &cancel, go_on, fit.as_ref(), report)
             } else {
                 let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
-                cutter::run_stages_pausing(t, &stages, &cancel, go_on, report)
+                cutter::run_stages_fitting(t, &stages, &cancel, go_on, fit.as_ref(), report)
             };
-            result.map_err(|e| e.to_string())?;
+            if let (Some(found), Some(blade), Some(stage)) = (result.map_err(|e| e.to_string())?, &fit, stages.first()) {
+                r.send(Msg::Saved { message: cutter::tools::fitted(found, blade, stage.job.settings.tool_holder) });
+            }
             let done = match kind {
                 CutKind::Test => Msg::TestCut,
                 CutKind::Texture if foil == Some(crate::texture::Method::Sticker) => {
