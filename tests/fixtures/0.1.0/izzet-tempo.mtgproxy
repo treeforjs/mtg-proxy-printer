@@ -1,0 +1,68 @@
+{
+  "format": 1,
+  "cards": [
+    {
+      "name": "Sol Ring",
+      "image": "/home/player/.cache/magiccraft/scryfall/c21-263-0.png",
+      "copies": 1,
+      "set": "c21",
+      "number": "263"
+    },
+    {
+      "name": "Lightning Bolt",
+      "image": "/home/player/.cache/magiccraft/scryfall/2xm-141-0.png",
+      "copies": 4,
+      "set": "2xm",
+      "number": "141",
+      "default_printing": true
+    },
+    {
+      "name": "Counterspell",
+      "image": "/home/player/.cache/magiccraft/scryfall/mh2-267-0.png",
+      "copies": 2,
+      "set": "mh2",
+      "number": "267"
+    },
+    {
+      "name": "Delver of Secrets",
+      "image": "/home/player/.cache/magiccraft/scryfall/mid-47-0.png",
+      "copies": 3,
+      "set": "mid",
+      "number": "47"
+    },
+    {
+      "name": "Insectile Aberration",
+      "image": "/home/player/.cache/magiccraft/scryfall/mid-47-1.png",
+      "copies": 3,
+      "set": "mid",
+      "number": "47"
+    },
+    {
+      "name": "Treasure",
+      "image": "/home/player/.cache/magiccraft/scryfall/tc21-14-0.png",
+      "copies": 2,
+      "set": "tc21",
+      "number": "14",
+      "token": true
+    },
+    {
+      "name": "forest full art",
+      "image": "images/forest_full-art.png",
+      "copies": 2
+    }
+  ],
+  "layout": {
+    "paper": "a4",
+    "orientation": "landscape",
+    "card": "mtg",
+    "corner_radius_mm": 2.5,
+    "bleed_mm": 1.5,
+    "gap_mm": 3.0,
+    "reg_inset_mm": 8.0,
+    "reg_thickness_mm": 0.5,
+    "reg_length_mm": 0.0,
+    "reg_clearance_mm": 2.0,
+    "printer_margin_mm": 4.0
+  },
+  "cut_lines": true
+}

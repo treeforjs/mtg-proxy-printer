@@ -13,6 +13,7 @@ pub mod cutter;
 pub mod deck;
 pub mod design;
 pub mod export;
+pub mod fileformat;
 pub mod fonts;
 pub mod host;
 pub mod images;

@@ -1,0 +1,68 @@
+{
+  "cut": {
+    "force": 27,
+    "speed": 8,
+    "depth": 6,
+    "autoblade": true,
+    "passes": 2,
+    "tool_holder": 1,
+    "blade_offset_mm": 0.9,
+    "overcut_mm": 1.0,
+    "mat": "12x12",
+    "track_enhancing": false,
+    "offset_x_mm": 0.35,
+    "offset_y_mm": -0.2,
+    "stretch": [
+      0.001,
+      -0.0005,
+      0.0002,
+      0.0008
+    ]
+  },
+  "print": {
+    "printer": "EPSON_ET_2980_Series",
+    "quality": "high",
+    "paper": {
+      "name": "Matte card stock",
+      "media_type": "photographic-matte",
+      "color": {
+        "brightness": 8,
+        "contrast": 0,
+        "saturation": 12
+      }
+    },
+    "papers": [
+      {
+        "name": "Copy paper",
+        "media_type": "stationery",
+        "color": {
+          "brightness": 0,
+          "contrast": 0,
+          "saturation": 0
+        }
+      }
+    ],
+    "backs": {
+      "enabled": true,
+      "flip": "side_to_side",
+      "nudge_x_mm": 0.4,
+      "nudge_y_mm": -0.6,
+      "image": null
+    }
+  },
+  "scan": {
+    "even_any": false
+  },
+  "theme": {
+    "appearance": "Dark",
+    "density": "Comfortable",
+    "prefer_dark": false,
+    "reduced_motion": false
+  },
+  "recent": [
+    "/home/player/Decks/Izzet Tempo.mtgproxy",
+    "/home/player/Decks/Burn.mtgproxy"
+  ],
+  "skip_basics": true,
+  "list_format": "printings"
+}

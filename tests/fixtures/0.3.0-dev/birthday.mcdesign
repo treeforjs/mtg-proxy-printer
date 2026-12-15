@@ -1,0 +1,335 @@
+{
+  "format": 1,
+  "cards": [],
+  "layout": {
+    "paper": "letter",
+    "orientation": "auto",
+    "card": "mtg",
+    "corner_radius_mm": null,
+    "bleed_mm": 1.0,
+    "gap_mm": 2.0,
+    "reg_inset_mm": 8.0,
+    "reg_thickness_mm": 0.5,
+    "reg_length_mm": 0.0,
+    "reg_clearance_mm": 2.0,
+    "printer_margin_mm": 3.0
+  },
+  "cut_lines": false,
+  "two_sided_faces": true,
+  "design": {
+    "shapes": [
+      {
+        "id": 1,
+        "name": "Square",
+        "type": "rect",
+        "w": 50.0,
+        "h": 50.0,
+        "x": 60.0,
+        "y": 60.0,
+        "colour": [
+          79,
+          91,
+          213
+        ],
+        "op": "cut",
+        "group": 3
+      },
+      {
+        "id": 2,
+        "name": "Circle",
+        "type": "ellipse",
+        "w": 50.0,
+        "h": 50.0,
+        "x": 140.0,
+        "y": 60.0,
+        "colour": [
+          224,
+          90,
+          71
+        ],
+        "op": "cut",
+        "group": 3
+      },
+      {
+        "id": 4,
+        "name": "Star",
+        "type": "star",
+        "w": 50.0,
+        "h": 47.55,
+        "points": 5,
+        "inner": 0.4,
+        "x": 220.0,
+        "y": 60.0,
+        "rotation": 15.0,
+        "sx": 1.2,
+        "colour": [
+          232,
+          163,
+          23
+        ],
+        "op": "cut",
+        "warp": {
+          "style": "arch",
+          "amount": 35.0
+        },
+        "print": true,
+        "pattern": {
+          "style": "dots",
+          "colour": [
+            255,
+            255,
+            255
+          ],
+          "size": 8.0,
+          "angle": 30.0
+        }
+      },
+      {
+        "id": 5,
+        "name": "Heart",
+        "type": "heart",
+        "w": 50.0,
+        "h": 45.0,
+        "x": 60.0,
+        "y": 150.0,
+        "colour": [
+          142,
+          79,
+          194
+        ],
+        "op": "draw",
+        "hatch": {
+          "spacing": 0.6,
+          "angle": 45.0,
+          "crosshatch": true,
+          "outline": true
+        }
+      },
+      {
+        "id": 6,
+        "name": "Line",
+        "type": "line",
+        "length": 100.0,
+        "x": 150.0,
+        "y": 150.0,
+        "colour": [
+          92,
+          107,
+          115
+        ],
+        "op": "score"
+      },
+      {
+        "id": 7,
+        "name": "Rectangle",
+        "type": "rect",
+        "w": 80.0,
+        "h": 40.0,
+        "corner": 4.0,
+        "x": 240.0,
+        "y": 150.0,
+        "colour": [
+          46,
+          158,
+          107
+        ],
+        "op": {
+          "perforate": {
+            "cut": 2.0,
+            "gap": 1.0
+          }
+        },
+        "locked": true
+      },
+      {
+        "id": 8,
+        "name": "Happy birthday",
+        "type": "text",
+        "text": "Happy birthday",
+        "font": "Hershey Sans",
+        "size": 12.0,
+        "curve": 90.0,
+        "x": 150.0,
+        "y": 240.0,
+        "colour": [
+          214,
+          79,
+          154
+        ],
+        "op": "cut"
+      },
+      {
+        "id": 9,
+        "name": "Picture",
+        "type": "image",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAABE0lEQVR4AQEIAff+AMgoKP//////yCgo///////IKCj//////8goKP//////AP/////IKCj//////8goKP//////yCgo///////IKCj/AMgoKP//////yCgo///////IKCj//////8goKP//////AP/////IKCj//////8goKP//////yCgo///////IKCj/AMgoKP//////yCgo///////IKCj//////8goKP//////AP/////IKCj//////8goKP//////yCgo///////IKCj/AMgoKP//////yCgo///////IKCj//////8goKP//////AP/////IKCj//////8goKP//////yCgo///////IKCj/NhTCYVLaP+4AAAAASUVORK5CYII=",
+        "px": [
+          8,
+          8
+        ],
+        "w": 1.3547,
+        "h": 1.3547,
+        "x": 60.0,
+        "y": 320.0,
+        "colour": [
+          0,
+          0,
+          0
+        ],
+        "op": "cut",
+        "print": true
+      },
+      {
+        "id": 12,
+        "name": "Union",
+        "type": "path",
+        "d": "M-35.825 12.5L-35.825-12.5L-14.175-25L-3.7317-18.9704L10.825-25L28.5027-17.6777L35.825 0L28.5027 17.6777L10.825 25L-3.7317 18.9704L-14.175 25Z",
+        "x": 174.17500001192093,
+        "y": 330.0,
+        "colour": [
+          28,
+          154,
+          196
+        ],
+        "op": "cut",
+        "made_from": [
+          {
+            "id": 10,
+            "name": "Hexagon",
+            "type": "polygon",
+            "w": 43.3,
+            "h": 50.0,
+            "sides": 6,
+            "x": -14.175000011920929,
+            "y": 0.0,
+            "colour": [
+              28,
+              154,
+              196
+            ],
+            "op": "cut"
+          },
+          {
+            "id": 11,
+            "name": "Octagon",
+            "type": "polygon",
+            "w": 50.0,
+            "h": 50.0,
+            "sides": 8,
+            "x": 10.824999988079071,
+            "y": 0.0,
+            "colour": [
+              28,
+              154,
+              196
+            ],
+            "op": "cut"
+          }
+        ]
+      },
+      {
+        "id": 13,
+        "name": "Pentagon",
+        "type": "polygon",
+        "w": 50.0,
+        "h": 47.55,
+        "sides": 5,
+        "x": 250.0,
+        "y": 330.0,
+        "colour": [
+          224,
+          90,
+          71
+        ],
+        "op": "cut",
+        "hidden": true
+      },
+      {
+        "id": 14,
+        "name": "Triangle",
+        "type": "polygon",
+        "w": 50.0,
+        "h": 43.3,
+        "sides": 3,
+        "x": 60.0,
+        "y": 420.0,
+        "colour": [
+          224,
+          90,
+          71
+        ],
+        "op": "cut",
+        "attach": 14
+      },
+      {
+        "id": 15,
+        "name": "Triangle 2",
+        "type": "polygon",
+        "w": 50.0,
+        "h": 43.3,
+        "sides": 3,
+        "x": 100.0,
+        "y": 420.0,
+        "colour": [
+          224,
+          90,
+          71
+        ],
+        "op": "cut",
+        "attach": 14
+      },
+      {
+        "id": 16,
+        "name": "Tuck box",
+        "type": "path",
+        "d": "M-92.5-45L-32.5-45L-24.1-69L-0.9-69L7.5-45L7.5-85L8.5-85L8.5-94L8.6729-95.7558L9.1851-97.4442L10.0168-99.0001L11.136-100.364L12.4999-101.4832L14.0558-102.3149L15.7442-102.8271L17.5-103L57.5-103L59.2558-102.8271L60.9442-102.3149L62.5001-101.4832L63.864-100.364L64.9832-99.0001L65.8149-97.4442L66.3271-95.7558L66.5-94L66.5-85L67.5-85L67.5-45L75.9-69L99.1-69L107.5-45L107.5 45L99.1 69L75.9 69L67.5 45L7.5 45L-0.9 69L-24.1 69L-32.5 45L-32.5 85L-33.5 85L-33.5 94L-33.6729 95.7558L-34.1851 97.4442L-35.0168 99.0001L-36.136 100.364L-37.4999 101.4832L-39.0558 102.3149L-40.7442 102.8271L-42.5 103L-82.5 103L-84.2558 102.8271L-85.9442 102.3149L-87.5001 101.4832L-88.864 100.364L-89.9832 99.0001L-90.8149 97.4442L-91.3271 95.7558L-91.5 94L-91.5 85L-92.5 85L-92.5 45L-107.5 33L-107.5-33Z",
+        "x": 107.5,
+        "y": 45.0,
+        "colour": [
+          142,
+          79,
+          194
+        ],
+        "op": "cut",
+        "group": 18
+      },
+      {
+        "id": 17,
+        "name": "Tuck box folds",
+        "type": "path",
+        "d": "M-100-45L-100 45M-40-45L-40 45M0-45L0 45M60-45L60 45M-40-45L100-45M1-85L59-85M-100 45L0 45M60 45L100 45M-99 85L-41 85",
+        "x": 115.0,
+        "y": 45.0,
+        "colour": [
+          28,
+          154,
+          196
+        ],
+        "op": "score",
+        "group": 18
+      }
+    ],
+    "mat": "12x24",
+    "material": {
+      "w": 304.8,
+      "h": 609.6
+    },
+    "inches": true,
+    "snap": false,
+    "next_id": 19,
+    "bleed": 2.0,
+    "cut_material": "card-stock",
+    "by_colour": true,
+    "guides": {
+      "lines": [
+        {
+          "x": 152.4
+        },
+        {
+          "y": 76.2
+        }
+      ],
+      "locked": true
+    }
+  }
+}

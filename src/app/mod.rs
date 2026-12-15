@@ -227,7 +227,7 @@ impl App {
         egui_extras::install_image_loaders(ctx);
         craft_ui::fonts::install(ctx, assets::fonts());
         craft_ui::icons::set_painter(ctx, assets::paint_icon);
-        let mut settings = Settings::load();
+        let (mut settings, settings_note) = Settings::load_noting();
         if let Some(theme) = std::env::var("MTGPP_APPEARANCE").ok().and_then(|a| craft_ui::Appearance::parse(&a)) {
             settings.theme.appearance = theme;
         }
@@ -288,6 +288,9 @@ impl App {
             title: String::new(),
         };
         craft_ui::apply(ctx, &app.settings.theme);
+        if let Some(note) = settings_note {
+            app.toasts.push(Toast::error(note));
+        }
         app.recover();
         for path in open {
             if crate::design::import::can_import(&path) {
@@ -1084,7 +1087,10 @@ impl App {
         let Some(d) = self.doc_mut() else { return };
         match d.path.clone() {
             Some(path) => match d.save_to(&path) {
-                Ok(()) => {
+                Ok(kept) => {
+                    if let Some(kept) = kept {
+                        self.toasts.push(Toast::info(crate::project::kept_note(&kept)));
+                    }
                     if then_close {
                         self.close_active();
                     }
@@ -2000,7 +2006,10 @@ impl App {
                 let Some(d) = self.doc_by_id(doc) else { return };
                 let path = if first.extension().is_some() { first } else { first.with_extension(d.project.extension()) };
                 match d.save_to(&path) {
-                    Ok(()) => {
+                    Ok(kept) => {
+                        if let Some(kept) = kept {
+                            self.toasts.push(Toast::info(crate::project::kept_note(&kept)));
+                        }
                         self.settings.add_recent(path);
                         self.settings_touched(now);
                         if then_close && let Some(i) = self.docs.iter().position(|d| d.id == doc) {

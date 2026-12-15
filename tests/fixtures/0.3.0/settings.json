@@ -1,0 +1,126 @@
+{
+  "format": 1,
+  "format_minor": 0,
+  "cut": {
+    "force": 27,
+    "speed": 10,
+    "depth": 7,
+    "autoblade": true,
+    "passes": 2,
+    "tool_holder": 1,
+    "blade_offset_mm": 0.9,
+    "overcut_mm": 1.0,
+    "mat": "12x12",
+    "track_enhancing": false,
+    "offset_x_mm": 0.35,
+    "offset_y_mm": -0.2,
+    "stretch": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "tools": {
+      "score_force": 10,
+      "score_depth": 1,
+      "pen_force": 18,
+      "pen_speed": 10,
+      "other_holder": "pen",
+      "stylus_force": 20,
+      "stylus_speed": 5,
+      "cutter": "blade",
+      "kraft_force": 33,
+      "kraft_speed": 3,
+      "rotary_force": 25,
+      "rotary_speed": 3,
+      "punch_force": 30,
+      "punch_speed": 3,
+      "heat_pen_force": 10,
+      "heat_pen_speed": 3
+    }
+  },
+  "print": {
+    "printer": "EPSON_ET_2980_Series",
+    "quality": "high",
+    "paper": {
+      "name": "Matte card stock",
+      "media_type": "photographic-matte",
+      "color": {
+        "brightness": 0,
+        "contrast": 0,
+        "saturation": 0
+      },
+      "price": 0.32,
+      "material": "card-stock-textured"
+    },
+    "papers": [],
+    "backs": {
+      "enabled": false,
+      "flip": "side_to_side",
+      "nudge_x_mm": 0.0,
+      "nudge_y_mm": 0.0,
+      "image": null
+    },
+    "ink": {
+      "set_price": 0.0,
+      "set_pages": 0
+    }
+  },
+  "scan": {
+    "even_any": false
+  },
+  "theme": {
+    "appearance": "Dark",
+    "density": "Comfortable",
+    "prefer_dark": false,
+    "reduced_motion": false
+  },
+  "recent": [
+    "/home/player/Designs/Birthday.mcdesign",
+    "/home/player/Decks/Gleaming Dragons.mtgproxy"
+  ],
+  "skip_basics": false,
+  "skip_owned": false,
+  "printing": {
+    "prefer": "scryfall",
+    "regular_frame": false
+  },
+  "list_format": "printings",
+  "setup": {
+    "hidden": false,
+    "cutter_found": true,
+    "test_cut": false,
+    "calibrated": false,
+    "backs_aligned": false,
+    "color_checked": false
+  },
+  "updates": {},
+  "stylus": {
+    "force": 12,
+    "speed": 5,
+    "tool_holder": 2,
+    "passes": 1
+  },
+  "foil_stylus": [
+    {
+      "foil": "gold-laminate",
+      "force": 18,
+      "speed": 3,
+      "passes": 2
+    }
+  ],
+  "pause_after_marks": true,
+  "materials": [
+    {
+      "id": "own-1",
+      "name": "Shimmer card",
+      "tool": "autoblade",
+      "holder": 1,
+      "depth": 7,
+      "force": 30,
+      "speed": 10,
+      "passes": 2
+    }
+  ],
+  "cut_material": "own-1"
+}

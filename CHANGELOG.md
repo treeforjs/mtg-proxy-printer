@@ -371,6 +371,24 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   can come off before the cut. Troubleshooting explains why the note helps the cutter
   find the marks.
 
+### Files
+
+- Every file says which version of its format it's in, and the app checks it when
+  it opens one. A project, design, settings, collection or crash copy saved by an
+  older version opens as it always did, and the first time it's saved over, the file
+  as it was is kept beside it (`Deck.format-1-backup.mtgproxy`) for that version to
+  open. A project or design saved by a newer version isn't opened: the app says it
+  was saved by a newer MagicCraft, and to update MagicCraft to open it. Settings
+  saved by a newer version leave the app on its defaults, with a note saying so, and
+  are kept the same way when it saves. A file from a newer version that only adds
+  to the format opens, and what it added is kept when it's saved. Projects and
+  designs are now format 2, which 0.2.0 and 0.1.0 refuse rather than opening a
+  design as an empty card project.
+- Saving can't leave half a file. Projects, designs, settings, the collection and
+  crash copies are written to a new file beside the old one, flushed to the disk and
+  only then put in its place, so a crash or a power cut while saving leaves the old
+  file whole. A file reached through a symbolic link is saved where the link points.
+
 ## 0.2.0 (2026-12-13)
 
 ### Cards

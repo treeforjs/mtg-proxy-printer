@@ -156,11 +156,13 @@ impl Doc {
         self.revision += 1;
     }
 
-    pub fn save_to(&mut self, path: &Path) -> Result<(), ProjectError> {
-        self.project.save(path)?;
+    /// Save the project to `path`. When the file there was saved by another version of the
+    /// app, it's kept beside it, and where is returned.
+    pub fn save_to(&mut self, path: &Path) -> Result<Option<PathBuf>, ProjectError> {
+        let kept = self.project.save(path)?;
         self.path = Some(path.to_path_buf());
         self.dirty = false;
-        Ok(())
+        Ok(kept)
     }
 
     /// Change what's been done to `sheets`. Not an undo step, but saved with the project.

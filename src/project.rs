@@ -1,5 +1,6 @@
-//! A project: the cards to print and the sheet layout, saved as a `.mtgproxy` JSON file.
-//! Machine settings (printer, blade, calibration) live with the app, not the project.
+//! A project: the cards to print and the sheet layout, saved as a `.mtgproxy` JSON file
+//! (see `docs/file-format.md`). Machine settings (printer, blade, calibration) live with the
+//! app, not the project.
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -10,13 +11,13 @@ use serde::{Deserialize, Serialize};
 use crate::cutpaths;
 use crate::cutter::CutJob;
 use crate::cutter::gpgl::CutSettings;
+use crate::fileformat::{self, Kind, Problem, Unknown};
 use crate::images::{self, ColorAdjust, PreparedImage};
 use crate::layout::{LayoutError, LayoutSettings, PageLayout, compute_layout};
 use crate::pdf::{self, BackPages, Flip, PdfOptions, ProxyMark, Sides, SlotFill};
 use crate::scryfall::PrintingChoice;
 
 pub const EXTENSION: &str = "mtgproxy";
-const FORMAT: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CardEntry {
@@ -54,6 +55,12 @@ impl CardEntry {
     }
 }
 
+/// What to tell you when saving kept the file there as another version of the app saved it.
+pub fn kept_note(kept: &Path) -> String {
+    let name = kept.file_name().map_or_else(|| kept.display().to_string(), |n| n.to_string_lossy().into_owned());
+    format!("Saved. The file as another version of MagicCraft saved it is kept as {name}, for that version to open.")
+}
+
 /// Whether two entries are faces of one card: the same printing, set and collector number.
 fn same_printing(a: &CardEntry, b: &CardEntry) -> bool {
     match (&a.set, &a.number, &b.set, &b.number) {
@@ -65,7 +72,6 @@ fn same_printing(a: &CardEntry, b: &CardEntry) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Project {
-    pub format: u32,
     pub cards: Vec<CardEntry>,
     pub layout: LayoutSettings,
     pub cut_lines: bool,
@@ -90,6 +96,10 @@ pub struct Project {
     /// Grooves pressed into foil over the printed cards, when they're textured foil.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture: Option<crate::texture::Texture>,
+    /// What a file saved by a newer version of the app had that this one doesn't know, to save
+    /// with the rest.
+    #[serde(skip)]
+    pub unknown: Unknown,
 }
 
 /// Where a project's cards came from, and how they were found, to find them the same way again.
@@ -145,7 +155,6 @@ impl DeckChanges {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            format: FORMAT,
             cards: Vec::new(),
             layout: LayoutSettings::default(),
             cut_lines: false,
@@ -155,6 +164,7 @@ impl Default for Project {
             source: None,
             design: None,
             texture: None,
+            unknown: Unknown::default(),
         }
     }
 }
@@ -263,12 +273,12 @@ impl Project {
         if self.is_design() { crate::design::EXTENSION } else { EXTENSION }
     }
 
+    /// Open the project or design at `path`, brought up to date if an older version of the app
+    /// saved it.
     pub fn load(path: &Path) -> Result<Self, ProjectError> {
         let text = std::fs::read_to_string(path).map_err(|e| ProjectError(format!("Couldn't open {}: {e}", path.display())))?;
-        let mut p: Project = serde_json::from_str(&text).map_err(|e| ProjectError(format!("{} isn't a project file: {e}", path.display())))?;
-        if p.format > FORMAT {
-            return Err(ProjectError(format!("{} was made by a newer version of the app.", path.display())));
-        }
+        let doc = serde_json::from_str(&text).map_err(|e| ProjectError(format!("{} isn't a project file: {e}", path.display())))?;
+        let mut p = Self::from_document(doc).map_err(|e| ProjectError(e.about(path)))?;
         // Image paths are stored relative to the project when they sit beside it.
         if let Some(dir) = path.parent() {
             for c in &mut p.cards {
@@ -283,9 +293,18 @@ impl Project {
         Ok(p)
     }
 
-    pub fn save(&self, path: &Path) -> Result<(), ProjectError> {
+    /// A project from the JSON of its file, as it is: brought up to date, but with image paths
+    /// left as they're written.
+    pub fn from_document(doc: serde_json::Value) -> Result<Self, Problem> {
+        let (mut p, unknown) = fileformat::read::<Project>(Kind::Project, doc)?;
+        p.unknown = unknown;
+        Ok(p)
+    }
+
+    /// Save to `path`, with image paths beside it written relative to it. When the file there
+    /// was saved by another version of the app, it's kept beside it, and where is returned.
+    pub fn save(&self, path: &Path) -> Result<Option<PathBuf>, ProjectError> {
         let mut copy = self.clone();
-        copy.format = FORMAT;
         if let Some(dir) = path.parent() {
             for c in &mut copy.cards {
                 if let Ok(rel) = c.image.strip_prefix(dir) {
@@ -293,11 +312,8 @@ impl Project {
                 }
             }
         }
-        let text = serde_json::to_string_pretty(&copy).map_err(|e| ProjectError(e.to_string()))?;
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, text)
-            .and_then(|()| std::fs::rename(&tmp, path))
-            .map_err(|e| ProjectError(format!("Couldn't save {}: {e}", path.display())))
+        let text = fileformat::to_text(Kind::Project, &copy, &copy.unknown, true).map_err(ProjectError)?;
+        fileformat::save(path, Kind::Project, text.as_bytes()).map_err(|e| ProjectError(format!("Couldn't save {}: {e}", path.display())))
     }
 
     /// How many cards print: double-faced cards printed two-sided count once.

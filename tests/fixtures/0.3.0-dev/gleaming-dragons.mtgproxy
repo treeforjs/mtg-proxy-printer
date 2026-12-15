@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "cards": [
+    {
+      "name": "Smaug, the Magnificent Trickster",
+      "image": "/home/player/.cache/magiccraft/scryfall/ltr-300-0.png",
+      "copies": 1,
+      "set": "ltr",
+      "number": "300"
+    },
+    {
+      "name": "Goldspan Dragon",
+      "image": "/home/player/.cache/magiccraft/scryfall/khm-139-0.png",
+      "copies": 1,
+      "set": "khm",
+      "number": "139"
+    },
+    {
+      "name": "Esika, God of the Tree",
+      "image": "/home/player/.cache/magiccraft/scryfall/khm-168-0.png",
+      "copies": 1,
+      "set": "khm",
+      "number": "168"
+    },
+    {
+      "name": "The Prismatic Bridge",
+      "image": "/home/player/.cache/magiccraft/scryfall/khm-168-0.png",
+      "copies": 1,
+      "set": "khm",
+      "number": "168"
+    }
+  ],
+  "layout": {
+    "paper": "letter",
+    "orientation": "portrait",
+    "card": "mtg",
+    "corner_radius_mm": null,
+    "bleed_mm": 1.0,
+    "gap_mm": 2.0,
+    "reg_inset_mm": 8.0,
+    "reg_thickness_mm": 0.5,
+    "reg_length_mm": 0.0,
+    "reg_clearance_mm": 2.0,
+    "printer_margin_mm": 3.0
+  },
+  "cut_lines": false,
+  "two_sided_faces": true,
+  "proxy_mark": "front",
+  "texture": {
+    "foil": "gold-laminate",
+    "follow_art": true,
+    "detail": 4,
+    "pattern": "hammered",
+    "spacing": 1.4,
+    "angle": 0.0,
+    "area": "gold",
+    "margin": 1.0
+  }
+}

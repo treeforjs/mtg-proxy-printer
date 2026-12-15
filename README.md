@@ -1397,6 +1397,7 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | Designs | `*.mcdesign` (JSON, a project with a design in it, pictures kept inside it) |
 | Drawings and pictures to import into designs | `*.svg`, `*.dxf` (ASCII), `*.png`, `*.jpg` |
 | Settings | `~/.config/magiccraft/settings.json` |
+| Your collection | `~/.local/share/magiccraft/collection.json` |
 | Scryfall images and prepared print images | `~/.cache/magiccraft/` (safe to delete) |
 | Scans made in the app | `~/.local/share/magiccraft/scans/` |
 | Playtest card images | `~/.local/share/magiccraft/playtest/` |
@@ -1406,6 +1407,19 @@ While a project has unsaved changes, the app keeps a copy of it every few second
 the app or the computer stops without closing properly, the next start opens those
 projects again as they were, still unsaved. Saving a project, closing it, or quitting
 normally drops its copy.
+
+Every file is saved whole or not at all: the app writes a new file beside the old one
+and only then puts it in its place, so a crash or a power cut while saving leaves the
+old file as it was.
+
+Each file says which version of its format it's in. A file saved by an older version
+of MagicCraft opens as it always did, and the first time you save over it, the file as
+it was is kept beside it, as `Deck.format-1-backup.mtgproxy` for `Deck.mtgproxy`, so
+that version can still open it. A project or design saved by a newer version doesn't
+open: the app tells you to update MagicCraft to open it. Settings saved by a newer
+version can't be read, so the app starts from its defaults, tells you so, and keeps
+the newer ones beside its own when it saves them. Projects and designs saved by this
+version don't open in 0.2.0 or older.
 
 Files from before the app was renamed, under `mtg-proxy-printer`, are moved over the
 first time it runs, and projects that point at the old folders still find their

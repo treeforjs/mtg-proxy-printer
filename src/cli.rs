@@ -588,7 +588,7 @@ fn dispatch(args: &[String]) -> Result<(), String> {
                 p.texture = Some(Texture { foil, ..p.texture.clone().unwrap_or_default() });
             }
             if a.value("--look").is_some() || foil.is_some() {
-                p.save(path).map_err(|e| e.to_string())?;
+                save_project(&p, path)?;
                 if p.texture.is_none() {
                     println!("Textured foil is off for {}.", path.display());
                     return Ok(());
@@ -927,7 +927,7 @@ fn low_ink(project: &Path, out: &Path) -> Result<(), String> {
     let p = Project::load(project).map_err(|e| e.to_string())?;
     let dir = crate::playtest::dir().ok_or("There's no folder to keep the cards in: HOME isn't set.")?;
     let copy = crate::lowink::copy(&p, &mut scryfall::Client::new(), &dir, &mut step_progress(), &|| false)?;
-    copy.project.save(out).map_err(|e| e.to_string())?;
+    save_project(&copy.project, out)?;
     println!("Saved {} with {} cards as text.", out.display(), copy.drawn);
     if !copy.kept.is_empty() {
         println!("Not on Scryfall, so kept as they were: {}", copy.kept.join(", "));
@@ -1033,7 +1033,7 @@ fn import(source: &str, out: &Path, opts: crate::import::GatherOptions) -> Resul
         eprintln!("Left out {} you own.", plural(got.owned_skipped as usize, "card"));
     }
     let project = Project { cards: got.entries, source, ..Project::default() };
-    project.save(out).map_err(|e| e.to_string())?;
+    save_project(&project, out)?;
     let from = got.title.map(|t| format!(" from {t}")).unwrap_or_default();
     println!("Saved {} cards{from} to {}", project.total_cards(), out.display());
     Ok(())
@@ -1070,14 +1070,14 @@ fn update(path: &Path, new: Option<&Path>, check: bool) -> Result<(), String> {
         && !changes.added.is_empty()
     {
         let cards = p.with_cards(changes.added.clone());
-        cards.save(out).map_err(|e| e.to_string())?;
+        save_project(&cards, out)?;
         let sheets = cards.layout().map_or(0, |l| l.sheets_needed(cards.total_cards()));
         println!("Saved the new cards to {} ({}).", out.display(), plural(sheets, "sheet"));
     }
     let before = p.clone();
     p.apply_changes(&changes);
     p.edited_from(&before);
-    p.save(path).map_err(|e| e.to_string())?;
+    save_project(&p, path)?;
     let (added, cut) = changes.counts();
     println!("Updated {}: {} added, {} cut.", path.display(), plural(added as usize, "card"), cut);
     Ok(())
@@ -1090,7 +1090,7 @@ fn make_card(path: &Path, card: &crate::playtest::PlaytestCard, copies: u32) -> 
     let dir = crate::playtest::dir().ok_or("There's no folder to keep the card's image in: set HOME or XDG_DATA_HOME.")?;
     let image = card.save(size, &dir)?;
     p.cards.push(card.entry(image.clone(), copies));
-    p.save(path).map_err(|e| e.to_string())?;
+    save_project(&p, path)?;
     println!("Added {} to {} ({}).", card.name.trim(), path.display(), image.display());
     Ok(())
 }
@@ -1107,8 +1107,16 @@ fn add_tokens(path: &Path) -> Result<(), String> {
     }
     let names: Vec<String> = tokens.iter().map(|t| t.name.clone()).collect();
     p.cards.extend(tokens);
-    p.save(path).map_err(|e| e.to_string())?;
+    save_project(&p, path)?;
     println!("Added {} to {}: {}", plural(names.len(), "token"), path.display(), names.join(", "));
+    Ok(())
+}
+
+/// Save a project, saying so when the file it replaces is kept for another version of the app.
+fn save_project(p: &Project, path: &Path) -> Result<(), String> {
+    if let Some(kept) = p.save(path).map_err(|e| e.to_string())? {
+        eprintln!("{}", project::kept_note(&kept));
+    }
     Ok(())
 }
 

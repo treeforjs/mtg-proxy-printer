@@ -126,18 +126,16 @@ impl Method {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Foil {
-    /// Projects from before there was a choice of foils name only how it went on.
+    /// Projects from before there was a choice of foils named only how it went on: they're
+    /// read as this, `MetallicStock` or `GoldMirror` (see `crate::fileformat`).
     #[default]
-    #[serde(alias = "laminate")]
     HoloLaminate,
     SparkleLaminate,
     ShatterLaminate,
     GoldLaminate,
     ClearLaminate,
-    #[serde(alias = "stock")]
     MetallicStock,
     HoloStickerPaper,
-    #[serde(alias = "sticker")]
     GoldMirror,
     SilverMirror,
     HoloCard,
@@ -1243,8 +1241,8 @@ mod tests {
         assert_eq!((old.foil, old.pattern), (Foil::HoloLaminate, Pattern::Lines));
         // Before there was a choice of foils, a project said only how the foil went on.
         for (was, now) in [("laminate", Foil::HoloLaminate), ("stock", Foil::MetallicStock), ("sticker", Foil::GoldMirror)] {
-            let old: Texture = serde_json::from_str(&format!(r#"{{"foil":"{was}"}}"#)).unwrap();
-            assert_eq!(old.foil, now);
+            let old = crate::project::Project::from_document(serde_json::json!({ "format": 1, "texture": { "foil": was } })).unwrap();
+            assert_eq!(old.texture.map(|t| t.foil), Some(now));
             assert_eq!(Foil::from_name(was), Some(now));
         }
     }

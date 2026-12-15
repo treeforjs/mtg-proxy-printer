@@ -7,19 +7,43 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+use crate::fileformat::{self, Kind, Problem, Unknown};
 use crate::project::Project;
 
 /// A project's unsaved state, and where it belongs.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Recovered {
     /// The file it was opened from or last saved to, if any.
-    #[serde(default)]
     pub path: Option<PathBuf>,
     /// A name for a project never saved, such as the deck it came from.
-    #[serde(default)]
     pub name: Option<String>,
     pub project: Project,
+}
+
+/// A copy as it's saved: the project inside it is saved as its own file would be, with its
+/// own version, so it's read the same way.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    #[serde(default)]
+    path: Option<PathBuf>,
+    #[serde(default)]
+    name: Option<String>,
+    project: Value,
+}
+
+/// The text a copy is saved as.
+fn to_text(r: &Recovered) -> Result<String, String> {
+    let project = fileformat::to_value(Kind::Project, &r.project, &r.project.unknown)?;
+    fileformat::to_text(Kind::Recovery, &Saved { path: r.path.clone(), name: r.name.clone(), project }, &Unknown::default(), false)
+}
+
+/// A copy from the text it was saved as, brought up to date if an older version of the app
+/// wrote it.
+fn from_text(text: &str) -> Result<Recovered, Problem> {
+    let (saved, _) = fileformat::read::<Saved>(Kind::Recovery, serde_json::from_str(text)?)?;
+    Ok(Recovered { path: saved.path, name: saved.name, project: Project::from_document(saved.project)? })
 }
 
 /// Where the copies go.
@@ -35,11 +59,8 @@ fn file_for(dir: &Path, pid: u32, doc: u64) -> PathBuf {
 /// wherever the project is saved later.
 pub fn write(dir: &Path, doc: u64, r: &Recovered) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let text = serde_json::to_string(r).map_err(std::io::Error::other)?;
-    let path = file_for(dir, std::process::id(), doc);
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &path)
+    let text = to_text(r).map_err(std::io::Error::other)?;
+    fileformat::write_atomic(&file_for(dir, std::process::id(), doc), text.as_bytes())
 }
 
 /// Drop the copy of project `doc`: it was saved, or closed on purpose.
@@ -79,7 +100,8 @@ fn another_app(pid: u32) -> bool {
 /// The copies left by apps no longer running, read and then deleted: the caller opens them,
 /// and they're written again under this app's name while they're still unsaved. Called when
 /// the app starts, before it has written any, so one under its own process number is left
-/// from before too. A copy that can't be read is left where it is.
+/// from before too. A copy that can't be read, such as one a newer version of the app left, is
+/// left where it is.
 pub fn take_orphans(dir: &Path) -> Vec<Recovered> {
     take_orphans_where(dir, another_app)
 }
@@ -91,7 +113,7 @@ fn take_orphans_where(dir: &Path, alive: impl Fn(u32) -> bool) -> Vec<Recovered>
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let Ok(r) = serde_json::from_str::<Recovered>(&text) else { continue };
+        let Ok(r) = from_text(&text) else { continue };
         out.push(r);
         let _ = std::fs::remove_file(&path);
     }

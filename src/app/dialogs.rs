@@ -379,11 +379,11 @@ impl App {
                             continue;
                         }
                         match d.path.clone() {
-                            Some(p) => {
-                                if let Err(e) = d.save_to(&p) {
-                                    self.toasts.push(craft_ui::Toast::error(e.to_string()));
-                                }
-                            }
+                            Some(p) => match d.save_to(&p) {
+                                Ok(Some(kept)) => self.toasts.push(craft_ui::Toast::info(crate::project::kept_note(&kept))),
+                                Ok(None) => {}
+                                Err(e) => self.toasts.push(craft_ui::Toast::error(e.to_string())),
+                            },
                             None if !asked => {
                                 self.active = i;
                                 self.home = false;

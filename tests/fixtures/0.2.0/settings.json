@@ -1,0 +1,89 @@
+{
+  "cut": {
+    "force": 27,
+    "speed": 8,
+    "depth": 7,
+    "autoblade": true,
+    "passes": 2,
+    "tool_holder": 1,
+    "blade_offset_mm": 0.9,
+    "overcut_mm": 1.0,
+    "mat": "12x12",
+    "track_enhancing": false,
+    "offset_x_mm": 0.35,
+    "offset_y_mm": -0.2,
+    "stretch": [
+      0.001,
+      -0.0005,
+      0.0002,
+      0.0008
+    ]
+  },
+  "print": {
+    "printer": "EPSON_ET_2980_Series",
+    "quality": "high",
+    "paper": {
+      "name": "Matte card stock",
+      "media_type": "photographic-matte",
+      "color": {
+        "brightness": 8,
+        "contrast": 0,
+        "saturation": 12
+      },
+      "price": 0.32
+    },
+    "papers": [
+      {
+        "name": "Copy paper",
+        "media_type": "stationery",
+        "color": {
+          "brightness": 0,
+          "contrast": 0,
+          "saturation": 0
+        },
+        "price": 0.02
+      }
+    ],
+    "backs": {
+      "enabled": true,
+      "flip": "side_to_side",
+      "nudge_x_mm": 0.4,
+      "nudge_y_mm": -0.6,
+      "image": null
+    },
+    "ink": {
+      "set_price": 59.99,
+      "set_pages": 4500
+    }
+  },
+  "scan": {
+    "even_any": false
+  },
+  "theme": {
+    "appearance": "Dim",
+    "density": "Comfortable",
+    "prefer_dark": false,
+    "reduced_motion": false
+  },
+  "recent": [
+    "/home/player/Decks/Izzet Murktide.mtgproxy"
+  ],
+  "skip_basics": true,
+  "skip_owned": true,
+  "printing": {
+    "prefer": "newest",
+    "regular_frame": true
+  },
+  "list_format": "printings",
+  "setup": {
+    "hidden": false,
+    "cutter_found": true,
+    "test_cut": true,
+    "calibrated": true,
+    "backs_aligned": false,
+    "color_checked": false
+  },
+  "updates": {
+    "off": true
+  }
+}

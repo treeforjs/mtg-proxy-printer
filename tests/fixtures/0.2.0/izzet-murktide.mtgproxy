@@ -1,0 +1,103 @@
+{
+  "format": 1,
+  "cards": [
+    {
+      "name": "Ragavan, Nimble Pilferer",
+      "image": "/home/player/.cache/magiccraft/scryfall/mh2-138-0.png",
+      "copies": 1,
+      "set": "mh2",
+      "number": "138"
+    },
+    {
+      "name": "Lightning Bolt",
+      "image": "/home/player/.cache/magiccraft/scryfall/2xm-141-0.png",
+      "copies": 4,
+      "set": "2xm",
+      "number": "141",
+      "default_printing": true
+    },
+    {
+      "name": "Delver of Secrets",
+      "image": "/home/player/.cache/magiccraft/scryfall/mid-47-0.png",
+      "copies": 4,
+      "set": "mid",
+      "number": "47"
+    },
+    {
+      "name": "Insectile Aberration",
+      "image": "/home/player/.cache/magiccraft/scryfall/mid-47-1.png",
+      "copies": 4,
+      "set": "mid",
+      "number": "47"
+    },
+    {
+      "name": "Expressive Iteration",
+      "image": "/home/player/.cache/magiccraft/scryfall/stx-186-0.png",
+      "copies": 2,
+      "set": "stx",
+      "number": "186"
+    },
+    {
+      "name": "Treasure",
+      "image": "/home/player/.cache/magiccraft/scryfall/tmh2-21-0.png",
+      "copies": 3,
+      "set": "tmh2",
+      "number": "21",
+      "token": true
+    },
+    {
+      "name": "island full art",
+      "image": "images/island_full-art.png",
+      "copies": 2
+    },
+    {
+      "name": "Sprite Courier",
+      "image": "/home/player/.local/share/magiccraft/playtest/sprite-courier-5c1e0a2b9d3f4e67.png",
+      "copies": 1,
+      "playtest": {
+        "name": "Sprite Courier",
+        "cost": "{1}{U}",
+        "type_line": "Creature — Faerie",
+        "text": "Flying\nWhen Sprite Courier enters, draw a card.",
+        "flavor": "It never reads the letters. Mostly.",
+        "pt": "1/1",
+        "art": "/home/player/Pictures/courier-art.jpg"
+      }
+    }
+  ],
+  "layout": {
+    "paper": "letter",
+    "orientation": "portrait",
+    "card": "mtg",
+    "corner_radius_mm": null,
+    "bleed_mm": 1.0,
+    "gap_mm": 2.0,
+    "reg_inset_mm": 8.0,
+    "reg_thickness_mm": 0.5,
+    "reg_length_mm": 15.0,
+    "reg_clearance_mm": 2.0,
+    "printer_margin_mm": 3.0
+  },
+  "cut_lines": false,
+  "two_sided_faces": true,
+  "proxy_mark": "back",
+  "progress": [
+    {
+      "front": true,
+      "back": true,
+      "cut": true
+    },
+    {
+      "front": true
+    }
+  ],
+  "source": {
+    "from": "https://moxfield.com/decks/Wq3mXy9bTkuB0rQ1cZ7a2g",
+    "skip_basics": true,
+    "skip_owned": true,
+    "printing": {
+      "prefer": "oldest",
+      "regular_frame": true
+    }
+  }
+}

@@ -1,5 +1,6 @@
 //! Your own cards, imported from a collection app's export, so the proxies for a deck can
-//! leave out the cards you already have.
+//! leave out the cards you already have. Saved as `collection.json` (see
+//! `docs/file-format.md`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -7,6 +8,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::deck::DeckLine;
+use crate::fileformat::{self, Kind, Problem, Unknown};
 
 /// How many of each card you own.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,10 +28,20 @@ impl Collection {
         crate::paths::data_dir().map(|d| d.join("collection.json"))
     }
 
-    /// The saved collection, if there is one.
+    /// The saved collection, if there is one this version can read.
     pub fn load() -> Option<Self> {
-        let text = std::fs::read_to_string(Self::path()?).ok()?;
-        serde_json::from_str(&text).ok()
+        Self::from_text(&std::fs::read_to_string(Self::path()?).ok()?).ok()
+    }
+
+    /// A collection from the text of its file, brought up to date if an older version of the app
+    /// saved it.
+    pub fn from_text(text: &str) -> Result<Self, Problem> {
+        Ok(fileformat::read::<Collection>(Kind::Collection, serde_json::from_str(text)?)?.0)
+    }
+
+    /// The text of its file.
+    pub fn to_text(&self) -> Result<String, String> {
+        fileformat::to_text(Kind::Collection, self, &Unknown::default(), false)
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -37,8 +49,8 @@ impl Collection {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        let text = serde_json::to_string(self).map_err(|e| e.to_string())?;
-        crate::scryfall::write_atomic(&path, text.as_bytes()).map_err(|e| format!("Couldn't save your collection: {e}"))
+        let text = self.to_text()?;
+        fileformat::save(&path, Kind::Collection, text.as_bytes()).map(|_| ()).map_err(|e| format!("Couldn't save your collection: {e}"))
     }
 
     /// Forget the saved collection.
