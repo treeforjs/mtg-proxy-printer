@@ -8,6 +8,7 @@ pub mod cut;
 pub mod figure;
 pub mod flatten;
 pub mod geom;
+pub mod hatch;
 pub mod import;
 pub mod layering;
 pub mod library;
@@ -305,6 +306,9 @@ pub struct Shape {
     /// Printed with a pattern over its colour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern: Option<pattern::Pattern>,
+    /// Drawn with a pen, its inside filled with pen lines too (see [`hatch`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hatch: Option<hatch::Hatch>,
 }
 
 fn one() -> f64 {
@@ -338,6 +342,7 @@ impl Shape {
             print: false,
             parts: Vec::new(),
             pattern: None,
+            hatch: None,
         }
     }
 
@@ -435,8 +440,9 @@ impl Shape {
             return false;
         }
         let polys = self.polys();
-        // Only what's cut out is shown filled; a fold or a pen line is only its line.
-        (self.op.fills() && geom::inside(&polys, p)) || geom::distance_to(&polys, p) <= slop
+        // Only what's cut out, or filled with pen lines, is shown filled; a fold or a pen line
+        // is only its line.
+        ((self.op.fills() || self.pen_fill().is_some()) && geom::inside(&polys, p)) || geom::distance_to(&polys, p) <= slop
     }
 
     /// Whether the outline has an inside to fill: not a line, nor an outline (such as one

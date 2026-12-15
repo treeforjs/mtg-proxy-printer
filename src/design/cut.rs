@@ -1,7 +1,8 @@
-//! What a design's job does: each shape's outline as points, pen lines drawn and folds scored
-//! before anything is cut, cuts inside a shape before the shape itself (so a piece is never
-//! cut free before its holes are), then the nearest next, with a little overcut to close every
-//! loop. Perforations are cut in their dashes.
+//! What a design's job does: each shape's outline as points, pen lines drawn (and the lines
+//! filling shapes, see [`super::hatch`]) and folds scored before anything is cut, cuts inside a
+//! shape before the shape itself (so a piece is never cut free before its holes are), then the
+//! nearest next, with a little overcut to close every loop. Perforations are cut in their
+//! dashes.
 
 use super::geom::{self, Bounds, Point, Poly};
 use super::{Design, Kind, Op};
@@ -93,7 +94,7 @@ fn pieces_where(design: &Design, keep: impl Fn(Op) -> bool) -> Vec<Piece> {
         .shapes
         .iter()
         // Pictures print; they're never cut.
-        .filter(|s| !s.hidden && keep(s.op) && !matches!(s.kind, Kind::Image(_)))
+        .filter(|s| !s.hidden && keep(s.op) && !matches!(s.kind, Kind::Image(_)) && s.goes_round())
         .flat_map(|s| s.polys().into_iter().filter(|p| p.pts.len() >= 2).map(move |poly| Piece { poly, shape: s.id, op: s.op }))
         .collect()
 }
@@ -105,8 +106,16 @@ pub fn pieces(design: &Design) -> Vec<Piece> {
 }
 
 /// The outlines of the shapes shown that the job goes along, whatever it does there.
-pub fn all_pieces(design: &Design) -> Vec<Piece> {
+fn outlines(design: &Design) -> Vec<Piece> {
     pieces_where(design, |op| Step::of(op).is_some())
+}
+
+/// Everything the job goes along, whatever it does there: the outlines of the shapes shown,
+/// and the lines filling those drawn filled.
+pub fn all_pieces(design: &Design) -> Vec<Piece> {
+    let mut all = outlines(design);
+    all.extend(super::hatch::pieces(design));
+    all
 }
 
 /// What the job does, step by step: "Scores 1 fold, then cuts 3 outlines".
@@ -115,7 +124,17 @@ pub fn describe(design: &Design) -> String {
     let parts: Vec<String> = steps(design)
         .iter()
         .map(|(step, pieces)| match step {
-            Step::Draw => format!("draws {}", count(pieces.len(), "line", "lines")),
+            Step::Draw => {
+                let mut filled: Vec<u64> = pieces.iter().filter(|p| super::hatch::is_fill(design, p)).map(|p| p.shape).collect();
+                let lines = pieces.len() - filled.len();
+                filled.sort_unstable();
+                filled.dedup();
+                match (lines, filled.len()) {
+                    (n, 0) => format!("draws {}", count(n, "line", "lines")),
+                    (0, f) => format!("fills {} with pen lines", count(f, "shape", "shapes")),
+                    (n, f) => format!("draws {} and fills {}", count(n, "line", "lines"), count(f, "shape", "shapes")),
+                }
+            }
             Step::Score => format!("scores {}", count(pieces.len(), "fold", "folds")),
             Step::Cut => format!("cuts {}", count(pieces.len(), "outline", "outlines")),
         })
@@ -126,13 +145,21 @@ pub fn describe(design: &Design) -> String {
 }
 
 /// Each step with something to do, in the order they're done, with its pieces in order: the
-/// cuts, then the weeding.
+/// lines filling shapes, then what's drawn round them; the cuts, then the weeding.
 pub fn steps(design: &Design) -> Vec<(Step, Vec<Piece>)> {
-    let all = all_pieces(design);
+    let all = outlines(design);
     Step::ALL
         .into_iter()
         .filter_map(|step| {
-            let mut pieces = order(all.iter().filter(|p| Step::of(p.op) == Some(step)).cloned().collect());
+            let these: Vec<Piece> = all.iter().filter(|p| Step::of(p.op) == Some(step)).cloned().collect();
+            let mut pieces = if step == Step::Draw {
+                let mut fills = order(super::hatch::pieces(design));
+                let at = fills.last().and_then(end).unwrap_or((0.0, 0.0));
+                fills.extend(order_from(these, at));
+                fills
+            } else {
+                order(these)
+            };
             if step == Step::Cut {
                 let weeding = super::weed::cuts(design, &pieces);
                 pieces.extend(weeding);
@@ -158,6 +185,11 @@ fn inside(inner: &Poly, ib: &Bounds, outer: &Poly, ob: &Bounds) -> bool {
 /// equally deep, the nearest to where the blade is, starting from the mat's corner. Lines
 /// are cut from whichever end is nearer.
 pub fn order(pieces: Vec<Piece>) -> Vec<Piece> {
+    order_from(pieces, (0.0, 0.0))
+}
+
+/// The cutting order, from the tool at `at`.
+fn order_from(pieces: Vec<Piece>, mut at: Point) -> Vec<Piece> {
     let bounds: Vec<Bounds> = pieces.iter().map(|p| Bounds::of_points(&p.poly.pts).unwrap_or_default()).collect();
     let depth: Vec<usize> = pieces
         .iter()
@@ -167,7 +199,6 @@ pub fn order(pieces: Vec<Piece>) -> Vec<Piece> {
         .collect();
     let mut left: Vec<(usize, Piece)> = depth.into_iter().zip(pieces).collect();
     let mut out = Vec::with_capacity(left.len());
-    let mut at: Point = (0.0, 0.0);
     while let Some(deepest) = left.iter().map(|(d, _)| *d).max() {
         let nearest = left
             .iter()
@@ -184,10 +215,17 @@ pub fn order(pieces: Vec<Piece>) -> Vec<Piece> {
         {
             piece.poly.pts.reverse();
         }
-        at = if piece.poly.closed { piece.poly.pts.first().copied().unwrap_or(at) } else { piece.poly.pts.last().copied().unwrap_or(at) };
+        at = end(&piece).unwrap_or(at);
         out.push(piece);
     }
     out
+}
+
+/// Where the tool is once it's done the piece: back at the start of a loop, or at the end
+/// of a line.
+fn end(piece: &Piece) -> Option<Point> {
+    let p = &piece.poly.pts;
+    if piece.poly.closed { p.first().copied() } else { p.last().copied() }
 }
 
 /// How far the blade travels to start the piece: to its start, or for a line either end.

@@ -813,6 +813,12 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   any lengths you like. The dashes are spread evenly, all the way round a shape, and
   a line starts and ends with a cut. A fold shows dashed on the mat, a pen line
   thin, and a perforation in the very dashes that are cut.
+- **Fill**, for a shape drawn with a pen, shades its inside with pen lines as well as
+  drawing round it: set how far apart the lines are (0.6 mm to start with, about
+  what a fine pen draws, so they shade evenly), their angle across the mat,
+  **Crosshatch** for a second set at right angles, and whether the **Outline** is
+  drawn too. Holes and the middles of letters stay empty. The canvas shows the lines
+  thin, as the pen draws them.
 - **Rhinestone template**, in the inspector (or **Make a rhinestone template** from
   the search box), turns the selected shapes into holes for rhinestones: choose the
   stones (SS6, 2 mm, to SS30, 6.4 mm), the space between them, and whether they go
@@ -973,7 +979,10 @@ Silhouette sketch pen (or a pen in an adapter) in the tool holder the blade isn'
 in: holder 2 when the blade is in 1. The pen has its own force and speed, under
 **Pen** in the Cut step, and is set up without the blade's offset or sharpened
 corners. Every drawn shape is drawn with the one pen, whatever its colour; for more
-colours, hide the rest and draw a colour at a time.
+colours, hide the rest and draw a colour at a time. The lines filling a shape are
+drawn before the outlines, back and forth, one running on into the next along the
+outline wherever that's short, so the pen lifts as little as it can; the Heat Pen
+fills with foil the same way.
 
 **Tool holders.** The blade goes in one holder (holder 1, unless you choose 2 under
 Blade) and a pen or a scoring stylus in the other, chosen under **Tool holders** in

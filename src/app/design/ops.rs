@@ -1,7 +1,7 @@
 //! What the cutter does with each shape, chosen in the inspector, shown in the Cut step, and
 //! the settings it's done with.
 
-use egui::{Pos2, Stroke, Ui};
+use egui::{Pos2, Stroke, Ui, vec2};
 
 use craft_ui::Tokens;
 
@@ -11,9 +11,10 @@ use super::panel::{length, note, row};
 use crate::cutter::gpgl::CutSettings;
 use crate::cutter::tools::{self, ToolKind};
 use crate::design::cut::Piece;
+use crate::design::hatch::{MAX_SPACING_MM, MIN_SPACING_MM};
 use crate::design::ops::{DASHED, MIN_DASH_MM, PERFORATED};
 use crate::design::rhinestone::{self, SIZES, Stones};
-use crate::design::{Design, Op};
+use crate::design::{Design, MM_PER_INCH, Op};
 
 /// What the selected shapes have done with them: cut, scored and so on, for all of them at once.
 pub(super) fn op_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens) {
@@ -73,13 +74,72 @@ pub(super) fn op_row(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
                 t,
             );
         }
-        Op::Draw => note(
-            ui,
-            "Drawn with a pen in the other tool holder, before anything is scored or cut. Its force and speed are under Pen in the Cut step.",
-            t,
-        ),
+        Op::Draw => {
+            note(
+                ui,
+                "Drawn with a pen in the other tool holder, before anything is scored or cut. Its force and speed are under Pen in the Cut step.",
+                t,
+            );
+            fill_rows(ui, doc, design, sel, now, t);
+        }
         Op::Cut => {}
     }
+}
+
+/// Filling the selected shapes' insides with pen lines: whether they're filled, how far apart
+/// the lines are and which way they run, a second set across them, and whether the outline is
+/// drawn as well.
+fn fill_rows(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens) {
+    // A line, or single-line text, has no inside to fill.
+    let ids: Vec<u64> = sel.iter().filter_map(|i| design.get(*i)).filter(|s| s.is_closed()).map(|s| s.id).collect();
+    let Some(was) = ids.first().and_then(|i| design.get(*i)).map(|s| s.hatch) else { return };
+    let mut on = was.is_some();
+    let mut h = was.unwrap_or_default();
+    row(ui, "Fill", t, |ui| ui.checkbox(&mut on, "Fill with pen lines").on_hover_text("Shade the inside with lines, as well as drawing round it"));
+    if on {
+        row(ui, "Spacing", t, |ui| {
+            if let Some(mm) = spacing(ui, h.spacing, design.inches) {
+                h.spacing = mm;
+            }
+        });
+        row(ui, "Angle", t, |ui| {
+            ui.add(egui::DragValue::new(&mut h.angle).speed(0.5).range(0.0..=180.0).max_decimals(1).suffix("°"))
+                .on_hover_text("Which way the lines run, anticlockwise from straight across")
+        });
+        row(ui, "", t, |ui| {
+            ui.checkbox(&mut h.crosshatch, "Crosshatch").on_hover_text("A second set of lines across the first");
+            ui.checkbox(&mut h.outline, "Outline").on_hover_text("Draw round the shape as well");
+        });
+        note(
+            ui,
+            "The lines are drawn back and forth, then the outline. About the pen's width apart, they shade the inside evenly; further apart, they show as lines. The Heat Pen fills with foil the same way.",
+            t,
+        );
+    }
+    let new = on.then_some(h);
+    if new != was {
+        doc.edit_design("design.pen_fill", now, |d| {
+            for s in d.shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
+                s.hatch = new;
+            }
+        });
+    }
+}
+
+/// How far apart the lines filling a shape are, in the design's units; the new spacing in
+/// millimetres when it's changed.
+fn spacing(ui: &mut Ui, mm: f64, inches: bool) -> Option<f64> {
+    let unit = if inches { MM_PER_INCH } else { 1.0 };
+    let mut v = mm / unit;
+    let drag = egui::DragValue::new(&mut v)
+        .speed(if inches { 0.0005 } else { 0.01 })
+        .max_decimals(if inches { 3 } else { 2 })
+        .range(MIN_SPACING_MM / unit..=MAX_SPACING_MM / unit)
+        .suffix(if inches { " in" } else { " mm" });
+    ui.add_sized(vec2(96.0, ui.spacing().interact_size.y), drag)
+        .on_hover_text("From one line to the next: about the pen's width shades the inside evenly")
+        .changed()
+        .then_some(v * unit)
 }
 
 fn set_op(doc: &mut Doc, sel: &[u64], op: Op, now: f64) {
@@ -426,6 +486,31 @@ mod tests {
         run(&ctx, &mut app, &mut time, &["view.fit", "mode.cut"]);
         let describe = crate::design::cut::describe(design(&app));
         assert!(describe.starts_with("Draws ") && describe.ends_with(" lines, then cuts 1 outline"), "{describe}");
+        run(&ctx, &mut app, &mut time, &["cut.design"]);
+        let toasts = finish_cutting(&ctx, &mut app, &mut time);
+        assert!(toasts.iter().any(|m| m.starts_with("Design cut.")), "{toasts:?}");
+    }
+
+    #[test]
+    fn a_shape_filled_with_pen_lines_is_shown_and_drawn() {
+        use crate::design::hatch::Hatch;
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        app.dry_run = true;
+        app.settings.cut = crate::cutter::gpgl::CutSettings::default();
+        let mut time = 0.0;
+        run(&ctx, &mut app, &mut time, &["design.add_heart"]);
+        set_op(&mut app, Op::Draw);
+        if let Some(d) = app.doc_mut() {
+            let id = d.view.selection[0];
+            d.edit_design("", 0.0, |d| d.get_mut(id).unwrap().hatch = Some(Hatch { crosshatch: true, ..Hatch::default() }));
+        }
+        // The inspector shows the fill's settings, in inches too; the canvas and the Cut step,
+        // the lines.
+        run(&ctx, &mut app, &mut time, &["view.fit", "design.units", "design.units", "mode.cut"]);
+        assert_eq!(crate::design::cut::describe(design(&app)), "Draws 1 line and fills 1 shape");
+        let stages = crate::design::cut::job(design(&app), &app.settings.cut).unwrap();
+        assert!(stages[0].job.paths.len() > 1, "{:?}", stages[0].job.paths.len());
         run(&ctx, &mut app, &mut time, &["cut.design"]);
         let toasts = finish_cutting(&ctx, &mut app, &mut time);
         assert!(toasts.iter().any(|m| m.starts_with("Design cut.")), "{toasts:?}");

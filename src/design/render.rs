@@ -82,7 +82,8 @@ fn fold_colour(c: [u8; 3]) -> [u8; 3] {
 }
 
 /// Draw one shape: filled when it's cut out and has an inside, as a line of `line_px` when
-/// it hasn't. A fold to score is dashed, a pen line thin, and a perforation dotted.
+/// it hasn't. A fold to score is dashed, a pen line thin (as are the lines a pen fills a
+/// shape with), and a perforation dotted.
 pub fn draw_shape(pixmap: &mut Pixmap, shape: &Shape, at: &Placement, line_px: f32) {
     draw_through(pixmap, shape, &at.matrix(), line_px);
 }
@@ -110,6 +111,18 @@ pub fn draw_through(pixmap: &mut Pixmap, shape: &Shape, m: &Affine, line_px: f32
         pixmap.fill_path(&path, &paint, rule, Transform::identity(), None);
         super::pattern::paint(pixmap, &path, rule, shape, m);
         return;
+    }
+    // The lines filling it, thin as the pen draws them; and its outline only if that's drawn too.
+    if let Some(h) = shape.pen_fill() {
+        let stroke = Stroke { width: (line_px * 0.6).max(1.0), ..Stroke::default() };
+        for line in super::hatch::lines(shape) {
+            if let Some(path) = polyline(&line, m) {
+                pixmap.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+            }
+        }
+        if !h.outline {
+            return;
+        }
     }
     let (width, dash) = match shape.op {
         Op::Cut => (line_px, None),
