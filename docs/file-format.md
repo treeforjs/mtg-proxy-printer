@@ -82,7 +82,7 @@ change the version in `Kind::current`, describe the change here and in
 | Project 1 | 0.1.0 | The first: `cards`, `layout`, `cut_lines`. |
 | Project 1 | 0.2.0 | Added `two_sided_faces`, `proxy_mark`, `progress`, `source` and each card's `playtest`. |
 | Project 1 | 0.3.0, before it was released | Added `design` (`.mcdesign` files) and `texture`. |
-| Project 2 | 0.3.0 | Added `format_minor`, and `cut_material` for a card project. The step from 1: a textured-foil project from before there was a choice of foils named only how the foil went on (`laminate`, `stock` or `sticker`), and is given the foil it was (`holo-laminate`, `metallic-stock` or `gold-mirror`). Nothing else changes. |
+| Project 2 | 0.3.0 | Added `format_minor`, `cut_material` for a card project, and a design's `symmetry`. The step from 1: a textured-foil project from before there was a choice of foils named only how the foil went on (`laminate`, `stock` or `sticker`), and is given the foil it was (`holo-laminate`, `metallic-stock` or `gold-mirror`). Nothing else changes. |
 | Settings 1 | 0.1.0 on | `format` and `format_minor` written from 0.3.0. Fields are added with defaults, so every version reads every other's. |
 | Settings 1.1 | 0.3.0 | Added `stock`, and each paper's `stock`; the cut settings' `kiss`, and each material's `kiss` and `folds`. |
 | Collection 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0. |
@@ -227,6 +227,7 @@ measured from the top-left corner of the mat, x across and y down.
 | `by_colour` | true/false | false, *left out when* false | Cut on a mat for each colour. |
 | `layer_marks` | `{"on", "shape", "size", "distance"}` | false, `"square"`, 6.35, 6.35, *left out when* that | Marks cut on every colour's mat to line layers up: `square` or `cross`, `size` across, `distance` out from the design. |
 | `guides` | `{"lines", "hidden", "locked"}` | none, *left out when* none | Guides dragged out of the rulers: `lines` is a list of `{"x": mm}` (a line down the canvas) and `{"y": mm}` (across it); `hidden` and `locked` are *left out when* false. |
+| `symmetry` | `{"on", "count", "mirror", "centre", "join"}` | false, 6, true, none, `"group"`, *left out when* that | Mirror symmetry: drawing repeats round a centre when `on`, `count` round it (2 to 24), each with a twin mirrored across its sector's line when `mirror`; `centre` is `[x, y]`, or the middle of the material when it's left out; the copies are grouped (`group`) or welded into one outline (`weld`). Only the canvas reads it. |
 
 ### Shapes
 

@@ -156,6 +156,7 @@ const SHORTCUTS: &[(&str, &[Line])] = &[
             C("design.select_tool", ""),
             C("design.pen", "Pen tool"),
             C("design.freehand", "Freehand tool"),
+            C("design.symmetry", "Symmetry on or off: what you draw repeats round a centre"),
             C("design.add_square", ""),
             C("design.add_circle", ""),
             C("design.add_triangle", ""),

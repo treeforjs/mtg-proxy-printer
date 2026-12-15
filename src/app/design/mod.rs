@@ -22,6 +22,7 @@ mod picture;
 mod repeat;
 mod scan;
 mod separation;
+mod symmetry;
 mod templates;
 mod textpath;
 
@@ -100,6 +101,8 @@ pub struct View {
     pub points: Option<points::Editing>,
     /// The tool a drag on the canvas is for, and what it's drawing.
     pub drawing: draw::Drawing,
+    /// The symmetry's centre while it's being dragged, where it is.
+    symmetry_centre: Option<Point>,
 }
 
 impl View {
@@ -287,6 +290,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         doc.view.drag = None;
         doc.view.preview = None;
         doc.view.ruler_guide = None;
+        doc.view.symmetry_centre = None;
         if doc.design().is_some_and(crate::design::mats::split) {
             mats::show(ui, doc, t);
             return commands;
@@ -299,7 +303,8 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     let area = Rect::from_min_max(pos2(rail.right(), full.top()), full.max);
     let draw = Rect::from_min_max(area.min + vec2(RULER, RULER), area.max);
     if !cut_step {
-        tool_rail(ui, rail, t, doc.view.drawing.tool, &mut commands);
+        let symmetry = doc.design().is_some_and(|d| d.symmetry.on);
+        tool_rail(ui, rail, t, doc.view.drawing.tool, symmetry, &mut commands);
     }
 
     let Some(design) = doc.project.design.clone() else { return commands };
@@ -335,6 +340,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         guides::rulers(ui, doc, area, draw, m);
         pointer(ui, doc, &design, &resp, m, slop);
         guides::follow(ui, doc, &design, draw, m);
+        symmetry::follow(ui, doc, &design, m);
         draw::keys(ui, doc);
         points::keys(ui, doc, &design);
         keys(ui, doc, &design);
@@ -374,6 +380,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         return commands;
     }
     guides::paint(ui, &painter, doc, &design, resp.hover_pos(), m, t);
+    symmetry::paint(ui, &painter, doc, &design, resp.hover_pos(), m, t);
     overlay(ui, &painter, doc, &shown, &resp, m, t);
     picture::trace_preview(&painter, doc, &shown, m);
     separation::preview(&painter, doc, &shown, m);
@@ -416,7 +423,8 @@ pub(super) fn keys_here(ui: &Ui, doc: &Doc) -> bool {
 fn describe(design: &Design, selection: &[u64]) -> String {
     let shown = design.shapes.iter().filter(|s| !s.hidden).count();
     let names: Vec<String> = selection.iter().filter_map(|id| design.get(*id)).map(|s| s.name.clone()).collect();
-    let on = format!("The {}, with {}.", crate::design::mats::word(design), crate::app::plural(shown, "shape"));
+    let symmetry = symmetry::describe(design);
+    let on = format!("The {}, with {}.{symmetry}", crate::design::mats::word(design), crate::app::plural(shown, "shape"));
     if names.is_empty() { format!("{on} Nothing is selected.") } else { format!("{on} Selected: {}.", crate::app::and_list(&names)) }
 }
 
@@ -513,7 +521,7 @@ fn pointer(ui: &Ui, doc: &mut Doc, design: &Design, resp: &egui::Response, m: Ma
     if draw::pointer(ui, doc, design, resp, m) || points::pointer(ui, doc, design, resp, m, slop) {
         return;
     }
-    if guides::pointer(ui, doc, design, resp, m, slop) {
+    if symmetry::pointer(ui, doc, design, resp, m) || guides::pointer(ui, doc, design, resp, m, slop) {
         return;
     }
     let (shift, alt, origin) = ui.input(|i| (i.modifiers.shift || i.modifiers.command, i.modifiers.alt, i.pointer.press_origin()));
@@ -1074,7 +1082,7 @@ fn rulers(ui: &Ui, area: Rect, draw: Rect, m: Mapping, design: &Design, t: &Toke
 }
 
 /// The rail of tools and things to add, down the left of the canvas.
-fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, tool: draw::Tool, commands: &mut Commands) {
+fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, tool: draw::Tool, symmetry: bool, commands: &mut Commands) {
     ui.painter().rect_filled(rail, 0.0, t.surface);
     ui.painter().vline(rail.right() - 0.5, rail.y_range(), Stroke::new(1.0, t.divider));
     // Scrolled when the window is short or the text large, with room round each button for
@@ -1082,18 +1090,18 @@ fn tool_rail(ui: &mut Ui, rail: Rect, t: &Tokens, tool: draw::Tool, commands: &m
     ui.scope_builder(UiBuilder::new().max_rect(rail.shrink2(vec2(1.0, 1.0))), |ui| {
         let bar = egui::scroll_area::ScrollBarVisibility::AlwaysHidden;
         egui::ScrollArea::vertical().id_salt("rail").scroll_bar_visibility(bar).auto_shrink([false, false]).show(ui, |ui| {
-            rail_contents(ui, t, tool, commands);
+            rail_contents(ui, t, tool, symmetry, commands);
             crate::app::keyboard::follow_focus(ui);
         });
     });
 }
 
 /// The rail's buttons, from the top.
-fn rail_contents(ui: &mut Ui, t: &Tokens, tool: draw::Tool, commands: &mut Commands) {
+fn rail_contents(ui: &mut Ui, t: &Tokens, tool: draw::Tool, symmetry: bool, commands: &mut Commands) {
     ui.add_space(space::SM - 1.0);
     ui.vertical_centered(|ui| {
         ui.spacing_mut().item_spacing.y = space::XS;
-        draw::rail_buttons(ui, tool, commands);
+        draw::rail_buttons(ui, tool, symmetry, commands);
         ui.add_space(space::MD);
         let tools = [
             (Basic::Square, "square"),

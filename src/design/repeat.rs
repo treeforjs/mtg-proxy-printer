@@ -170,16 +170,24 @@ impl Design {
             return Vec::new();
         }
         let mut all = ids.clone();
+        all.extend(self.place_copies(&ids, &places));
+        self.group(&all);
+        all
+    }
+
+    /// A copy of the shapes at each place, the copies of each group a group of their own.
+    /// Returns the copies' ids, place by place.
+    pub fn place_copies(&mut self, ids: &[u64], places: &[Place]) -> Vec<u64> {
+        let mut out = Vec::new();
         for p in places {
-            let copies = self.duplicate(&ids, 0.0);
+            let copies = self.duplicate(ids, 0.0);
             if p.turn != 0.0 {
                 self.rotate_about(&copies, p.about, p.turn);
             }
             self.move_by(&copies, p.by.0, p.by.1);
-            all.extend(copies);
+            out.extend(copies);
         }
-        self.group(&all);
-        all
+        out
     }
 }
 

@@ -347,8 +347,8 @@ pub(super) fn overlay(ui: &Ui, painter: &egui::Painter, doc: &Doc, m: Mapping, t
     );
 }
 
-/// The tools at the top of the rail, the one in use lit.
-pub(super) fn rail_buttons(ui: &mut Ui, tool: Tool, commands: &mut Commands) {
+/// The tools at the top of the rail, the one in use lit, and symmetry, lit while it's on.
+pub(super) fn rail_buttons(ui: &mut Ui, tool: Tool, symmetry: bool, commands: &mut Commands) {
     let tools = [
         (Tool::Select, "mouse-pointer-2", "Select: click a shape to select it, drag to move it", "design.select_tool"),
         (Tool::Pen, "pen-tool", "Pen: click for corners, drag for curves", "design.pen"),
@@ -358,6 +358,9 @@ pub(super) fn rail_buttons(ui: &mut Ui, tool: Tool, commands: &mut Commands) {
         if super::rail_button(ui, icon, tip, command, t == tool) {
             commands.push(command.into());
         }
+    }
+    if super::rail_button(ui, "snowflake", "Symmetry: what you draw repeats round a centre", "design.symmetry", symmetry) {
+        commands.push("design.symmetry".into());
     }
 }
 

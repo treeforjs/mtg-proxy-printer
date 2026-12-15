@@ -100,6 +100,9 @@ impl App {
         if let Some(on) = self.list_command_enabled(id) {
             return Some(on);
         }
+        if let Some(on) = self.symmetry_command_enabled(id) {
+            return Some(on);
+        }
         let doc = self.doc().filter(|d| d.project.is_design());
         let design = doc.and_then(Doc::design);
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
@@ -244,7 +247,7 @@ impl App {
         if self.run_repeat(ctx, id) || self.run_export(ctx, id) {
             return true;
         }
-        if self.run_text_path(ctx, id) || self.run_guides(ctx, id) || self.run_list(ctx, id) {
+        if self.run_text_path(ctx, id) || self.run_guides(ctx, id) || self.run_list(ctx, id) || self.run_symmetry(ctx, id) {
             return true;
         }
         let Some(d) = self.doc_mut() else { return false };
@@ -498,6 +501,7 @@ impl App {
             arrange_section(ui, &design, &sel, t, &mut self.pending);
             super::ops::rhinestone_section(ui, doc, &design, &sel, now, t);
         }
+        super::symmetry::section(ui, doc, &design, now, t, &mut self.pending);
         super::templates::section(ui, doc, &design, now, t, &mut self.pending);
         if !design.shapes.is_empty() {
             super::layout::nest_section(ui, doc, &design, revision, nesting, now, t, &mut self.pending);

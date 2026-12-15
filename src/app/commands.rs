@@ -203,6 +203,13 @@ pub const COMMANDS: &[Command] = &[
         Key::P,
     ),
     key(kw(cmd("design.freehand", "Freehand", "Design › Tools", Some("signature")), "draw sketch pencil hand doodle stroke scribble line"), Key::F),
+    key(
+        kw(
+            cmd("design.symmetry", "Symmetry on or off", "Design › Tools", Some("snowflake")),
+            "mirror kaleidoscope mandala snowflake radial rotational repeat centre center draw",
+        ),
+        Key::S,
+    ),
     kw(cmd("design.weld", "Weld", "Design › Combine", Some("merge")), "join fuse union merge outline overlap cricut silhouette"),
     kw(cmd("design.unite", "Unite", "Design › Combine", Some("blend")), "join union merge combine"),
     kw(cmd("design.subtract", "Subtract", "Design › Combine", Some("copy-minus")), "cut out punch knock minus difference remove"),
@@ -215,6 +222,10 @@ pub const COMMANDS: &[Command] = &[
     kw(
         cmd("design.seam_allowance", "Seam allowance", "Design", Some("scissors")),
         "sewing pattern piece fabric seam allowance notch notches grain line mirrored cut 2 dressmaking quilting",
+    ),
+    kw(
+        cmd("design.symmetric_copies", "Make symmetric copies of the selection", "Design", Some("snowflake")),
+        "symmetry mirror kaleidoscope mandala snowflake radial rotate round centre center copies",
     ),
     kw(
         cmd("design.repeat", "Repeat the selection…", "Design", Some("grid-3x3")),
@@ -477,6 +488,7 @@ pub const ICONS_USED: &[&str] = &[
     "mouse-pointer-2",
     "pen-tool",
     "signature",
+    "snowflake",
     "route",
     "eraser",
     "list",

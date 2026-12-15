@@ -53,7 +53,7 @@ Ticked off as each one is done:
 - [x] A photo drawn with the pen: hatching, stippling or one continuous line
 - [x] A spin-down life counter: a printed dial on two discs joined with a brad
 - [ ] Gift boxes: pillow, gable and hinged-lid boxes
-- [ ] Mirror symmetry: draw once and it repeats round a centre, for mandalas and
+- [x] Mirror symmetry: draw once and it repeats round a centre, for mandalas and
       snowflakes
 
 ### Tools and line types

@@ -1316,6 +1316,22 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   wreath or a border. The copies show in pink on the mat while the section is open;
   **Make the copies** adds them as shapes, grouped with the selection, in one step
   to undo. Several shapes, or a group, repeat as one.
+- **Symmetry**, for mandalas and snowflakes: the snowflake on the rail (or S) turns
+  it on and off, and the **Symmetry** section of the inspector sets it. Set how many
+  copies go round the centre, from 2 to 24, and whether each is mirrored too, as in a
+  kaleidoscope: 6 mirrored makes a snowflake. While it's on, faint lines out from the
+  centre show the sectors, and the centre is a small blue circle. It starts in the
+  middle of the material, or of the selection when something's selected as you turn
+  symmetry on; drag it with the select tool (it snaps as shapes do), type where it
+  goes, or put it back with **Middle of: Material** or **Selection**. **Make
+  symmetric copies of the selection** (in the section, or the
+  command palette) copies shapes already drawn round the centre: turned into each
+  sector, and, mirrored, each with a twin reflected across its sector's line. A copy
+  that would lie on another isn't made, so a heart straight above the centre isn't
+  cut twice. The copies are grouped with the selection, or, with **Copies:
+  Welded**, welded with it into one outline with no cuts where they overlap, as a
+  snowflake is cut (lines have no inside, so they're grouped). Either way it's one
+  step to undo. Symmetry and its centre are saved with the design.
 - **Export the design** to use it in another program, with the export button on the
   rail (or **Export the design…** in the command palette). Choose the whole design
   or only the selection, and the kind of file, or type the file's name with the
@@ -1614,8 +1630,8 @@ button on Home) lists every key, as the table below does.
   Page Up and Page Down go to the previous and next sheet.
 - With a design's mat focused, the arrow keys nudge the selection (further with
   Shift) and Escape lets it go. While a design is showing, V, P and F choose the
-  select, pen and freehand tools; 1 to 6 add a square, circle, triangle, star, heart
-  and line, and T adds text. Ctrl+I imports a drawing or picture, and Ctrl+Shift+E
+  select, pen and freehand tools, and S turns symmetry on or off; 1 to 6 add a
+  square, circle, triangle, star, heart and line, and T adds text. Ctrl+I imports a drawing or picture, and Ctrl+Shift+E
   exports the design.
 
 **Text size.** Ctrl+Alt+Plus and Ctrl+Alt+Minus make the text, and everything with
@@ -1681,6 +1697,7 @@ by at least 3 to 1, as WCAG AA asks.
 | `V` | Select tool |
 | `P` | Pen tool |
 | `F` | Freehand tool |
+| `S` | Symmetry on or off: what you draw repeats round a centre |
 | `1`, `2`, `3`, `4`, `5`, `6` | Add a square, circle, triangle, star, heart or line |
 | `T` | Add text |
 | `Ctrl+I` | Import a drawing or picture |

@@ -16,7 +16,7 @@ use crate::design::Design;
 use crate::design::guides::RulerGuide;
 
 /// The guides' colour: a clear blue, apart from the shapes' colours and snapping's pink.
-const COLOUR: Color32 = Color32::from_rgb(0x00, 0x96, 0xE0);
+pub(super) const COLOUR: Color32 = Color32::from_rgb(0x00, 0x96, 0xE0);
 /// How near, on screen, the pointer has to be to a guide to drag it.
 const GRAB_PX: f32 = 4.0;
 

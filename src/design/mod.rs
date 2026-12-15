@@ -48,6 +48,7 @@ pub mod sewing;
 pub mod shadow;
 pub mod stencil;
 pub mod sticker;
+pub mod symmetry;
 pub mod template;
 pub mod text;
 pub mod tile;
@@ -642,6 +643,9 @@ pub struct Design {
     /// Lines dragged out of the rulers for shapes to snap to: never cut, printed or exported.
     #[serde(skip_serializing_if = "guides::Guides::is_default")]
     pub guides: guides::Guides,
+    /// Drawing repeats round a centre, for mandalas and snowflakes (see [`symmetry`]).
+    #[serde(skip_serializing_if = "symmetry::Symmetry::is_default")]
+    pub symmetry: symmetry::Symmetry,
 }
 
 impl Default for Design {
@@ -666,6 +670,7 @@ impl Default for Design {
             by_colour: false,
             layer_marks: layering::Marks::default(),
             guides: guides::Guides::default(),
+            symmetry: symmetry::Symmetry::default(),
         }
     }
 }
@@ -973,7 +978,12 @@ impl Design {
     /// Mirror the shapes across (left for right) or down (top for bottom), in place.
     pub fn flip(&mut self, ids: &[u64], across: bool) {
         let Some(b) = self.bounds(ids) else { return };
-        let (cx, cy) = b.center();
+        self.flip_about(ids, b.center(), across);
+    }
+
+    /// Mirror the shapes across (left for right) or down (top for bottom) about `centre`:
+    /// across a line down through it, or a line across through it.
+    pub fn flip_about(&mut self, ids: &[u64], (cx, cy): Point, across: bool) {
         for s in self.shapes.iter_mut().filter(|s| ids.contains(&s.id)) {
             if across {
                 s.x = 2.0 * cx - s.x;
