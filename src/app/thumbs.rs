@@ -1,7 +1,7 @@
 //! Card thumbnails, decoded on worker threads and uploaded as textures. Search previews are
 //! downloaded into the cache first, on the same workers.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -15,7 +15,12 @@ fn workers() -> usize {
 }
 /// Search previews show smaller; decoding them smaller keeps long searches light.
 const PREVIEW_HEIGHT: u32 = 420;
-/// Previews kept as textures; older ones reload from the disk cache when scrolled back to.
+/// Card thumbnails kept as textures, about 0.9 MB each. Those drawn least recently go first
+/// and load again when they're next drawn. A screenful of rows is at most about 80 (a 4K
+/// screen stood on end) and a sheet a dozen cards, so this keeps the last few screens
+/// scrolled through, and ones on screen are never let go however many there are.
+const MAX_THUMBS: usize = 240;
+/// Previews kept as textures, likewise; they reload from the disk cache.
 const MAX_PREVIEWS: usize = 240;
 
 pub enum Thumb {
@@ -44,11 +49,20 @@ fn load(req: &Request, http: &mut Option<crate::scryfall::UreqHttp>) -> Result<e
     Ok(egui::ColorImage::from_rgba_unmultiplied([t.width() as usize, t.height() as usize], t.as_raw()))
 }
 
+struct Entry {
+    thumb: Thumb,
+    /// The frame it was last drawn in.
+    drawn: u64,
+    /// A search preview rather than a card's own image: kept to a number of their own.
+    preview: bool,
+}
+
 pub struct Thumbs {
-    map: HashMap<PathBuf, Thumb>,
+    map: HashMap<PathBuf, Entry>,
+    /// Counts frames, from [`Thumbs::poll`].
+    frame: u64,
     /// Images' sizes in pixels, read from their headers, for the low-resolution warning.
     sizes: HashMap<PathBuf, Option<(u32, u32)>>,
-    previews: VecDeque<PathBuf>,
     tx: Option<Sender<Request>>,
     rx: Receiver<Decoded>,
 }
@@ -77,11 +91,13 @@ impl Thumbs {
                 })
                 .is_ok();
         }
-        Self { map: HashMap::new(), sizes: HashMap::new(), previews: VecDeque::new(), tx: ok.then_some(req_tx), rx: done_rx }
+        Self { map: HashMap::new(), frame: 0, sizes: HashMap::new(), tx: ok.then_some(req_tx), rx: done_rx }
     }
 
-    /// Turn finished decodes into textures. Call once per frame.
+    /// Turn finished decodes into textures, and let go of those not drawn for a while. Call
+    /// once per frame, before drawing.
     pub fn poll(&mut self, ctx: &egui::Context) {
+        self.frame += 1;
         while let Ok((path, result)) = self.rx.try_recv() {
             let thumb = match result {
                 Ok(img) => {
@@ -91,10 +107,30 @@ impl Thumbs {
                 }
                 Err(_) => Thumb::Failed,
             };
-            // Only if still wanted: forgotten or evicted while loading means drop it.
-            if let Some(slot) = self.map.get_mut(&path) {
-                *slot = thumb;
+            // Only if still wanted: forgotten or let go while loading means drop it.
+            if let Some(e) = self.map.get_mut(&path)
+                && matches!(e.thumb, Thumb::Loading)
+            {
+                e.thumb = thumb;
             }
+        }
+        self.let_go(false, MAX_THUMBS);
+        self.let_go(true, MAX_PREVIEWS);
+    }
+
+    /// Keep at most `max` thumbnails of a kind, letting go of those drawn least recently but
+    /// never of one drawn in the last frame: it's on screen.
+    fn let_go(&mut self, preview: bool, max: usize) {
+        let kept = self.map.values().filter(|e| e.preview == preview).count();
+        if kept <= max {
+            return;
+        }
+        let mut old: Vec<(u64, &PathBuf)> =
+            self.map.iter().filter(|(_, e)| e.preview == preview && e.drawn + 1 < self.frame).map(|(p, e)| (e.drawn, p)).collect();
+        old.sort_unstable();
+        let gone: Vec<PathBuf> = old.into_iter().take(kept - max).map(|(_, p)| p.clone()).collect();
+        for path in gone {
+            self.map.remove(&path);
         }
     }
 
@@ -111,21 +147,19 @@ impl Thumbs {
     fn request(&mut self, path: &Path, url: Option<&str>) -> &Thumb {
         if !self.map.contains_key(path) {
             let req = Request { path: path.to_path_buf(), url: url.map(str::to_owned) };
-            let state = match &self.tx {
+            let thumb = match &self.tx {
                 Some(tx) if tx.send(req).is_ok() => Thumb::Loading,
                 _ => Thumb::Failed,
             };
-            self.map.insert(path.to_path_buf(), state);
-            if url.is_some() {
-                self.previews.push_back(path.to_path_buf());
-                while self.previews.len() > MAX_PREVIEWS {
-                    if let Some(old) = self.previews.pop_front() {
-                        self.map.remove(&old);
-                    }
-                }
-            }
+            self.map.insert(path.to_path_buf(), Entry { thumb, drawn: self.frame, preview: url.is_some() });
         }
-        self.map.get(path).unwrap_or(&Thumb::Failed)
+        match self.map.get_mut(path) {
+            Some(e) => {
+                e.drawn = self.frame;
+                &e.thumb
+            }
+            None => &Thumb::Failed,
+        }
     }
 
     /// An image's size in pixels, read from its header the first time.
@@ -140,7 +174,13 @@ impl Thumbs {
     /// How many thumbnails are still loading.
     #[cfg(test)]
     pub fn loading(&self) -> usize {
-        self.map.values().filter(|t| matches!(t, Thumb::Loading)).count()
+        self.map.values().filter(|e| matches!(e.thumb, Thumb::Loading)).count()
+    }
+
+    /// How many thumbnails are kept as textures.
+    #[cfg(test)]
+    pub fn textures(&self) -> usize {
+        self.map.values().filter(|e| matches!(e.thumb, Thumb::Ready { .. })).count()
     }
 
     /// Forget a thumbnail so it reloads (after the file changed).
@@ -153,6 +193,113 @@ impl Thumbs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    /// `n` small images in a folder of their own, quick to load.
+    fn small_images(name: &str, n: usize) -> (PathBuf, Vec<PathBuf>) {
+        let dir = std::env::temp_dir().join(format!("mtgpp-thumbs-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let paths = (0..n)
+            .map(|i| {
+                let path = dir.join(format!("{i}.png"));
+                image::RgbaImage::from_pixel(4, 6, image::Rgba([(i % 256) as u8, (i / 256) as u8, 90, 255])).save(&path).unwrap();
+                path
+            })
+            .collect();
+        (dir, paths)
+    }
+
+    /// Frames, each drawing the thumbnails of `shown`, until none of them is loading.
+    fn draw_until_loaded(thumbs: &mut Thumbs, ctx: &egui::Context, shown: &[PathBuf]) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            thumbs.poll(ctx);
+            let loading = shown.iter().filter(|p| matches!(thumbs.get(p), Thumb::Loading)).count();
+            if loading == 0 {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{loading} still loading");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// The texture a thumbnail is kept as, without counting as drawing it.
+    fn texture(thumbs: &Thumbs, path: &Path) -> Option<egui::TextureId> {
+        match thumbs.map.get(path).map(|e| &e.thumb) {
+            Some(Thumb::Ready { texture, .. }) => Some(texture.id()),
+            _ => None,
+        }
+    }
+
+    /// Thumbnail textures egui still holds.
+    fn live_textures(ctx: &egui::Context) -> usize {
+        ctx.tex_manager().read().allocated().filter(|(_, m)| m.name.starts_with("thumb:")).count()
+    }
+
+    #[test]
+    fn thumbnails_scrolled_past_are_let_go_and_load_again() {
+        let (dir, paths) = small_images("scrolled", MAX_THUMBS + 100);
+        let ctx = egui::Context::default();
+        let mut thumbs = Thumbs::new(&ctx);
+        // Scrolled through 20 rows at a time, each screenful loaded before the next.
+        let screens: Vec<&[PathBuf]> = paths.chunks(20).collect();
+        for screen in &screens {
+            draw_until_loaded(&mut thumbs, &ctx, screen);
+            assert!(thumbs.textures() <= MAX_THUMBS, "{} kept", thumbs.textures());
+            assert_eq!(live_textures(&ctx), thumbs.textures(), "those let go are freed");
+        }
+        thumbs.poll(&ctx);
+        assert_eq!(thumbs.textures(), MAX_THUMBS);
+        // The ones drawn last are kept, the same textures as before; the first ones are gone.
+        let kept = &paths[paths.len() - MAX_THUMBS..];
+        let ids: Vec<_> = kept.iter().map(|p| texture(&thumbs, p)).collect();
+        assert!(ids.iter().all(Option::is_some));
+        assert!(paths[..paths.len() - MAX_THUMBS].iter().all(|p| texture(&thumbs, p).is_none()));
+        // Scrolled back a little: there at once, nothing loads again.
+        let back = &paths[paths.len() - 60..paths.len() - 40];
+        thumbs.poll(&ctx);
+        assert!(back.iter().all(|p| matches!(thumbs.get(p), Thumb::Ready { .. })));
+        assert_eq!(kept.iter().map(|p| texture(&thumbs, p)).collect::<Vec<_>>(), ids);
+        // Scrolled back to the top: those load again, and the cap still holds.
+        let top = screens[0];
+        thumbs.poll(&ctx);
+        assert!(top.iter().all(|p| matches!(thumbs.get(p), Thumb::Loading)));
+        draw_until_loaded(&mut thumbs, &ctx, top);
+        assert!(top.iter().all(|p| texture(&thumbs, p).is_some()));
+        thumbs.poll(&ctx);
+        assert_eq!(thumbs.textures(), MAX_THUMBS);
+        assert!(back.iter().all(|p| texture(&thumbs, p).is_some()), "drawn more recently than the ones let go");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn thumbnails_on_screen_are_kept_however_many() {
+        let (dir, paths) = small_images("on-screen", MAX_THUMBS + 30);
+        let ctx = egui::Context::default();
+        let mut thumbs = Thumbs::new(&ctx);
+        // More rows on screen than the cap, as with very small text on a tall screen.
+        draw_until_loaded(&mut thumbs, &ctx, &paths);
+        let ids: Vec<_> = paths.iter().map(|p| texture(&thumbs, p)).collect();
+        assert!(ids.iter().all(Option::is_some));
+        for _ in 0..5 {
+            thumbs.poll(&ctx);
+            for p in &paths {
+                thumbs.get(p);
+            }
+        }
+        assert_eq!(paths.iter().map(|p| texture(&thumbs, p)).collect::<Vec<_>>(), ids, "none let go, none loaded again");
+        // Once fewer are on screen, the rest go.
+        thumbs.poll(&ctx);
+        for p in &paths[30..] {
+            thumbs.get(p);
+        }
+        thumbs.poll(&ctx);
+        assert_eq!(thumbs.textures(), MAX_THUMBS);
+        assert!(paths[..30].iter().all(|p| texture(&thumbs, p).is_none()));
+        assert!(paths[30..].iter().all(|p| texture(&thumbs, p).is_some()));
+        assert_eq!(live_textures(&ctx), MAX_THUMBS);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn many_thumbnails_load_at_once_and_sizes_are_read_once() {

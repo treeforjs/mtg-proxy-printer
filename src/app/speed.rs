@@ -243,6 +243,34 @@ fn wheel(at: Pos2, down: f32) -> Vec<egui::Event> {
     ]
 }
 
+/// The thumbnails kept as textures (drawing memory), and their size in MB.
+fn thumb_textures(ctx: &egui::Context) -> (usize, f64) {
+    let textures = ctx.tex_manager();
+    let textures = textures.read();
+    let (n, bytes) = textures
+        .allocated()
+        .filter(|(_, m)| m.name.starts_with("thumb:"))
+        .fold((0, 0), |(n, bytes), (_, m)| (n + 1, bytes + m.size[0] * m.size[1] * m.bytes_per_pixel));
+    (n, bytes as f64 / 1e6)
+}
+
+/// The Cards list scrolled from top to bottom a screenful at a time, each screenful's
+/// thumbnails loaded before the next, as someone looking through it would.
+fn scroll_through(ctx: &egui::Context, app: &mut App, time: &mut f64, list: Pos2) -> (Duration, usize) {
+    let last = app.doc().and_then(|d| d.project.cards.last()).map(|c| format!("thumb:{}", c.image.display())).unwrap_or_default();
+    let at_end = |ctx: &egui::Context| ctx.tex_manager().read().allocated().any(|(_, m)| m.name == last);
+    let start = Instant::now();
+    let mut screens = 0;
+    while !at_end(ctx) && screens < 1000 {
+        frame(ctx, app, time, wheel(list, 600.0));
+        // Long enough for the scroll to finish.
+        frames(ctx, app, time, 20, |_| Vec::new());
+        until_thumbs_load(ctx, app, time, 60.0);
+        screens += 1;
+    }
+    (start.elapsed(), screens)
+}
+
 fn press(pos: Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }
 }
@@ -327,6 +355,17 @@ fn cards_project(name: &str, project: &Project, dir: &Path, prepared: &Path) {
         time(&format!("PDF of sheets 1 to {}, preparing the images", sheets.end), 1, || project.sheets_pdf("Speed", &opts, |_, _| {}).unwrap());
     time(&format!("PDF of sheets 1 to {}, images prepared before", sheets.end), 3, || project.sheets_pdf("Speed", &opts, |_, _| {}).unwrap());
     println!("{:<58} {:>10.1} MB", "  its size", bytes.len() as f64 / 1e6);
+
+    // Thumbnails kept in drawing memory once the whole list has been looked through.
+    let (took, screens) = scroll_through(&ctx, &mut app, &mut t, list);
+    println!("{:<58} {:>10.2} ms   ({screens} screens)", "the list scrolled through, a screen at a time", took.as_secs_f64() * 1000.0);
+    let (n, mb) = thumb_textures(&ctx);
+    println!("{:<58} {:>10} ({mb:.0} MB)", "  thumbnails kept as textures", n);
+    // Straight back to the top, where the thumbnails may have been let go of.
+    frame(&ctx, &mut app, &mut t, wheel(list, -1.0e5));
+    frames(&ctx, &mut app, &mut t, 20, |_| Vec::new());
+    let (took, n) = until_thumbs_load(&ctx, &mut app, &mut t, 60.0);
+    println!("{:<58} {:>10.2} ms   ({n} frames)", "  back at the top, thumbnails loaded", took.as_secs_f64() * 1000.0);
 }
 
 fn design_project(dir: &Path) {

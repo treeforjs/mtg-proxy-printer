@@ -2029,7 +2029,8 @@ still builds with the oldest Rust it supports (`rust-version` in `Cargo.toml`).
 
 To see how long the app takes with a big cube (540 cards), a collection (1,000 cards) and a
 design of 2,000 shapes, run the speed check. It times opening and saving them, drawing each
-view, moving shapes, the PDF, the cuts and undo, and prints a table. It makes up its own card
+view, moving shapes, the PDF, the cuts and undo, counts the card thumbnails kept in memory
+once the list has been scrolled through, and prints a table. It makes up its own card
 images, the size of Scryfall's, without the network, and keeps them in `MTGPP_SPEED_DIR` for
 the next run. Point `XDG_CACHE_HOME` somewhere of its own too, so it leaves your image cache
 alone, and `XDG_CONFIG_HOME` at an empty folder, so it times the app as it starts out rather

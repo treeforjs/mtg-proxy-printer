@@ -495,6 +495,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   than two, and the Cards panel does less on each frame. Scrolled through a 540-card
   cube, its thumbnails are all there in 0.15 s rather than 0.27, and a frame takes 0.4 ms
   rather than 0.8.
+- **A big collection** no longer fills the graphics memory: the Cards panel keeps the
+  thumbnails of the 240 cards drawn last, and one scrolled past long ago loads again once
+  it's back on screen. Scrolled through from end to end, a collection of 1,000 cards keeps
+  240 thumbnails (216 MB) rather than all 1,000 (900 MB). Search previews are let go of the
+  same way, those drawn least recently first rather than those found first.
 
 ### Cards
 
