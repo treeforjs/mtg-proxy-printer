@@ -1111,6 +1111,17 @@ cutter finds the marks first, then cuts every outline where it printed, with the
 calibration the cards use. Shapes that don't print are cut too, so a printed sticker
 can have a plain cut line beside it.
 
+**Bleed.** Each printed shape prints a little past the line it's cut along, so a cut
+a little off leaves no white edge, as with the cards. It's 1 mm unless you change it
+under **Bleed** in the Print step (0 for none, 3 mm at most), and the Print step shows
+it. A colour or a pattern carries on past the outline; a picture or a flattened piece
+has its edge carried out. Printed text isn't cut round, so it has none. Where two
+pieces are closer than twice the bleed, each takes the half of the gap nearer it, so
+neither prints on the other. On a sticker sheet the cut goes round each sticker's
+border, so the border prints past it instead (a white border prints nothing on white
+paper). The bleed never prints outside the registration marks or in the space round
+them, and the cuts don't move.
+
 **Flatten** (in the inspector, under Print) makes the selected shapes one piece, for
 a picture built from several shapes, text on a badge, or a line drawn across a shape:
 they print as they are, and the cutter cuts only the outline round them all (and any

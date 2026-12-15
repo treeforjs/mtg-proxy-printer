@@ -216,6 +216,14 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   space they need shaded; the material has to be Letter, A4 or Legal. Print it, or
   save it as a PDF, then the cut finds the marks first. On the command line:
   `pdf DESIGN.mcdesign OUT.pdf`, `print DESIGN.mcdesign`, then `cut DESIGN.mcdesign`.
+- **Bleed for printed designs**: each printed shape prints a little past the line
+  it's cut along, 1 mm unless you change it under **Bleed** in the Print step, so a
+  cut a little off leaves no white edge. A colour or a pattern carries on past the
+  outline, and a picture or a flattened piece has its edge carried out, as card
+  images do; printed text has none. Where two pieces are closer than twice the bleed,
+  each takes the half of the gap nearer it and neither prints on the other. On a
+  sticker sheet it's the border that prints past its kiss cut. The bleed stays inside
+  the registration marks, and the cuts stay where they are.
 - **Flatten** shapes into one printed piece: they print as they are, and only the
   outline round them all is cut, holes right through included. **Unflatten** puts
   them back as they were, wherever the piece has been moved or turned to.

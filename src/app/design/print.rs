@@ -12,6 +12,7 @@ use super::super::commands::Mode;
 use super::super::doc::Doc;
 use super::super::jobs::{DialogPurpose, Msg};
 use super::{MAT, MAT_BORDER_MM, MAT_EDGE, MATERIAL, Mapping, RULER};
+use crate::design::bleed;
 use crate::design::flatten;
 use crate::design::mirror;
 use crate::design::pattern::{self, Pattern, SIZES, Style};
@@ -533,6 +534,7 @@ impl App {
         let mut run: Vec<&str> = Vec::new();
         let mut material: Option<(f64, f64)> = None;
         let mut mirrored = design.mirror_print;
+        let mut bleed = design.bleed;
         craft_ui::section(ui, "design_print", "The page", true, |ui| {
             match print::check(&design, &layout) {
                 Ok(page) => {
@@ -564,6 +566,12 @@ impl App {
             );
             if mirrored {
                 note(ui, "Printed mirrored across the page: it reads the right way round once it's pressed on.", t);
+            }
+            row(ui, "Bleed", t, |ui| ui.add(mm(&mut bleed, 0.0..=bleed::MAX_MM, 0.05))).on_hover_text(
+                "How far each printed shape prints past the line it's cut along, so a cut a little off leaves no white edge. The cut stays where it is.",
+            );
+            if sticker::active(&design).is_some_and(|st| st.border > 0.0) && bleed > 0.0 {
+                note(ui, "On a sticker sheet, each sticker's border prints past its kiss cut.", t);
             }
             ui.horizontal(|ui| {
                 ui.add_enabled_ui(!printing && print::prints(&design), |ui| {
@@ -654,6 +662,9 @@ impl App {
             }
             if mirrored != design.mirror_print {
                 d.edit_design("", now, |d| d.mirror_print = mirrored);
+            }
+            if bleed != design.bleed {
+                d.edit_design("design.bleed", now, |d| d.bleed = bleed);
             }
             if stickers != design.stickers {
                 d.edit_design("design.stickers", now, |d| d.stickers = stickers);

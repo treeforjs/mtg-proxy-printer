@@ -127,7 +127,8 @@ mod tests {
 
     #[test]
     fn sublimation_prints_mirrored_and_is_cut_where_it_printed() {
-        let mut d = letter();
+        // Without bleed, so the page is drawn as the shapes are, pixel for pixel.
+        let mut d = Design { bleed: 0.0, ..letter() };
         let id = wedge(&mut d, (40.0, 60.0), true);
         d.get_mut(id).unwrap().colour = [200, 0, 0];
         let layout = LayoutSettings::default();

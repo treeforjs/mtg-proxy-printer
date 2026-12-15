@@ -73,7 +73,7 @@ Ticked off as each one is done:
 - [x] Mirroring for iron-on and sublimation
 - [x] Kiss-cut sticker sheets
 - [x] Print then cut any design
-- [ ] Bleed for printed designs, so a cut a little off leaves no white edge
+- [x] Bleed for printed designs, so a cut a little off leaves no white edge
 - [ ] Printed designs over several pages, printed and cut in one go
 - [x] A mat preview, with designs split across mats by colour and pieces moved between
       mats

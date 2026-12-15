@@ -2,6 +2,7 @@
 //! A design is part of a project, so it saves, undoes and comes back after a crash the same
 //! way the cards do.
 
+pub mod bleed;
 pub mod boolean;
 pub mod codes;
 pub mod contour;
@@ -582,6 +583,10 @@ pub struct Design {
     /// pressed on face down. A design that prints is cut mirrored with it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mirror_print: bool,
+    /// How far printed shapes print past the line they're cut along, in millimetres (see
+    /// [`bleed`]).
+    #[serde(skip_serializing_if = "bleed::is_default")]
+    pub bleed: f64,
     /// Made into a sticker sheet: its printed shapes bordered and kiss-cut.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stickers: Option<sticker::Stickers>,
@@ -616,6 +621,7 @@ impl Default for Design {
             weeding: weed::Weeding::default(),
             mirror_cut: false,
             mirror_print: false,
+            bleed: bleed::DEFAULT_MM,
             stickers: None,
             cut_material: None,
             mats: Vec::new(),

@@ -9,7 +9,7 @@ use tiny_skia::{BlendMode, Paint, Pixmap, Transform};
 
 use super::geom::{self, Bounds, Point, Poly};
 use super::render::{self, Placement};
-use super::{Design, Kind, MM_PER_INCH, Shape, cut, mirror, sticker};
+use super::{Design, Kind, MM_PER_INCH, Shape, bleed, cut, mirror, sticker};
 use crate::cutpaths;
 use crate::cutter::Stage;
 use crate::cutter::gpgl::CutSettings;
@@ -169,13 +169,16 @@ pub fn check_cut(design: &Design, layout: &LayoutSettings) -> Result<(), String>
 }
 
 /// What prints of the design, `width` × `height` pixels placed by `at`, on a clear
-/// background: its printed shapes in drawing order. Nothing prints outside the marks or in
-/// the space kept clear round them.
+/// background: its printed shapes in drawing order, over their bleed. Nothing prints outside
+/// the marks or in the space kept clear round them.
 pub fn render(design: &Design, page: &Page, width: u32, height: u32, at: &Placement) -> Option<Pixmap> {
-    let mut pixmap = Pixmap::new(width.max(1), height.max(1))?;
     let m = at.matrix();
     // Mirrored, the whole picture turns over, patterns and pictures in it too.
     let through = if mirror::print_mirrored(design) { mirror::matrix(design).then(&m) } else { m };
+    let mut pixmap = match bleed::layer(design, &through, width.max(1), height.max(1), bleed::of(design) * at.scale) {
+        Some(under) => under,
+        None => Pixmap::new(width.max(1), height.max(1))?,
+    };
     // A sticker sheet's borders go under the stickers.
     if let Some(st) = sticker::active(design).filter(|st| st.border > 0.0) {
         let mut paint = Paint::default();
@@ -209,9 +212,10 @@ pub fn render(design: &Design, page: &Page, width: u32, height: u32, at: &Placem
 }
 
 /// The printed shapes as a picture for the page, at `dpi`, and the box it covers on the page
-/// (in millimetres, its corner on a whole pixel). None when nothing prints inside the marks.
+/// (in millimetres, its corner on a whole pixel), bleed and all. None when nothing prints
+/// inside the marks.
 pub fn image(design: &Design, page: &Page, dpi: f64) -> Option<(Pixmap, Bounds)> {
-    let grow = sticker::active(design).map_or(0.0, |st| st.border.max(0.0));
+    let grow = sticker::active(design).map_or(0.0, |st| st.border.max(0.0)) + bleed::of(design);
     let b = geom::union_all(printed(&mirror::as_printed(design)).filter_map(Shape::bounds))?.expand(grow);
     let a = page.area();
     let b = Bounds::new(b.x0.max(a.x0), b.y0.max(a.y0), b.x1.min(a.x1), b.y1.min(a.y1));
@@ -367,7 +371,7 @@ mod tests {
     #[test]
     fn the_print_image_is_at_print_resolution_where_the_shapes_are() {
         let layout = LayoutSettings::default();
-        let mut d = letter();
+        let mut d = Design { bleed: 0.0, ..letter() };
         add(&mut d, square(25.4), (50.0, 60.0), true);
         let p = page(&d, &layout).unwrap();
         let (px, place) = image(&d, &p, DPI).unwrap();
@@ -392,7 +396,7 @@ mod tests {
         assert!(text.contains("/MediaBox [0 0 612 792]"), "Letter portrait");
         assert_eq!(text.matches("/Subtype /Image").count(), 1);
         let (px, _) = image(&d, &page(&d, &layout).unwrap(), DPI).unwrap();
-        assert!((590..=592).contains(&px.width()), "50 mm at 300 dpi: {}", px.width());
+        assert!((613..=616).contains(&px.width()), "50 mm at 300 dpi, and 1 mm of bleed each side: {}", px.width());
         assert!(text.contains("/FlateDecode") && text.contains(&format!("/Width {}", px.width())));
         // The five filled rectangles of the marks: the square and two arms of each bracket.
         let marks = page(&d, &layout).unwrap().marks;
