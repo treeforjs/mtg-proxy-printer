@@ -133,10 +133,10 @@ What the app learns is kept here (the Flatpak keeps the same under
 
 | What | Set in | Saved in |
 | --- | --- | --- |
-| A material's blade, holder, depth, force, speed and passes | Cut › Material, Cut › Blade | `settings.json`, `materials` (only those changed from how they come, and your own) |
+| A material's blade, holder, depth, force, speed and passes; its kiss cut; how its folds are scored (the blade's force and depth, or the scoring stylus's force and speed) | Cut › Material, Cut › Blade, Cut › Kiss cut, a design's Cut step: Folds | `settings.json`, `materials` (only those changed from how they come, and your own: `kiss` and `folds` only when changed) |
 | The blade settings in use, blade offset, overcut, track enhancing, mat | Cut › Blade, Cut › Advanced | `settings.json`, `cut` |
 | The calibration | Cut › Calibration | `settings.json`, `cut.offset_x_mm`, `cut.offset_y_mm`, `cut.stretch` |
-| Folds, pen, scoring stylus, Heat Pen, Kraft, rotary and punch force and speed; what's in each holder | a design's Cut step: Folds, Pen, Tool holders | `settings.json`, `cut.tools` |
+| Pen, Heat Pen, Kraft, rotary and punch force and speed; what's in each holder; the folds and kiss cut in use | a design's Cut step: Pen, Tool holders, Folds; Cut › Kiss cut | `settings.json`, `cut.tools` and `cut.kiss` |
 | Each foil's stylus force, speed and passes | Cut › Textured foil | `settings.json`, `foil_stylus` (only foils changed from how they start); its holder in `stylus` |
 | Wait after reading the marks | Cut › Cutter | `settings.json`, `pause_after_marks` |
 | Each paper: paper type, Cut as, colour, measurement, lamp calibration, price | Print › Printer, Print › Colour | `settings.json`, `print.paper` (the one in the printer) and `print.papers` |
@@ -144,7 +144,8 @@ What the app learns is kept here (the Flatpak keeps the same under
 | The Home checklist's ticks | Home | `settings.json`, `setup` |
 | Bleed, gap and registration marks for cards; the printer margin | Print › Sheet, Print › Registration marks | the project (`.mtgproxy`) |
 | The texture's look, pattern, detail, area and margin | Cut › Textured foil | the project (`.mtgproxy`) |
-| Kiss cut, sticker border, bleed, material, weeding, layer marks of a design | a design's Print and Cut steps | the design (`.mcdesign`) |
+| Sticker border, bleed, material, weeding, layer marks of a design | a design's Print and Cut steps | the design (`.mcdesign`) |
+| A card project's own material, from **Cut as** under Textured foil | Cut › Textured foil, Cut › Material | the project (`.mtgproxy`), `cut_material` |
 | Scans made in the app | Measure… | `~/.local/share/magiccraft/scans/` |
 
 ### The test project and the trial design
@@ -197,10 +198,11 @@ Cameo with no blade in, where everything moves but nothing is cut.
 
 - [ ] Open `blade-trials.mcdesign`, go to the Cut step, tick **Dry run** under
       *Cut › Cutter*, and choose **Test cut**. The status bar says *Dry run, no cutter*,
-      and the run ends with *Test cut done*.
+      and the run ends with *Dry run of the test cut done. Nothing was sent to a cutter,
+      so Try a test cut isn't ticked off.*
 - [ ] In `hardware-test.mtgproxy`'s Cut step, still on **Dry run**, choose **Cut sheet 1**
-      in the top bar. It goes through to the end with no error. Click the sheet's **Cut**
-      box under **Sheets** to untick it again.
+      in the top bar. It goes through to the end with no error, and the sheet's **Cut** box
+      under **Sheets** stays unticked.
 - [ ] `magiccraft test-cut --dry-run` says what it would cut and how many bytes it would
       send.
 - [ ] `magiccraft cut ~/hardware-runs/hardware-test.mtgproxy --sheet 1 --dry-run --svg
@@ -216,8 +218,8 @@ Cameo with no blade in, where everything moves but nothing is cut.
 
 **If not:** a dry run that fails is a fault in the app, not the cutter: note the message.
 
-Note: a dry run in the app counts as done (see the gaps at the end). After these, Home
-already ticks *Try a test cut*: the real one is 1.3.
+A dry run ticks nothing off, in the app as on the command line: Home's *Try a test cut*
+waits for the real one in 1.3.
 
 Notes: ______________________________________________________________
 
@@ -344,19 +346,27 @@ cuts with a material's settings (as you've changed them) without choosing it in 
 A kiss cut goes through the top layer and leaves the backing whole.
 
 - [ ] **Adhesive vinyl** (1 / 8 / 8 / 1): a scrap of vinyl in the corner, **Test cut**.
-- [ ] **Sticker paper** (3 / 14 / 8 / 1): a quarter sheet of blank sticker paper,
-      **Test cut**. Printed sticker sheets have kiss settings of their own (3.8), which
-      start at force 10, speed 5, depth 2, 1 pass: write both down.
-- [ ] *(optional)* **Printable vinyl** (2 / 10 / 8 / 1).
+- [ ] **Sticker paper** (3 / 14 / 8 / 1): a quarter sheet of blank sticker paper. Its
+      kiss cut is under *Cut › Kiss cut*, starting at the same numbers. Choose **Test
+      kiss cut** there (or `magiccraft test-cut --material sticker-paper --kiss`): it
+      kiss-cuts a 25 mm square 10 mm in from the corner. Peel it off, and change the kiss
+      cut until it peels cleanly and the backing stays whole. What you set is kept with
+      the sticker paper, and printed sticker sheets (3.8) are kiss-cut with it.
+- [ ] Then, on the same piece, **Test cut** for the sticker paper's blade settings: they
+      cut stickers or the sheet right out, backing and all, and start at the kiss cut's
+      numbers, so raise them until the card comes right out.
+- [ ] *(optional)* **Printable vinyl** (2 / 10 / 8 / 1): **Test kiss cut** too.
 
-**Passes if:** the card shape weeds out cleanly, and bent over, the backing shows no cut
-from behind.
+**Passes if:** the vinyl's card shape and the kiss cut's square weed out cleanly, and
+bent over, the backing shows no cut from behind; the sticker paper's test cut comes
+right out.
 
 | Material | Kept D / F / S / P | Backing whole? | Weeds cleanly? |
 | --- | --- | --- | --- |
 | Adhesive vinyl | | | |
-| Sticker paper | | | |
-| Printable vinyl | | | |
+| Sticker paper, kiss cut (Test kiss cut) | | | |
+| Sticker paper, right through (Test cut) | | (cut through) | |
+| Printable vinyl, kiss cut | | | |
 
 Then iron-on, mirrored, with weeding:
 
@@ -384,8 +394,11 @@ Iron-on kept D / F / S / P: ______ Weeding **Margin** ______ **Lines apart** ___
       **Perforated**, one **Perforate** with **Dashed**.
 - [ ] *Cut › Material* **Card stock (65–80 lb)**. Under *Tool holders*, **Holder 1**
       **Blade**, **Holder 2** **Pen**: with **Pen** there, the folds are scored with one
-      light pass of the blade. Under **Folds**: **Force** 10, **Depth** 1.
+      light pass of the blade. Under **Folds**: **Force** 10, **Depth** 1. What you set
+      there is kept with the material, as its blade settings are.
 - [ ] A quarter sheet of card stock, and **Cut the design**.
+- [ ] *(optional)* The same with **Card stock, light** and **Card stock, heavy**: each
+      starts from Force 10, Depth 1 and keeps its own.
 
 **Passes if:** the fold is scored first, then the cuts; the card bends cleanly along the
 fold without splitting; the perforation tears along its line and holds while handled;
@@ -395,7 +408,9 @@ the dashes are even and the lines start and end with a cut.
 | --- | --- | --- | --- | --- |
 | Start | 10 | 1 | | |
 | Try | | | | |
-| Kept | | | | |
+| Kept, card stock | | | | |
+| Kept, light *(optional)* | | | | |
+| Kept, heavy *(optional)* | | | | |
 
 Perforated tears well? ____ Dashed looks even? ____
 
@@ -535,7 +550,8 @@ textured foil in 3.11.
       the stylus in: ______________________
 - [ ] Open the design from 1.8. Under *Tool holders*, **Holder 2** **Scoring stylus**;
       **Folds** now says the folds are scored with the stylus, at **Force** 20 and
-      **Speed** 5. A quarter sheet of card stock, **Cut the design**.
+      **Speed** 5. A quarter sheet of card stock, **Cut the design**. What you set is
+      kept with **Card stock (65–80 lb)**, as the blade's folds are in 1.8.
 
 **Passes if:** a crease deeper and cleaner than the blade's in 1.8, with nothing torn.
 
@@ -549,13 +565,19 @@ or silver mirror card, or holographic card)*
       foil**, choose **Gold mirror card** under **Foil**, and **Textured foil** (or
       **Gleaming gold** for a gold-framed card). The **Stylus** shows holder 2, force 16,
       speed 5, 1 pass.
-- [ ] Put the mirror card in the mat's top-left corner, against the guide, and choose
+- [ ] A scrap of the mirror card in the mat's top-left corner, against the guide, and
+      **Test press** (or `magiccraft texture ~/hardware-runs/foil-trial.mtgproxy
+      --test-press`): it presses a 30 mm square of the card's texture, where it has the
+      most grooves, 10 mm in from the corner, with no marks. Change the **Stylus** and
+      press again on a fresh corner of scrap until the grooves are crisp.
+- [ ] Then the whole card: put the mirror card in the mat's top-left corner and choose
       **Press the texture**. The app asks for a piece the size of the paper; with one
       card on the sheet, a piece reaching from the corner well past where the card is on
       the preview will do. Write down how long the section said it would take, and how
       long it took.
 - [ ] Without moving the mat, **Cut the foil cards** (cut as **Foil card stock**).
-- [ ] The same for **Silver mirror card** and **Holographic card**, each on its own piece.
+- [ ] **Silver mirror card** and **Holographic card**: a **Test press** on a scrap of
+      each; *(optional)* the whole card too.
 
 | Foil | Start F / S / P | Kept F / S / P | Said / took (min) | Grooves crisp, not torn? | Cut clean? |
 | --- | --- | --- | --- | --- | --- |
@@ -581,14 +603,15 @@ scorched. Kept force / speed / temperature: ______ / ______ / ______
 
 ### 1.17 Kraft blade, rotary blade, punch tool *(optional)*
 
-Use a small design here rather than **Test cut**: a test cut always asks for the blade,
-so with the Kraft or rotary blade in, the tool check may stop it (see the gaps).
+**Test cut** works with these blades: it's cut with the blade the material names, and
+if the cutter reports another cutting blade in that holder, with that one, at its own
+force and speed, and the app says so.
 
-- [ ] **Chipboard (1 mm)**: a design with a 50 mm square and *Cut › Material*
-      **Chipboard (1 mm)**, which says *Put the Kraft blade in holder 2, set to depth 6 by
-      hand.* Tape the chipboard to the mat. **Cut the design**.
+- [ ] **Chipboard (1 mm)**: in `blade-trials.mcdesign`, *Cut › Material* **Chipboard
+      (1 mm)**, which says *Put the Kraft blade in holder 2, set to depth 6 by hand.*
+      Tape the chipboard to the mat. **Test cut**.
 - [ ] **Felt**: *Cut › Material* **Felt**, the rotary blade in holder 2, a strong-grip
-      mat.
+      mat, **Test cut**.
 - [ ] **Punch tool**: a rhinestone template (4.6), with **Punch tool** for **Holder 1**
       under *Tool holders*, and the punch tool in holder 1 in place of the AutoBlade.
 
@@ -632,15 +655,15 @@ again.
 | --- | --- | --- |
 | Copy paper | | Copy paper (20 lb, 75 gsm) |
 | Card stock | | Card stock (65–80 lb) |
-| Card stock, laminated (the same stock, for laminate foils) | | Card stock, laminated |
 | Sticker paper | | Sticker paper |
 | *(optional)* Heavy card stock | | Card stock, heavy (100–110 lb) |
 | *(optional)* Metallic card stock | | Card stock (65–80 lb) |
 | *(optional)* Holographic sticker paper | | Card stock, laminated |
 | *(optional)* Clear sticker paper | | Sticker paper |
 
-A separate paper for laminated sheets keeps **Cut as Card stock, laminated** in the
-Textured foil section from changing how plain card stock is cut (see the gaps).
+Laminate foils need no paper of their own: they print on **Card stock**, and **Cut as
+Card stock, laminated** in the Textured foil section (3.11) cuts that project as
+laminated, leaving the paper's own **Cut as** alone.
 
 **Passes if:** choosing a paper under **Paper** fills in *Cut › Blade* with that
 material's settings, as tuned in Phase 1.
@@ -816,7 +839,8 @@ own: in each design's Cut step, choose *Cut › Material* before cutting (**Card
       the mat the way the Cut step's preview shows it, with the black square at the top
       left, square against the grid.
 - [ ] *(optional)* An air run first, if 1.2 allowed it: the AutoBlade out, and
-      `magiccraft cut-calibration`. The cutter should find all three marks and trace the
+      `magiccraft cut-calibration --project hardware-test.mtgproxy`, so it uses the marks
+      as the project sets them. The cutter should find all three marks and trace the
       slits in the air. Then put the blade back in, keeping the sheet on the mat.
 - [ ] *Cut › Calibration* › **Cut**. The status bar says *Reading the registration
       marks*, then it cuts a short slit across each ruler of the five targets.
@@ -913,14 +937,18 @@ The first printed design, and a design printed over two pages.
       one go.
 - [ ] In the Cut step, put page 1 on the mat and **Cut page 1**; then page 2 and **Cut
       page 2**.
+- [ ] Print page 2 again on its own, as for a spoiled page: in the Print step, under
+      **Print again**, choose **Page 2** and **Print page 2**. Only page 2 prints, and the
+      Cut step now shows page 2 as the one to cut next. Cut it.
 
-**Passes if:** each page's marks are found, every counter is cut round its edge with no
-white rim (the bleed is 1 mm), and its words are inside it.
+**Passes if:** each page's marks are found, the reprint is page 2 alone, every counter
+is cut round its edge with no white rim (the bleed is 1 mm), and its words are inside it.
 
 White rim on any counter? ______ Where? ______________________
 
 **If not:** a page cut with the other page's shapes: `src/design/pages.rs`. Rims on one
-side only: calibration, as for cards.
+side only: calibration, as for cards. Marks not found with a dark counter beside one: a
+sticky note over it and **Wait after reading the marks**, as in 3.3; designs wait too.
 
 ### 3.5 The printed deck box
 
@@ -938,8 +966,8 @@ little room, sleeved or not.
 
 Folds off the panel edges by ______ mm. The cards fit? ______
 
-**If not:** folds that crack: *Folds* force or depth (the fold settings are shared by
-every material; see the gaps). Too tight: `src/design/deck_box.rs`.
+**If not:** folds that crack: *Folds* force or depth in the Cut step, kept with the
+material, so heavy card stock keeps its own. Too tight: `src/design/deck_box.rs`.
 
 ### 3.6 Card dividers
 
@@ -969,13 +997,13 @@ together with the picture matching across every join.
 - [ ] In the Print step, turn on **Make it a sticker sheet**: **Border** 3 mm, in a pale
       colour so you can see it, **Cut** **Kiss-cut**. Select one sticker and **Fill the
       page**.
-- [ ] Set the kiss cut from 1.7's sticker paper results: **Kiss force**, **Kiss speed**,
-      **Kiss depth**, **Kiss passes**.
+- [ ] In the Cut step, *Cut › Material* **Sticker paper**: **Kiss cut** shows the kiss
+      cut kept in 1.7, and the stickers are kiss-cut with it.
 - [ ] Choose the **Sticker paper** paper, **Print the design**, let it dry, **Cut the
       design**.
 - [ ] A second sheet with **Cut** set to **Kiss-cut, cut the sheet out**. Cutting the
-      sheet out goes through the backing with the Cut step's blade settings: start from
-      *Cut › Material* **Card stock, light (50–65 lb)**, and note what works.
+      sheet out goes through the backing with the sticker paper's blade settings, kept
+      from 1.7's test cut.
 
 **Passes if:** every sticker peels off cleanly, the backing is whole (no cut showing from
 behind), the border prints past each kiss cut, and the second sheet is then cut right out
@@ -985,12 +1013,13 @@ Cutting the sheet out, kept D / F / S / P: ______________
 
 | Kiss | Force | Speed | Depth | Passes | Peels? | Backing whole? |
 | --- | --- | --- | --- | --- | --- | --- |
-| Start | 10 | 5 | 2 | 1 | | |
+| From 1.7 | | | | | | |
 | Try | | | | | | |
 | Kept | | | | | | |
 
-**If not:** these settings are kept in this design only; type the kept ones into each new
-sticker sheet (see the gaps). They start from `Kiss::default` in `src/design/sticker.rs`.
+**If not:** change the kiss cut under *Cut › Kiss cut*, trying it with **Test kiss cut**
+on a spare piece: it's kept with the sticker paper for every sheet after. It starts from
+the sticker paper's own settings, `sticker-paper` in `BUILT_IN` in `src/materials.rs`.
 
 ### 3.9 QR codes and a barcode
 
@@ -1019,27 +1048,35 @@ Only if 2.9 used scissors.
 
 ### 3.11 Textured foil, each foil
 
-The stylus is in holder 2 (from 1.15) and the AutoBlade in holder 1. Each try uses
+The stylus is in holder 2 (from 1.15) and the AutoBlade in holder 1. Each foil is tuned
+with **Test press** on a scrap, nothing printed; then the whole card uses
 `foil-trial.mtgproxy`, one card on the sheet.
 
 **Over the print: the five laminates.**
 
-- [ ] Choose the **Card stock, laminated** paper (its **Cut as** is **Card stock,
-      laminated**). Print sheet 1 of `foil-trial.mtgproxy` and let it dry.
-- [ ] *Cut › Textured foil*: **Press a texture into foil**, the laminate under **Foil**,
-      and **Textured foil** (or **Gleaming gold** on a gold-framed card).
+- [ ] In `foil-trial.mtgproxy`, *Cut › Textured foil*: **Press a texture into foil**, the
+      laminate under **Foil**, and **Textured foil** (or **Gleaming gold** on a
+      gold-framed card).
+- [ ] The section says the sheet cuts best as **Card stock, laminated**: choose **Cut as
+      Card stock, laminated**. It's for this project only: *Cut › Material* says so, and
+      the **Card stock** paper is still cut as **Card stock (65–80 lb)** for
+      `hardware-test.mtgproxy` (check its Cut step).
+- [ ] A scrap of card stock with the laminate smoothed over it in the mat's corner, and
+      **Test press**. Change the **Stylus** and press again on a fresh scrap until the
+      grooves catch the light without tearing.
+- [ ] Choose the **Card stock** paper. Print sheet 1 of `foil-trial.mtgproxy` and let it
+      dry.
 - [ ] Smooth the laminate over the card, trimmed to keep it off the marks.
 - [ ] **Press the texture**. Then, without moving the mat, **Cut sheet 1**.
 
-To save card stock, the four coloured laminates start alike (force 10, speed 5, 1 pass):
-a sheet of `hardware-test.mtgproxy` with a different laminate on each card, pressed as
-**Holographic laminate**, shows them side by side before each is tuned on its own.
+To save card stock, a **Test press** on a scrap is enough to tune each laminate; the whole
+card is needed only for the ones you'll use.
 
 **Printed on.**
 
-- [ ] **Metallic card stock** *(optional)*: choose the Metallic card stock paper, print
-      the sheet on it, let it dry well. The marks print on the shiny surface: check the
-      cutter reads them before pressing.
+- [ ] **Metallic card stock** *(optional)*: a **Test press** on a scrap of it first.
+      Then choose the Metallic card stock paper, print the sheet on it, let it dry well.
+      The marks print on the shiny surface: check the cutter reads them before pressing.
 - [ ] **Holographic sticker paper** *(optional)*: print on it, stick it whole onto card
       stock the same size, smoothing out bubbles, then press and cut.
 
@@ -1206,8 +1243,9 @@ cleanly.
 | The laminated sheet's cut (1.6, 3.11) | `card-stock-laminated` in `BUILT_IN`, `src/materials.rs` |
 | Other materials (1.6, 1.7, 1.17) | `BUILT_IN` in `src/materials.rs` |
 | Each foil's stylus (1.15, 3.11) | `Foil::starting_stylus` in `src/texture.rs` |
-| The sticker sheet's kiss cut (3.8) | `Kiss::default` in `src/design/sticker.rs` |
-| Folds, pen, stylus, Heat Pen, Kraft, rotary, punch (1.8, 1.13–1.17) | `Tools::default` in `src/cutter/tools.rs` |
+| The kiss cut (1.7, 3.8) | A built-in material's kiss cut starts as its blade settings do (`starting_kiss` in `src/materials.rs`), and `Kiss::default` in `src/cutter/gpgl.rs` (the kiss cut with no material) is sticker paper's. If sticker paper's kept kiss cut and its cut right through differ, its `BUILT_IN` entry needs a kiss cut of its own to start from. |
+| Folds (1.8, 1.15) | Every material starts from `Tools::default` in `src/cutter/tools.rs`; one that should start otherwise (heavy card stock, say) needs folds of its own in `BUILT_IN`, `src/materials.rs` |
+| Pen, stylus, Heat Pen, Kraft, rotary, punch (1.13–1.17) | `Tools::default` in `src/cutter/tools.rs` |
 | Blade offset and overcut (1.3) | `CutSettings::default` in `src/cutter/gpgl.rs` |
 | Registration marks, printer margin and bleed (2.4, 3.1, 3.3) | `LayoutSettings::default` in `src/layout.rs` |
 | The Cameo 5's USB number, if it isn't 1140 (1.1) | `MODELS` in `src/cutter/gpgl.rs` |
@@ -1215,41 +1253,12 @@ cleanly.
 
 ## Gaps found while writing this
 
-Things the runs may need that the app doesn't do yet. None is fixed here.
+Things the runs may need that the app doesn't do yet. Both need measurements from the
+real cutter before they can be done.
 
-1. **Kiss cut settings belong to each design.** A sticker sheet's kiss force, speed,
-   depth and passes are kept in its design, not with the sticker paper, so what works
-   has to be typed into every new sheet. They also start from other numbers than the
-   **Sticker paper** material's own (force 10, depth 2 against force 14, depth 3), and
-   they can only be tried by printing a sticker sheet: there's no test kiss cut.
-2. **Folds, the pen and the Heat Pen have one setting for every material.** The fold's
-   force and depth (or the scoring stylus's force and speed) can't differ between light
-   and heavy card stock.
-3. **No test press for a foil.** The texture is pressed into every card on the sheet; the
-   README says to try a foil on a spare piece first, but the only way is a project with
-   one card, a sheet of card stock for each try.
-4. **No test cut with the Kraft or rotary blade.** A test cut always asks for the blade,
-   so if the cutter reports the Kraft blade (or the rotary blade) in the holder, the tool
-   check stops it with "… where the job needs the blade". A small design cut works.
-5. **No correction for cuts measured from the mat's corner.** The calibration applies
+1. **No correction for cuts measured from the mat's corner.** The calibration applies
    only to cuts lined up by registration marks. If the test cut doesn't land 10 mm in,
    nothing can be set for test cuts, designs on a mat, layered vinyl, tiles or foil cards
    under a sticker.
-6. **No correction between the tool holders.** If the pen or stylus in holder 2 lands off
+2. **No correction between the tool holders.** If the pen or stylus in holder 2 lands off
    from the blade in holder 1, nothing in the app moves one to match the other.
-7. **Wait after reading the marks is only for card sheets in the app.** A printed design
-   (stickers, a deck box, dividers) can wait for a sticky note to come off only from the
-   command line: `magiccraft cut DESIGN.mcdesign --pause`. That works, but
-   `magiccraft --help` lists `--pause` only for card sheets.
-8. **A dry run in the app counts as done.** It ticks *Try a test cut* on Home, and a
-   sheet's (or a mat's, a page's, a tile's) Cut box, as if it had cut. The command line's
-   `test-cut --dry-run` doesn't tick anything.
-9. **The command line's calibration uses the default marks.** `calibration-pdf`,
-   `cut-calibration` and `calibrate` take only `--paper`, so if the marks have to be
-   changed for the cutter to read them, calibrate in the app, which uses the project's.
-10. **Cut as, from Textured foil, changes the paper in the printer.** **Cut as Card stock,
-    laminated** sets the paper's material, so plain sheets printed on that paper are cut
-    as laminated afterwards. The checklist uses a paper of its own for laminated sheets.
-11. **One page of a design can't be reprinted from the app.** A design printed over
-    several pages prints them all; one spoiled page can be reprinted only with
-    `magiccraft print DESIGN.mcdesign --page N`.
