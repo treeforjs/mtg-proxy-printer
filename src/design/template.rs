@@ -4,7 +4,8 @@
 //! outline to cut and, where it folds, its folds as a shape of their own set to Score,
 //! grouped with it. Card dividers and counters print, then cut (see [`games`]). A jigsaw
 //! puzzle is cut as lines between its pieces (see [`jigsaw`]). A QR code or barcode prints,
-//! or is cut from vinyl (see [`codes`]).
+//! or is cut from vinyl (see [`codes`]). A monogram is letters welded into one piece (see
+//! [`monogram`]).
 
 use std::f64::consts::PI;
 
@@ -13,6 +14,7 @@ use super::codes::{self, Code, Codes, Finish};
 use super::games;
 use super::geom::{self, Bounds, El, Point};
 use super::jigsaw::{self, Jigsaw};
+use super::monogram::{self, Monogram};
 use super::text::{self, Text};
 use super::{Design, Kind, Op, Shape};
 
@@ -50,10 +52,11 @@ pub enum Which {
     Jigsaw,
     QrCode,
     Barcode,
+    Monogram,
 }
 
 impl Which {
-    pub const ALL: [Which; 12] = [
+    pub const ALL: [Which; 13] = [
         Which::TuckBox,
         Which::LidBox,
         Which::Envelope,
@@ -66,6 +69,7 @@ impl Which {
         Which::Jigsaw,
         Which::QrCode,
         Which::Barcode,
+        Which::Monogram,
     ];
 
     /// Whether it always prints, then cuts, laid out on a page: see [`Templates::make_on`].
@@ -88,6 +92,7 @@ impl Which {
             Which::Jigsaw => "Jigsaw puzzle",
             Which::QrCode => "QR code",
             Which::Barcode => "Barcode",
+            Which::Monogram => "Monogram",
         }
     }
 
@@ -125,6 +130,9 @@ impl Which {
             }
             Which::Barcode => {
                 "Code 128 for any text, or EAN-13 for a 13-digit number, with the words under it if you like. Printed, it prints black and is cut round its clear border; cut from vinyl, you weed out the spaces."
+            }
+            Which::Monogram => {
+                "One to three initials: first name, surname, middle name, the surname's in the middle and bigger when there are three. Alone, in a frame, or one big letter split by a band with a word in it. Welded, it cuts as one piece."
             }
         }
     }
@@ -234,6 +242,8 @@ pub struct Templates {
     pub jigsaw: Jigsaw,
     /// What a QR code or barcode says, how big it is, and whether it prints or is cut.
     pub codes: Codes,
+    /// A monogram's initials, font and style.
+    pub monogram: Monogram,
 }
 
 impl Default for Templates {
@@ -261,6 +271,7 @@ impl Default for Templates {
             counters: games::Counters::default(),
             jigsaw: Jigsaw::default(),
             codes: Codes::default(),
+            monogram: Monogram::default(),
         }
     }
 }
@@ -281,6 +292,7 @@ impl Templates {
             Which::Topper => vec![topper(&self.words, &self.font, self.topper_w, self.stake)?],
             Which::DeckBox => games::deck_box(&self.deck, material_w)?,
             Which::Jigsaw => vec![jigsaw::make(&self.jigsaw)?],
+            Which::Monogram => vec![monogram::make(&self.monogram)?],
             Which::QrCode if !self.prints() => vec![codes::make(&self.codes, Code::Qr)?],
             Which::Barcode if !self.prints() => vec![codes::make(&self.codes, Code::Bar)?],
             Which::Dividers | Which::Counters | Which::QrCode | Which::Barcode => self.make_on(&games::Sheet::across(material_w))?.parts(),

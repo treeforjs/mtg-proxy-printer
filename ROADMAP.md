@@ -49,7 +49,7 @@ Ticked off as each one is done:
 - [ ] A deck box printed with the deck's name and a card's art
 - [x] Jigsaw puzzles from a picture
 - [x] QR codes and barcodes
-- [ ] Monograms
+- [x] Monograms
 
 ### Tools and line types
 

@@ -751,6 +751,16 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     squares or bars, those that touch joined into one outline, for you to weed out the
     rest; the section says how big each square is, and points out squares under 3 mm
     or bars under 1 mm as fiddly to weed. Stick it down with its clear border free.
+  - a **monogram** of one to three initials, in any font with letters to cut round
+    (in bold, when it has one). **Letters** sets them side by side, the middle of
+    three (the surname's, typed second) bigger; **In a frame** puts them in a circle,
+    square, diamond or scalloped circle, as big as fits; **Split letter** cuts one big
+    letter across its middle and puts a word, a name say, in the band, between bars
+    that hold the two halves together. **Spacing** less than 0 overlaps the letters,
+    and **Gap** less than 0 runs them into the frame (or the word into the bars), so
+    it all cuts as one piece; the section points out a piece that would come loose.
+    Untick **Weld into one piece** to keep the letters, and the frame, as shapes of
+    their own, grouped.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour, each piece

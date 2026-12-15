@@ -21,6 +21,7 @@ pub mod library;
 pub mod list;
 pub mod mats;
 pub mod mirror;
+pub mod monogram;
 pub mod nest;
 pub mod offset;
 pub mod ops;

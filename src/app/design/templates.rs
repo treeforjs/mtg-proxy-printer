@@ -3,7 +3,8 @@
 //! added to the design. A card project can make a deck box or dividers for its deck, in a
 //! new design. Dividers and counters print: they're laid out on the page the design prints,
 //! a page at a time. A jigsaw puzzle goes over the selected picture, when there's one. A
-//! QR code or barcode prints like them, or is cut from vinyl.
+//! QR code or barcode prints like them, or is cut from vinyl. A monogram is welded into one
+//! piece, or kept as letters.
 
 use egui::{Id, Ui};
 
@@ -17,6 +18,7 @@ use super::panel::{font_picker, length, note, row};
 use crate::design::codes::{self, Code, Codes, Correction, Finish, Symbology};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
 use crate::design::jigsaw::{self, Jigsaw};
+use crate::design::monogram::{self, Frame as MonogramFrame, Monogram, Style};
 use crate::design::template::{self, BoxSize, CARD_SIZES, Flap, Fold, TagShape, Templates, Which};
 use crate::design::{Design, Op, Shape, length_text};
 use crate::layout::LayoutSettings;
@@ -62,6 +64,7 @@ fn made(ctx: &egui::Context, settings: &Templates, material_w: f64, sheet: Optio
     };
     let loose = match (&parts, settings.which) {
         (Ok(parts), Which::Topper) => parts.iter().flatten().map(template::loose_pieces).sum(),
+        (Ok(parts), Which::Monogram) if settings.monogram.welded => parts.iter().flatten().map(template::loose_pieces).sum(),
         _ => 0,
     };
     let m = Made { of: settings.clone(), material_w, sheet, parts, pages, loose };
@@ -293,6 +296,51 @@ fn code_note(ui: &mut Ui, c: &Codes, code: Code, inches: bool, t: &Tokens) {
     }
 }
 
+/// A monogram: its initials, style and font, and how big and how close its parts are.
+fn monogram_rows(ui: &mut Ui, m: &mut Monogram, inches: bool, t: &Tokens) {
+    row(ui, "Style", t, |ui| choice(ui, &mut m.style, &Style::ALL, Style::label));
+    let (label, hint) = match m.style {
+        Style::Split => ("Letter", "A letter"),
+        _ => ("Initials", "Up to three"),
+    };
+    let most = if m.style == Style::Split { 1 } else { monogram::MOST_INITIALS };
+    row(ui, label, t, |ui| ui.add(egui::TextEdit::singleline(&mut m.initials).char_limit(most).hint_text(hint).desired_width(120.0)));
+    if m.style == Style::Split {
+        row(ui, "Word", t, |ui| ui.add(egui::TextEdit::singleline(&mut m.word).desired_width(f32::INFINITY)));
+    }
+    row(ui, "Font", t, |ui| font_picker(ui, "design_template_monogram_font", &mut m.font));
+    if m.style == Style::Framed {
+        row(ui, "Frame", t, |ui| choice(ui, &mut m.frame, &MonogramFrame::ALL, MonogramFrame::label));
+    }
+    if let Some(v) = row(ui, "Size", t, |ui| length(ui, m.size, inches, 15.0)) {
+        m.size = v;
+    }
+    if m.style != Style::Split
+        && let Some(v) = row(ui, "Spacing", t, |ui| length(ui, m.spacing, inches, -20.0))
+    {
+        m.spacing = v;
+    }
+    if m.style != Style::Classic {
+        let what = if m.style == Style::Framed { "Frame" } else { "Bars" };
+        if let Some(v) = row(ui, what, t, |ui| length(ui, m.thickness, inches, 0.5)) {
+            m.thickness = v;
+        }
+        if let Some(v) = row(ui, "Gap", t, |ui| length(ui, m.gap, inches, -10.0)) {
+            m.gap = v;
+        }
+    }
+    note(
+        ui,
+        match m.style {
+            Style::Split => "Less than 0, the gap runs the word into the bars, so it's joined to them.",
+            Style::Framed => "Spacing less than 0 overlaps the letters; a gap less than 0 runs them into the frame.",
+            Style::Classic => "Spacing less than 0 overlaps the letters, so they're joined.",
+        },
+        t,
+    );
+    row(ui, "", t, |ui| ui.checkbox(&mut m.welded, "Weld into one piece"));
+}
+
 /// Which code a template is, if it's one.
 fn code_of(which: Which) -> Option<Code> {
     match which {
@@ -484,6 +532,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::Jigsaw => jigsaw_rows(ui, &mut s.jigsaw, picture.map(|(_, size)| size), inches, t),
             Which::QrCode => code_rows(ui, &mut s.codes, Code::Qr, inches, t),
             Which::Barcode => code_rows(ui, &mut s.codes, Code::Bar, inches, t),
+            Which::Monogram => monogram_rows(ui, &mut s.monogram, inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
@@ -537,11 +586,13 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
                 }
                 if m.loose > 0 {
                     let pieces = if m.loose == 1 { "1 piece isn't".to_owned() } else { format!("{} pieces aren't", m.loose) };
+                    let fix = match s.which {
+                        Which::Monogram => "Overlap the letters, or run them into the frame or the bars with a gap less than 0.",
+                        _ => "Weld a small shape over each to join it, or choose another font.",
+                    };
                     super::super::inspector::warning(
                         ui,
-                        &format!(
-                            "{pieces} joined to the rest, like the dot of an i, and will come loose when it's cut. Weld a small shape over each to join it, or choose another font."
-                        ),
+                        &format!("{pieces} joined to the rest, like the dot of an i, and will come loose when it's cut. {fix}"),
                         t,
                     );
                 }
@@ -929,5 +980,34 @@ mod tests {
         assert_eq!((ids.len(), design.shapes.len()), (1, 1));
         assert!(!design.shapes[0].print && design.material == Material::default());
         assert!(doc.undo() && !doc.can_undo());
+    }
+
+    #[test]
+    fn a_monogram_is_added_welded_or_as_letters_in_one_undo_step() {
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        app.pending.push("design.templates".into());
+        frame(&ctx, &mut app, &mut time);
+        let made_id = Id::new("design_template_made");
+        for welded in [true, false] {
+            let monogram = Monogram { style: Style::Framed, welded, ..Monogram::default() };
+            ctx.data_mut(|d| d.insert_temp(settings_id(), Templates { which: Which::Monogram, monogram, ..Templates::default() }));
+            frame(&ctx, &mut app, &mut time);
+            let m = ctx.data(|d| d.get_temp::<Made>(made_id)).unwrap();
+            assert_eq!(m.loose, 0);
+            let doc = app.doc_mut().unwrap();
+            let ids = add_made(doc, &m, None, 1.0);
+            // One piece, or the frame and three letters grouped.
+            let design = doc.design().unwrap();
+            assert_eq!(ids.len(), if welded { 1 } else { 4 });
+            assert_eq!(design.units(&ids).len(), 1, "one thing to move about");
+            assert!(doc.undo() && doc.design().unwrap().shapes.is_empty() && !doc.can_undo());
+        }
+        // Letters set apart from each other come loose, which it says.
+        let monogram = Monogram { spacing: 4.0, ..Monogram::default() };
+        ctx.data_mut(|d| d.insert_temp(settings_id(), Templates { which: Which::Monogram, monogram, ..Templates::default() }));
+        frame(&ctx, &mut app, &mut time);
+        assert_eq!(ctx.data(|d| d.get_temp::<Made>(made_id)).unwrap().loose, 2);
     }
 }
