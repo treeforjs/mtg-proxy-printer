@@ -81,7 +81,7 @@ change the version in `Kind::current`, describe the change here and in
 | Project 1 | 0.3.0, before it was released | Added `design` (`.mcdesign` files) and `texture`. |
 | Project 2 | 0.3.0 | Added `format_minor`, and `cut_material` for a card project. The step from 1: a textured-foil project from before there was a choice of foils named only how the foil went on (`laminate`, `stock` or `sticker`), and is given the foil it was (`holo-laminate`, `metallic-stock` or `gold-mirror`). Nothing else changes. |
 | Settings 1 | 0.1.0 on | `format` and `format_minor` written from 0.3.0. Fields are added with defaults, so every version reads every other's. |
-| Settings 1.1 | 0.3.0 | Added `stock`, and each paper's `stock`. |
+| Settings 1.1 | 0.3.0 | Added `stock`, and each paper's `stock`; the cut settings' `kiss`, and each material's `kiss` and `folds`. |
 | Collection 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0. |
 | Crash copy 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0; the project inside has its own version. |
 | Cut history 1 | 0.3.0 | The first. |

@@ -93,8 +93,9 @@ recognised too.
 > been run on a real machine yet. Use **Dry run** (Cut view) to try the whole flow
 > without a cutter (a dry run ticks nothing off: not *Try a test cut* on Home, nor a
 > sheet, mat, page or tile), and a **Test cut** (below) for the first real cut: it
-> needs no printer. Please report how it goes. [The hardware checklist](docs/hardware-checklist.md)
-> goes through the first runs on a Cameo 5 and an Epson ET-2980 step by step.
+> needs no printer. Please report how it goes.
+> [The hardware checklist](docs/hardware-checklist.md) goes through the first runs on a
+> Cameo 5 and an Epson ET-2980 step by step.
 
 **Printers.** Any printer that CUPS can drive. Epson EcoTank and Expression models
 work well on matte card stock. Registration marks must print solid black: avoid
@@ -638,9 +639,9 @@ to cut the sheet as **Card stock, laminated** (a material of its own, deeper and
 harder than card stock alone). That's for this project only, and kept with it: the
 paper in the printer is still cut as its **Cut as** says for your other projects, and
 the Material section says so, with **Cut as the paper is** to go back. The foil
-cards under a sticker are cut as foil card stock. On the command line: `magiccraft texture PROJECT --sheet 1 --look gold --foil
-holo-laminate`, `--test-press` for a test press, and `magiccraft foils` lists the
-foils with their stylus settings.
+cards under a sticker are cut as foil card stock. On the command line: `magiccraft
+texture PROJECT --sheet 1 --look gold --foil holo-laminate`, `--test-press` for a test
+press, and `magiccraft foils` lists the foils with their stylus settings.
 
 **Blade starting points (AutoBlade).** Depth 7, force 30, speed 10 and 2 passes is
 a careful start for 65–80 lb (175–215 gsm) card stock. For heavier stock raise the
@@ -1257,10 +1258,10 @@ starts from sticker paper's own settings, and what you change is there for the n
 sheet. Try them first with **Test kiss cut**, under Kiss cut (or `magiccraft
 test-cut --kiss`): it kiss-cuts a 25 mm square 10 mm in from the top-left corner of a
 spare piece, with nothing printed. Peel the square off: it should come away cleanly,
-and the backing under it should be whole. Under **Cut**, choose to leave the sheet whole, to
-cut the sheet out round the stickers afterwards (the cutter finds the marks again and
-cuts with the Cut step's blade settings, a margin out from the stickers), or to cut
-each sticker right out instead. To make many of one sticker, select it and choose
+and the backing under it should be whole. Under **Cut**, choose to leave the sheet
+whole, to cut the sheet out round the stickers afterwards (the cutter finds the marks
+again and cuts with the Cut step's blade settings, a margin out from the stickers), or
+to cut each sticker right out instead. To make many of one sticker, select it and choose
 **Fill the page**: copies go in rows, the gap you set apart, filling the page inside
 the marks and clear of them. The Cut step's mat shows every cut in order, the sheet
 last. Overlapping stickers each get their own border; flatten them first to make

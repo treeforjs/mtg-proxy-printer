@@ -246,8 +246,8 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   page is ticked off when it's cut. A spoiled page prints again on its own from the
   Print step, with **Print again**, and is the page cut next. On the command line,
   `cut DESIGN.mcdesign --page N` cuts one page, and `pdf` or `print` with `--page N`
-  makes just that page. A design
-  saved before has one page and prints and cuts as it did.
+  makes just that page. A design saved before has one page and prints and cuts as it
+  did.
 - **Flatten** shapes into one printed piece: they print as they are, and only the
   outline round them all is cut, holes right through included. **Unflatten** puts
   them back as they were, wherever the piece has been moved or turned to.
@@ -261,16 +261,16 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   with words in it, or named for a shirt or iron-on, gets a reminder in the Cut step.
 - **Sticker sheets**: each printed shape gets a border, printed with it, and is
   kiss-cut round it with lighter settings, under **Kiss cut** in the Cut step and kept
-  with the material as its blade settings are (sticker paper's own to start). Then the sheet can be cut
-  out round them all with the Cut step's settings, or each sticker cut right out
-  instead. **Fill the page** lays copies of a sticker out in rows, clear of the
-  registration marks.
+  with the material as its blade settings are (sticker paper's own to start). Then
+  the sheet can be cut out round them all with the Cut step's settings, or each
+  sticker cut right out instead. **Fill the page** lays copies of a sticker out in
+  rows, clear of the registration marks.
 - **Score fold lines**: set a shape's **Action** in the inspector to **Score a
   fold**, and it's creased along its line instead of cut, shown dashed on the mat.
   Folds are scored first, with one light pass of the blade (its force and depth, or a
   scoring stylus's force and speed, are under Folds in the Cut step, kept with the
-  material, so light and heavy card stock can each have their own), then the shapes are cut, each step set up on its own
-  without unloading the mat.
+  material, so light and heavy card stock can each have their own), then the shapes
+  are cut, each step set up on its own without unloading the mat.
 - **Perforated and dashed cuts**: set a shape to **Perforate**, and it's cut in
   dashes with uncut bridges between them, perforated to tear along or dashed, with
   the lengths of each as you like. They're spread evenly round a shape, a line
