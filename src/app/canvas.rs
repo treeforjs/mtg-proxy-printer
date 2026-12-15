@@ -105,6 +105,11 @@ pub fn show(
     painter.rect_filled(paper, CornerRadius::same(2), PAPER);
 
     let resp = ui.interact(paper, ui.id().with("sheet"), Sense::click());
+    super::access::canvas(&resp, || {
+        let on = layout.cards_on_sheet(doc.sheet, doc.project.total_cards()).len();
+        let selected = doc.selected.and_then(|e| doc.project.cards.get(e)).map(|c| format!(" {} is selected.", c.name)).unwrap_or_default();
+        format!("Sheet {} of {}, {} on it.{selected}", doc.sheet + 1, sheets, super::plural(on, "card"))
+    });
     let hover = resp.hover_pos();
     let corner = (layout.corner_radius as f32 * scale).round().clamp(0.0, 255.0) as u8;
     let mut hovered_slot = None;
@@ -276,7 +281,8 @@ fn action_bar(ui: &mut Ui, doc: &Doc, e: usize, card: Rect, bounds: Rect, t: &To
             });
             let copies = if entry.copies == 1 { "1 copy".to_owned() } else { format!("{} copies", entry.copies) };
             let label = ui.painter().layout_no_wrap(copies.clone(), craft_ui::fonts::regular(type_size::BODY), t.text);
-            let (r, _) = ui.allocate_exact_size(vec2(label.size().x.max(58.0), h), Sense::hover());
+            let (r, resp) = ui.allocate_exact_size(vec2(label.size().x.max(58.0), h), Sense::hover());
+            super::access::text(&resp, &copies);
             ui.painter().text(r.center(), Align2::CENTER_CENTER, copies, craft_ui::fonts::regular(type_size::BODY), t.text);
             if craft_ui::icon_button(ui, "plus", &Tip::new("One copy more"), false).clicked() {
                 actions.push(Action::Copies(e, entry.copies.saturating_add(1).min(crate::deck::MAX_COPIES)));

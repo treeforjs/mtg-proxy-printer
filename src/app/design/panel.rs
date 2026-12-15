@@ -19,8 +19,9 @@ const LABEL_W: f32 = 72.0;
 
 pub(super) fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
+        let (r, resp) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, craft_ui::fonts::regular(type_size::BODY), t.text_muted);
+        crate::app::access::labelled_row(ui, &resp, label);
         add(ui)
     })
     .inner
@@ -621,6 +622,7 @@ fn text_settings(ui: &mut Ui, doc: &mut Doc, id: u64, text: &Text, inches: bool,
     let mut key = "design.text";
     let edit_id = ui.make_persistent_id(("design_text", id));
     let out = egui::TextEdit::multiline(&mut new.text).id(edit_id).desired_rows(2).desired_width(f32::INFINITY).hint_text("Type here").show(ui);
+    crate::app::access::name(&out.response, "Words");
     if doc.view.edit_text {
         // Just added, or double-clicked: ready to type over.
         doc.view.edit_text = false;
@@ -885,6 +887,7 @@ fn layer_shape(ui: &mut Ui, doc: &mut Doc, s: &Shape, design: &Design, indent: f
 fn layer_row(ui: &mut Ui, colour: Option<[u8; 3]>, name: &str, indent: f32, selected: bool, t: &Tokens) -> egui::Response {
     let w = (ui.available_width() - 2.0 * (t.density.tool_size() + space::XS)).max(80.0);
     let (r, resp) = ui.allocate_exact_size(vec2(w, t.control_height()), Sense::click());
+    crate::app::access::choice(&resp, selected, name);
     let p = ui.painter();
     if selected {
         p.rect_filled(r, 4.0, t.accent_soft);

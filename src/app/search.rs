@@ -164,6 +164,7 @@ impl App {
             .vertical_align(egui::Align::Center)
             .margin(egui::Margin::ZERO);
         let resp = ui.put(text_rect, edit);
+        super::access::name(&resp, "Search Scryfall");
         let border = if resp.has_focus() { t.focus } else { t.border };
         let shape = egui::epaint::RectShape::new(rect, CornerRadius::same(radius::MD), t.field, Stroke::new(1.0, border), StrokeKind::Inside);
         ui.painter().set(frame, shape);
@@ -182,6 +183,7 @@ impl App {
         }
         if !self.search.input.is_empty() || self.search.active() {
             let c = ui.interact(clear, ui.id().with("search-clear"), Sense::click());
+            super::access::button(&c, "Clear search");
             if c.hovered() {
                 ui.painter().circle_filled(clear.center(), 10.0, t.hover);
             }
@@ -329,6 +331,7 @@ pub(super) fn card_grid(
             let look = tile_of(card);
             let image = Rect::from_min_size(tile.min, vec2(tile_w, image_h));
             let resp = ui.interact(image, ui.id().with(("result", &card.id)), Sense::click());
+            super::access::button(&resp, &format!("{}, {} {}", card.name, card.set_name, card.number));
             let rounding = CornerRadius::same((tile_w * 0.045).round().clamp(2.0, 255.0) as u8);
             let thumb = match (&card.preview_url, &preview_dir) {
                 (Some(url), Some(dir)) => thumbs.get_remote(url, &dir.join(card.preview_name())),

@@ -102,6 +102,12 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], 
         let w = ui.available_width();
         let h = (w * (b.h() / b.w().max(1e-9)) as f32).clamp(90.0, 180.0);
         let (rect, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+        crate::app::access::canvas(&resp, || {
+            format!(
+                "The outline, in {}, {left_out} left out. Click a piece to leave it out or bring it back.",
+                crate::app::plural(pieces.len(), "piece")
+            )
+        });
         let fit = Fit::new(b, rect.shrink(PAD));
         let painter = ui.painter_at(rect);
         painter.rect(rect, CornerRadius::same(radius::MD), t.field, Stroke::new(1.0, t.border), StrokeKind::Inside);

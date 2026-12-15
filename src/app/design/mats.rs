@@ -313,6 +313,9 @@ pub(super) fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
     let m = Mapping { origin: draw.min + fitted.pan, zoom: fitted.zoom };
     (doc.view.mats.shown, doc.view.mats.targets) = (Some(m), targets.clone());
     let resp = ui.interact(draw, ui.id().with(("mats", doc.id)), Sense::click_and_drag());
+    crate::app::access::canvas(&resp, || {
+        format!("{} {} of {}, with {}", title(&design), k + 1, plans.len(), crate::app::plural(on.shapes.len(), "shape"))
+    });
     pick_and_drag(ui, doc, &design, &plans, &on, &resp, m, &targets, now);
 
     // The mat, and its pieces as pixels, with the one picked up where it's being dragged.
@@ -573,6 +576,8 @@ fn strip_of_mats(ui: &mut Ui, doc: &mut Doc, design: &Design, plans: &[MatPlan],
                 let [r, g, b] = plan.colour;
                 p.circle(pos2(row.left() + 6.0, row.center().y), 5.0, Color32::from_rgb(r, g, b), Stroke::new(1.0, t.border));
                 let label = format!("{} {} · {}", title(design), k + 1, mats::colour_name(plan.colour));
+                let done = if cut.get(k).copied().unwrap_or(false) { ", cut" } else { "" };
+                crate::app::access::choice(&resp, k == current, &format!("{label}{done}"));
                 p.text(pos2(row.left() + 16.0, row.center().y), Align2::LEFT_CENTER, label, font.clone(), t.text);
                 if cut.get(k).copied().unwrap_or(false) {
                     let tick = Rect::from_center_size(pos2(row.right() - 8.0, row.center().y), vec2(14.0, 14.0));

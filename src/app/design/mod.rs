@@ -306,6 +306,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
 
     let id = ui.id().with(("design", doc.id));
     let resp = ui.interact(draw, id, Sense::click_and_drag());
+    crate::app::access::canvas(&resp, || describe(&design, &doc.view.selection));
     zoom_and_scroll(ui, &mut doc.view, draw, &resp);
     let m = Mapping { origin: draw.min + doc.view.pan, zoom: doc.view.zoom };
     doc.view.origin = m.origin;
@@ -378,6 +379,14 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
         action_bar(ui, doc, &design, &f, m, draw, t, &mut commands);
     }
     commands
+}
+
+/// What's on the mat and what's selected, for a screen reader.
+fn describe(design: &Design, selection: &[u64]) -> String {
+    let shown = design.shapes.iter().filter(|s| !s.hidden).count();
+    let names: Vec<String> = selection.iter().filter_map(|id| design.get(*id)).map(|s| s.name.clone()).collect();
+    let on = format!("The {}, with {}.", crate::design::mats::word(design), crate::app::plural(shown, "shape"));
+    if names.is_empty() { format!("{on} Nothing is selected.") } else { format!("{on} Selected: {}.", crate::app::and_list(&names)) }
 }
 
 /// Fit the whole mat in the drawing area.

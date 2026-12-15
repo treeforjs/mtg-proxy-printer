@@ -76,7 +76,8 @@ pub(super) fn rulers(ui: &Ui, doc: &mut Doc, area: Rect, draw: Rect, m: Mapping)
     let id = ui.id().with(("ruler_guides", doc.id));
     for (rect, across) in [(top, true), (left, false)] {
         let tip = if across { "Drag down onto the mat for a guide across it" } else { "Drag onto the mat for a guide down it" };
-        let r = ui.interact(rect, id.with(across), Sense::drag()).on_hover_text(tip);
+        // Only the pointer drags guides out, so the rulers aren't stops for Tab.
+        let r = ui.interact(rect, id.with(across), Sense::DRAG).on_hover_text(tip);
         if r.drag_started_by(PointerButton::Primary)
             && doc.view.ruler_guide.is_none()
             && let Some(p) = r.interact_pointer_pos()

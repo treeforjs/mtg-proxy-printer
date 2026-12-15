@@ -57,6 +57,7 @@ fn colour_choice(ui: &mut Ui, p: &Picture, colour: &mut [u8; 3], t: &Tokens) -> 
         ui.spacing_mut().item_spacing.x = 4.0;
         for c in p.colours() {
             let (r, resp) = ui.allocate_exact_size(vec2(18.0, 18.0), egui::Sense::click());
+            crate::app::access::choice(&resp, c == *colour, &format!("{} from the picture", crate::design::mats::colour_name(c)));
             let stroke = if c == *colour { Stroke::new(2.0, t.accent) } else { Stroke::new(1.0, t.border) };
             let [red, green, blue] = c;
             ui.painter().rect(r, 3.0, Color32::from_rgb(red, green, blue), stroke, StrokeKind::Inside);

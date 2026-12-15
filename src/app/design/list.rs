@@ -195,12 +195,13 @@ impl App {
             note(ui, rule.about(), t);
             ui.add_space(space::SM);
             egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                ui.add(
+                let resp = ui.add(
                     egui::TextEdit::multiline(&mut open.list)
                         .hint_text("A line for each copy: Alice, Bob, Charlie…")
                         .desired_rows(8)
                         .desired_width(f32::INFINITY),
                 );
+                crate::app::access::name(&resp, "The list, a line for each copy");
             });
             if let Some(e) = &open.error {
                 super::super::inspector::warning(ui, e, t);

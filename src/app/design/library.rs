@@ -35,7 +35,7 @@ pub(super) fn rail_button(ui: &mut Ui, t: &Tokens, commands: &mut Commands) {
     let button = craft_ui::icon_button(ui, "shapes", &Tip::new("Shapes"), false);
     let id = popup_id();
     let was_open = egui::Popup::is_id_open(ui.ctx(), id);
-    egui::Popup::from_response(&button)
+    let shown = egui::Popup::from_response(&button)
         .id(id)
         .open_memory(button.clicked().then_some(egui::SetOpenCommand::Toggle))
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
@@ -43,6 +43,9 @@ pub(super) fn rail_button(ui: &mut Ui, t: &Tokens, commands: &mut Commands) {
         .gap(space::SM)
         .width(WIDTH)
         .show(|ui| shelves(ui, t, commands, !was_open));
+    if let Some(r) = shown {
+        crate::app::access::name(&r.response, "Shapes");
+    }
 }
 
 fn shelves(ui: &mut Ui, t: &Tokens, commands: &mut Commands, opened: bool) {
@@ -50,6 +53,7 @@ fn shelves(ui: &mut Ui, t: &Tokens, commands: &mut Commands, opened: bool) {
     let mut looking: Looking = ui.data_mut(|d| d.get_temp(state_id)).unwrap_or_default();
     ui.set_width(WIDTH);
     let search = ui.add(egui::TextEdit::singleline(&mut looking.search).hint_text("Search shapes").desired_width(f32::INFINITY));
+    crate::app::access::name(&search, "Search shapes");
     if opened {
         search.request_focus();
     }
@@ -106,6 +110,7 @@ fn shelves(ui: &mut Ui, t: &Tokens, commands: &mut Commands, opened: bool) {
 /// One shape to click: its picture, lit up under the pointer, its name in a tooltip.
 fn cell(ui: &mut Ui, t: &Tokens, thumbs: &Thumbs, i: usize, e: &Entry) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
+    crate::app::access::button(&resp, &format!("Add {}", e.name));
     let hovered = resp.hovered() || resp.has_focus();
     if hovered {
         ui.painter().rect_filled(rect, radius::MD, t.hover);

@@ -41,6 +41,7 @@ fn cube_choices(ui: &mut Ui, profile: &CubeProfile, thumbs: &mut Thumbs, t: &Tok
     egui::ScrollArea::vertical().id_salt("cubes").max_height(CUBE_ROW_H * 4.0).show(ui, |ui| {
         for cube in &profile.cubes {
             let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CUBE_ROW_H), Sense::click());
+            super::access::button(&resp, &format!("Import {}, {}", cube.name, super::plural(cube.cards as usize, "card")));
             let painter = ui.painter().clone();
             if resp.hovered() {
                 painter.rect_filled(row, egui::CornerRadius::same(radius::MD), t.hover);
@@ -166,6 +167,7 @@ impl App {
                         for (i, p) in self.settings.recent.iter().enumerate() {
                             let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                             let (r, resp) = left.allocate_exact_size(vec2(left.available_width(), 40.0), Sense::click());
+                            super::access::button(&resp, &format!("Open {name}"));
                             if resp.hovered() {
                                 left.painter().rect_filled(r, 4.0, t.hover);
                             }
@@ -433,6 +435,7 @@ impl App {
                 .desired_width(f32::INFINITY)
                 .interactive(!busy);
             let resp = egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| ui.add(edit)).inner;
+            super::access::name(&resp, "Deck list or link");
             if !busy && dlg.text.is_empty() {
                 resp.request_focus();
             }
@@ -506,15 +509,21 @@ impl App {
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Printing").size(type_size::BODY).color(t.text_muted))
+                    let label = ui
+                        .label(RichText::new("Printing").size(type_size::BODY).color(t.text_muted))
                         .on_hover_text("Which printing to take of a card when the list doesn't say");
                     let p = &mut self.settings.printing;
                     ui.add_enabled_ui(!busy, |ui| {
-                        egui::ComboBox::from_id_salt("prefer").selected_text(p.prefer.label()).width(150.0).show_ui(ui, |ui| {
-                            for choice in crate::scryfall::Prefer::ALL {
-                                basics_changed |= ui.selectable_value(&mut p.prefer, choice, choice.label()).changed();
-                            }
-                        });
+                        egui::ComboBox::from_id_salt("prefer")
+                            .selected_text(p.prefer.label())
+                            .width(150.0)
+                            .show_ui(ui, |ui| {
+                                for choice in crate::scryfall::Prefer::ALL {
+                                    basics_changed |= ui.selectable_value(&mut p.prefer, choice, choice.label()).changed();
+                                }
+                            })
+                            .response
+                            .labelled_by(label.id);
                         basics_changed |= ui
                             .checkbox(&mut p.regular_frame, "Regular frames only")
                             .on_hover_text("Leave out showcase, borderless, extended-art, full-art and inverted frames")
@@ -735,12 +744,17 @@ impl App {
             ui.set_width(520.0);
             title(ui, "Export card list", t);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("For").size(type_size::BODY).color(t.text_muted));
-                egui::ComboBox::from_id_salt("list-format").selected_text(format.label()).width(260.0).show_ui(ui, |ui| {
-                    for f in ListFormat::ALL {
-                        ui.selectable_value(&mut format, f, f.label());
-                    }
-                });
+                let label = ui.label(RichText::new("For").size(type_size::BODY).color(t.text_muted));
+                egui::ComboBox::from_id_salt("list-format")
+                    .selected_text(format.label())
+                    .width(260.0)
+                    .show_ui(ui, |ui| {
+                        for f in ListFormat::ALL {
+                            ui.selectable_value(&mut format, f, f.label());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
             });
             ui.add_space(space::XS);
             ui.add(egui::Label::new(RichText::new(format.hint()).size(type_size::SMALL).color(t.text_muted)).wrap());
@@ -751,7 +765,8 @@ impl App {
             // Read-only: a &str can be selected and copied from but not changed.
             let mut shown = text.as_str();
             let edit = egui::TextEdit::multiline(&mut shown).font(egui::TextStyle::Monospace).desired_rows(12).desired_width(f32::INFINITY);
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| ui.add(edit));
+            let resp = egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| ui.add(edit)).inner;
+            super::access::name(&resp, "Card list to copy");
             ui.add_space(space::SM);
             let count = match list.total() {
                 0 => "No cards from Scryfall to list.".to_owned(),

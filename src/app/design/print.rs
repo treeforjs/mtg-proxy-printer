@@ -31,8 +31,9 @@ const DASH: Color32 = Color32::from_rgb(0x5C, 0x6B, 0x73);
 
 fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
+        let (r, resp) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, craft_ui::fonts::regular(type_size::BODY), t.text_muted);
+        crate::app::access::labelled_row(ui, &resp, label);
         add(ui)
     })
     .inner
@@ -284,6 +285,10 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, t: &Tokens) {
         doc.view.fit_next = false;
     }
     let resp = ui.interact(draw, ui.id().with(("design_print", doc.id)), Sense::click_and_drag());
+    crate::app::access::canvas(&resp, || {
+        let printed = print::printed(&design).count();
+        format!("The {} as it prints, with {}.", crate::design::mats::word(&design), crate::app::plural(printed, "printed shape"))
+    });
     super::zoom_and_scroll(ui, &mut doc.view, draw, &resp);
     let m = Mapping { origin: draw.min + doc.view.pan, zoom: doc.view.zoom };
     doc.view.origin = m.origin;

@@ -60,8 +60,9 @@ fn tick_box(ui: &mut Ui, rect: Rect, done: bool, hovered: bool, t: &Tokens) {
 /// A labelled row: muted label on the left, the control on the right.
 pub(super) fn row<R>(ui: &mut Ui, label: &str, t: &Tokens, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.horizontal(|ui| {
-        let (r, _) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
+        let (r, resp) = ui.allocate_exact_size(vec2(LABEL_W, t.control_height()), Sense::hover());
         ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, craft_ui::fonts::regular(type_size::BODY), t.text_muted);
+        crate::app::access::labelled_row(ui, &resp, label);
         add(ui)
     })
     .inner
@@ -201,8 +202,10 @@ fn readings_table(ui: &mut Ui, id: &str, names: &[&str], readings: &mut [(f64, f
         for (i, (name, r)) in names.iter().zip(readings.iter_mut()).enumerate() {
             ui.label(RichText::new(format!("{} {name}", i + 1)).size(type_size::BODY).color(t.text_muted));
             let size = vec2(64.0, t.control_height());
-            ui.add_sized(size, reading(&mut r.0)).on_hover_text(columns[0].1);
-            ui.add_sized(size, reading(&mut r.1)).on_hover_text(columns[1].1);
+            for (v, (heading, tip)) in [&mut r.0, &mut r.1].into_iter().zip(columns) {
+                let resp = ui.add_sized(size, reading(v)).on_hover_text(tip);
+                super::access::name(&resp, &format!("{} {name}, {heading}", i + 1));
+            }
             ui.end_row();
         }
     });
@@ -404,6 +407,7 @@ impl App {
                 continue;
             }
             let selected = doc.selected == Some(i);
+            super::access::choice(&resp, selected, &card.name);
             if selected {
                 ui.painter().rect_filled(rect, 4.0, t.accent_soft);
             } else if resp.hovered() {
@@ -483,6 +487,7 @@ impl App {
                 if behind.is_none() {
                     let mut n = card.copies;
                     let r = ui.add(egui::DragValue::new(&mut n).range(1..=crate::deck::MAX_COPIES).speed(0.1).suffix("×"));
+                    super::access::name(&r, &format!("Copies of {}", card.name));
                     if r.changed() {
                         copies = Some((i, n));
                     }
@@ -1012,6 +1017,7 @@ impl App {
             let mut toggled: Option<(usize, MarkField)> = None;
             for s in 0..sheets {
                 let (rect, resp) = ui.allocate_exact_size(vec2(width, t.control_height()), Sense::click());
+                super::access::choice(&resp, doc.sheet == s, &format!("Sheet {}", s + 1));
                 if doc.sheet == s {
                     ui.painter().rect_filled(rect, 4.0, t.accent_soft);
                 } else if resp.hovered() {
@@ -1028,7 +1034,9 @@ impl App {
                 for (i, c) in columns.iter().enumerate() {
                     let r = Rect::from_min_size(pos2(boxes_left(rect) + i as f32 * MARK_W, rect.top()), vec2(MARK_W, rect.height()));
                     let b = ui.interact(r, ui.id().with(("mark", s, i)), Sense::click());
-                    tick_box(ui, r, *(c.field)(&mut marks), b.hovered(), t);
+                    let ticked = *(c.field)(&mut marks);
+                    super::access::checkbox(&b, ticked, &format!("Sheet {}: {}", s + 1, c.tip));
+                    tick_box(ui, r, ticked, b.hovered(), t);
                     if b.on_hover_text(c.tip).clicked() {
                         toggled = Some((s, c.field));
                     }

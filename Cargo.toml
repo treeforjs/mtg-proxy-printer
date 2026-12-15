@@ -11,7 +11,7 @@ default-run = "magiccraft"
 [dependencies]
 # The craft family's shared design system (tokens, theme, palette, toasts, inspector sections).
 craft-ui = { git = "https://github.com/treeforjs/craftworks", rev = "de0440f86208c5978d085c52497b71861eae9055", version = "0.1.0" }
-eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "persistence"] }
+eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "x11", "wayland", "persistence", "accesskit"] }
 egui = "0.36"
 egui_extras = { version = "0.36", default-features = false, features = ["svg"] }
 # Draws the text of playtest cards.

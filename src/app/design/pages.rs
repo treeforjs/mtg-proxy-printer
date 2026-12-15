@@ -238,6 +238,8 @@ impl App {
             let width = ui.available_width();
             for &p in &filled {
                 let (rect, resp) = ui.allocate_exact_size(vec2(width, t.control_height()), Sense::click());
+                let done = if ticks.get(p).copied().unwrap_or(false) { ", cut" } else { "" };
+                crate::app::access::choice(&resp, p == k, &format!("Page {}{done}", p + 1));
                 if p == k {
                     ui.painter().rect_filled(rect, 4.0, t.accent_soft);
                 } else if resp.hovered() {

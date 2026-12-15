@@ -1245,6 +1245,14 @@ be, which would cut instead of draw), the job stops and says what to swap. An
 empty holder, or a tool it can't name (a pen in an adapter, the punch tool, the
 Heat Pen), isn't questioned.
 
+## Keyboard and screen readers
+
+**Screen readers.** Turn on Orca (Super+Alt+S in GNOME) and it reads MagicCraft:
+each button, field, list row and tick box by its name, including the buttons that
+only show an icon, and each field with the label beside it. The sheet of cards says
+which sheet it is, how many cards are on it and which is selected; a design's mat says
+how many shapes it has and which are selected.
+
 ## Command line
 
 The app's jobs can also run from a terminal. They share the app's blade, printer and

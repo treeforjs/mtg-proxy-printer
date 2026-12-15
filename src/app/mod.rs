@@ -1,6 +1,7 @@
 //! The window: the craft shell (top bar, canvas, inspector, status bar) around the print-and-cut
 //! workflow. Cards → Print → Cut are the three task tabs in the top bar.
 
+mod access;
 mod assets;
 mod canvas;
 mod commands;
@@ -2515,6 +2516,10 @@ impl App {
         if let Some(cmd) = self.palette.show(&ctx, &items) {
             self.pending.push(cmd);
         }
+        if self.palette.open {
+            // The palette's search field has the focus while it's open: name it.
+            access::focused(&ctx, "Search commands, tools and settings");
+        }
         for cmd in std::mem::take(&mut self.pending) {
             self.run(&ctx, &cmd);
         }
@@ -2691,7 +2696,7 @@ mod tests {
     use super::*;
     use craft_ui::Appearance;
 
-    fn demo_project(dir: &Path) -> PathBuf {
+    pub(super) fn demo_project(dir: &Path) -> PathBuf {
         std::fs::create_dir_all(dir).unwrap();
         let mut p = Project::default();
         for (i, copies) in [3u32, 6, 1].into_iter().enumerate() {

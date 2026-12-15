@@ -49,14 +49,14 @@ impl MakeCard {
 
 /// One labelled line of the form.
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, t: &Tokens) {
-    ui.label(RichText::new(label).size(type_size::SMALL).color(t.text_muted));
-    ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(f32::INFINITY));
+    let label = ui.label(RichText::new(label).size(type_size::SMALL).color(t.text_muted));
+    ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(f32::INFINITY)).labelled_by(label.id);
     ui.add_space(space::XS);
 }
 
 fn text_field(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str, rows: usize, t: &Tokens) {
-    ui.label(RichText::new(label).size(type_size::SMALL).color(t.text_muted));
-    ui.add(egui::TextEdit::multiline(value).hint_text(hint).desired_rows(rows).desired_width(f32::INFINITY));
+    let label = ui.label(RichText::new(label).size(type_size::SMALL).color(t.text_muted));
+    ui.add(egui::TextEdit::multiline(value).hint_text(hint).desired_rows(rows).desired_width(f32::INFINITY)).labelled_by(label.id);
     ui.add_space(space::XS);
 }
 
@@ -104,8 +104,9 @@ impl App {
                         });
                         ui.add_space(space::MD);
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("Copies").size(type_size::SMALL).color(t.text_muted));
-                            ui.add(egui::DragValue::new(&mut dlg.copies).range(1..=crate::deck::MAX_COPIES).speed(0.1).suffix("\u{d7}"));
+                            let label = ui.label(RichText::new("Copies").size(type_size::SMALL).color(t.text_muted));
+                            ui.add(egui::DragValue::new(&mut dlg.copies).range(1..=crate::deck::MAX_COPIES).speed(0.1).suffix("\u{d7}"))
+                                .labelled_by(label.id);
                         });
                     });
                     ui.label(RichText::new("Art").size(type_size::SMALL).color(t.text_muted));

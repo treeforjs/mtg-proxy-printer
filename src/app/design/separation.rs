@@ -81,7 +81,9 @@ fn list(ui: &mut Ui, made: &Separated, ly: &mut Layers, t: &Tokens) -> Option<us
             swatch(ui, layer.colour, 18.0, Sense::hover(), t);
             for &c in layer.found.iter().skip(1) {
                 let tip = format!("{} is merged into this layer: click to give it a layer of its own", colour_name(c));
-                if swatch(ui, c, 12.0, Sense::click(), t).on_hover_text(tip).clicked() {
+                let resp = swatch(ui, c, 12.0, Sense::click(), t);
+                crate::app::access::button(&resp, &format!("Give {} a layer of its own", colour_name(c)));
+                if resp.on_hover_text(tip).clicked() {
                     ly.merged.retain(|(from, _)| *from != c);
                 }
             }
@@ -125,7 +127,9 @@ fn list(ui: &mut Ui, made: &Separated, ly: &mut Layers, t: &Tokens) -> Option<us
             ui.label(RichText::new("Left out:").size(type_size::SMALL).color(t.text_muted));
             for f in &made.dropped {
                 let tip = format!("{}, {} of the picture: click to bring it back", colour_name(f.colour), share(f.pixels, made.total));
-                if swatch(ui, f.colour, 14.0, Sense::click(), t).on_hover_text(tip).clicked() {
+                let resp = swatch(ui, f.colour, 14.0, Sense::click(), t);
+                crate::app::access::button(&resp, &format!("Bring back {}", colour_name(f.colour)));
+                if resp.on_hover_text(tip).clicked() {
                     ly.dropped.retain(|c| *c != f.colour);
                 }
             }

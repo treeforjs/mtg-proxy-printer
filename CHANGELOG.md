@@ -392,6 +392,13 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   their units and defaults, the versions, and how a file from an older version is
   brought up to date.
 
+### Keyboard and screen readers
+
+- **Screen readers** can read the app: Orca reads every button, field, list row and
+  tick box by its name, the buttons that only show an icon too. A field is read with
+  the label beside it, and the sheet of cards, a design's mat and the mats to cut say
+  what's on them and what's selected.
+
 ## 0.2.0 (2026-12-13)
 
 ### Cards
