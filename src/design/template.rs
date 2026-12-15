@@ -2,7 +2,7 @@
 //! card, a box for a deck of cards), gift tags and cake toppers, made to the size asked
 //! rather than stretched to it, so flaps and tabs stay the size they work at. Each is an
 //! outline to cut and, where it folds, its folds as a shape of their own set to Score,
-//! grouped with it.
+//! grouped with it. Card dividers print, then cut (see [`games`]).
 
 use std::f64::consts::PI;
 
@@ -41,10 +41,17 @@ pub enum Which {
     Tags,
     Topper,
     DeckBox,
+    Dividers,
 }
 
 impl Which {
-    pub const ALL: [Which; 7] = [Which::TuckBox, Which::LidBox, Which::Envelope, Which::Card, Which::Tags, Which::Topper, Which::DeckBox];
+    pub const ALL: [Which; 8] =
+        [Which::TuckBox, Which::LidBox, Which::Envelope, Which::Card, Which::Tags, Which::Topper, Which::DeckBox, Which::Dividers];
+
+    /// Whether it prints, then cuts, laid out on a page: see [`Templates::make_on`].
+    pub fn prints(self) -> bool {
+        matches!(self, Which::Dividers)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -55,6 +62,7 @@ impl Which {
             Which::Tags => "Gift tags",
             Which::Topper => "Cake topper",
             Which::DeckBox => "Deck box",
+            Which::Dividers => "Card dividers",
         }
     }
 
@@ -77,6 +85,9 @@ impl Which {
             }
             Which::DeckBox => {
                 "Sized for the cards, how many there are and the sleeves they're in, with a little room so the deck slides in and out. It folds and glues like the tuck box, or the box with a lid."
+            }
+            Which::Dividers => {
+                "To sort cards in a box: each the size of a sleeved card, with a tab on top, the tabs stepping across so they don't hide each other. A label a line; one that names a colour (White, Blue, Black, Red, Green, Multicolour or Colourless) prints in it. They print, then cut."
             }
         }
     }
@@ -176,8 +187,10 @@ pub struct Templates {
     pub font: String,
     pub topper_w: f64,
     pub stake: f64,
-    /// The deck a deck box is for.
+    /// The deck a deck box is for, which card dividers are the size of too.
     pub deck: games::Deck,
+    /// Card dividers' labels and tabs.
+    pub dividers: games::Dividers,
 }
 
 impl Default for Templates {
@@ -201,6 +214,7 @@ impl Default for Templates {
             topper_w: 150.0,
             stake: 80.0,
             deck: games::Deck::default(),
+            dividers: games::Dividers::default(),
         }
     }
 }
@@ -208,7 +222,9 @@ impl Default for Templates {
 impl Templates {
     /// The template chosen, made: each part its outline (holes and all) and its folds,
     /// placed from the top-left of the whole. Tags are laid out in rows as wide as
-    /// `material_w` takes, and a deck box is turned to fit it if it can be.
+    /// `material_w` takes, and a deck box is turned to fit it if it can be. Templates that
+    /// print are laid out in rows across it here; [`Templates::make_on`] lays them out on a
+    /// page.
     pub fn make(&self, material_w: f64) -> Result<Vec<Vec<Shape>>, String> {
         Ok(match self.which {
             Which::TuckBox => vec![tuck_box(&self.tuck)?],
@@ -218,6 +234,7 @@ impl Templates {
             Which::Tags => tags(self.tag, self.hole, self.tag_shape, self.tags, material_w)?,
             Which::Topper => vec![topper(&self.words, &self.font, self.topper_w, self.stake)?],
             Which::DeckBox => games::deck_box(&self.deck, material_w)?,
+            Which::Dividers => self.make_on(&games::Sheet::across(material_w))?.parts(),
         })
     }
 }
@@ -284,7 +301,7 @@ fn outline(pts: &[Point]) -> Vec<El> {
 }
 
 /// A shape to cut round the points.
-fn cut(name: &str, pts: &[Point]) -> Shape {
+pub(super) fn cut(name: &str, pts: &[Point]) -> Shape {
     Shape::from_path(&outline(pts), name)
 }
 
@@ -296,7 +313,7 @@ fn folds(name: &str, lines: &[(Point, Point)]) -> Shape {
 
 /// Part of a circle round `c` from `a0` to `a1` degrees (y down, so 90° is straight down): the
 /// points after the one at `a0`.
-fn arc(c: Point, r: f64, a0: f64, a1: f64) -> Vec<Point> {
+pub(super) fn arc(c: Point, r: f64, a0: f64, a1: f64) -> Vec<Point> {
     const STEPS: u32 = 8;
     (1..=STEPS)
         .map(|i| {

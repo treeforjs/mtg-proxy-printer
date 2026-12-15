@@ -55,6 +55,15 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   standard or double-sleeved), with a little room to spare. It's a tuck box, or a box
   with a lid that the cards lie flat in, and **Deck box** under Templates makes one
   for any number of cards of any size.
+- **Card dividers**, under Templates, or from **Make card dividers for this deck** in
+  the command palette while a card project is open: one the size of a sleeved card for
+  each label, with a tab on top, the tabs stepping across in three, four or five
+  places so they don't hide each other. Labels are typed in a line each, or filled in
+  by set or by colour, from the project's cards looked up on Scryfall (by set code
+  when it can't be reached). A divider labelled with a colour prints in it. They
+  print, then cut: each prints its face, tab and label and is cut round its outline,
+  laid out inside the registration marks of a Letter or A4 page, a page at a time
+  when they don't all fit.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

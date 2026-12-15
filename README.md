@@ -707,6 +707,20 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     material, a tuck box is turned if that fits, and a lid goes below its box. With a
     card project open, **Make a deck box for this deck** in the command palette makes
     one for its cards, at the project's card size, in a new design.
+  - **card dividers**, to sort cards in a box: one the size of a sleeved card for
+    each label you type, a line each, with a tab on top. The tabs step across the top
+    in three, four or five places, so they don't hide each other. **By colour** fills
+    in Magic's seven (white, blue, black, red, green, multicolour and colourless), and
+    a divider labelled with one of them prints in it: cream for white, gold for
+    multicolour and grey for colourless. With a card project open, **Make card
+    dividers for this deck** in the command palette looks its cards up on Scryfall and
+    makes a divider for each of its sets, by name, in a new design; **By set** and
+    **By colour** then switch between its sets and its colours. Without Scryfall the
+    sets go by their codes. Dividers print, then cut: each prints its face, its tab
+    and its label, and is cut round its outline. They're laid out in rows inside the
+    registration marks of the page the design prints on (the project's Letter or A4
+    paper, on a mat, when the material isn't paper already), and when they don't all
+    fit, **Page** picks the page of them to add.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour, each piece

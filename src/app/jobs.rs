@@ -91,6 +91,13 @@ pub enum Msg {
         title: String,
         copy: Box<crate::lowink::LowInk>,
     },
+    /// A card project's sets and colours, to label dividers by, and why Scryfall couldn't
+    /// say, if it couldn't.
+    DeckLabels {
+        doc: u64,
+        labels: crate::design::games::DeckLabels,
+        error: Option<String>,
+    },
     /// What getting a new version came to.
     UpdateDone {
         release: crate::updates::Release,

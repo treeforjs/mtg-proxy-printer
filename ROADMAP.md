@@ -38,7 +38,7 @@ Ticked off as each one is done:
 - [x] Repeats: copies of a shape in a grid or round a circle
 - [x] Export a design as SVG, DXF, PDF or PNG
 - [x] A deck box sized for the deck in a project and the sleeves it's in
-- [ ] Card dividers with tabs, by set or colour, printed and cut
+- [x] Card dividers with tabs, by set or colour, printed and cut
 - [ ] Counters and tokens to punch out: +1/+1, poison, life and the like
 
 ### Tools and line types

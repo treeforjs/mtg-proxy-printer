@@ -1846,6 +1846,7 @@ impl App {
                 Msg::LatestRelease(found) => self.latest_release(found),
                 Msg::UpdateDone { release, done } => self.update_done(release, done),
                 Msg::LowInkCopy { title, copy } => self.low_ink_made(title, *copy),
+                Msg::DeckLabels { doc, labels, error } => self.deck_labels_found(ctx, doc, labels, error),
                 Msg::DeckChanged { doc, changes } => {
                     let title = self.doc_by_id(doc).map(|d| d.title()).unwrap_or_default();
                     if changes.is_empty() {

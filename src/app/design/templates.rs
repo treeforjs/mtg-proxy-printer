@@ -1,21 +1,25 @@
 //! The Templates section of the design inspector: a box, an envelope, a folded card, gift
-//! tags, a cake topper or a deck box, made to the size typed in and added to the design.
-//! A card project can make a deck box for its deck, in a new design.
+//! tags, a cake topper, a deck box or card dividers, made to the size typed in and added to
+//! the design. A card project can make a deck box or dividers for its deck, in a new design.
+//! Dividers print: they're laid out on the page the design prints, a page at a time.
 
 use egui::{Id, Ui};
 
 use craft_ui::{Toast, Tokens, Variant};
 
-use super::super::App;
 use super::super::commands::Mode;
 use super::super::doc::Doc;
+use super::super::jobs::Msg;
+use super::super::{App, plural};
 use super::panel::{font_picker, length, note, row};
-use crate::design::games::{Deck, DeckStyle, Sleeves};
+use crate::design::games::{self, Deck, DeckLabels, DeckStyle, Pages, Sheet, Sleeves};
 use crate::design::template::{self, BoxSize, CARD_SIZES, Flap, Fold, TagShape, Templates, Which};
 use crate::design::{Design, Shape, length_text};
 use crate::layout::LayoutSettings;
 
 const SECTION: &str = "design_templates";
+/// The job that looks up a deck's sets and colours for its dividers.
+const LOOKUP_JOB: &str = "Looking up the deck";
 
 fn settings_id() -> Id {
     Id::new("design_template_settings")
@@ -27,26 +31,36 @@ fn kept(ctx: &egui::Context) -> Templates {
 }
 
 /// The template as the settings make it, made again only when they change: a cake topper
-/// welds its letters, which takes a moment.
+/// welds its letters, which takes a moment. One that prints is made on the page the design
+/// prints (`sheet`), and `pages` says how many pages it takes (its pieces are in `parts`).
 #[derive(Clone)]
 struct Made {
     of: Templates,
     material_w: f64,
+    sheet: Option<Result<Sheet, String>>,
     parts: Result<Vec<Vec<Shape>>, String>,
+    pages: Option<Pages>,
     loose: usize,
 }
 
-fn made(ctx: &egui::Context, settings: &Templates, material_w: f64) -> Made {
+fn made(ctx: &egui::Context, settings: &Templates, material_w: f64, sheet: Option<Result<Sheet, String>>) -> Made {
     let id = Id::new("design_template_made");
-    if let Some(m) = ctx.data(|d| d.get_temp::<Made>(id)).filter(|m| m.of == *settings && m.material_w == material_w) {
+    if let Some(m) = ctx.data(|d| d.get_temp::<Made>(id)).filter(|m| m.of == *settings && m.material_w == material_w && m.sheet == sheet) {
         return m;
     }
-    let parts = settings.make(material_w);
+    let (parts, pages) = match &sheet {
+        None => (settings.make(material_w), None),
+        Some(Err(e)) => (Err(e.clone()), None),
+        Some(Ok(sheet)) => match settings.make_on(sheet) {
+            Ok(p) => (Ok(p.clone().parts()), Some(Pages { pieces: Vec::new(), ..p })),
+            Err(e) => (Err(e), None),
+        },
+    };
     let loose = match (&parts, settings.which) {
         (Ok(parts), Which::Topper) => parts.iter().flatten().map(template::loose_pieces).sum(),
         _ => 0,
     };
-    let m = Made { of: settings.clone(), material_w, parts, loose };
+    let m = Made { of: settings.clone(), material_w, sheet, parts, pages, loose };
     ctx.data_mut(|d| d.insert_temp(id, m.clone()));
     m
 }
@@ -84,8 +98,8 @@ fn card_sizes(ui: &mut Ui, salt: &str, size: &mut (f64, f64)) {
     });
 }
 
-/// A deck's cards: their size, how many, the sleeves they're in, and the box's style.
-fn deck_rows(ui: &mut Ui, deck: &mut Deck, inches: bool, t: &Tokens) {
+/// The size of a deck's cards, from the usual ones or typed in.
+fn card_rows(ui: &mut Ui, deck: &mut Deck, inches: bool, t: &Tokens) {
     row(ui, "Cards", t, |ui| {
         let near = |c: &crate::layout::CardSize| (c.width - deck.card.0).abs() < 0.05 && (c.height - deck.card.1).abs() < 0.05;
         let current = crate::layout::CARD_SIZES.iter().find(|c| near(c)).map_or("Custom", |c| c.label);
@@ -100,7 +114,10 @@ fn deck_rows(ui: &mut Ui, deck: &mut Deck, inches: bool, t: &Tokens) {
     if let Some(v) = row(ui, "", t, |ui| pair(ui, deck.card, inches)) {
         deck.card = v;
     }
-    row(ui, "How many", t, |ui| ui.add(egui::DragValue::new(&mut deck.cards).range(1..=1000).speed(0.25)));
+}
+
+/// What a deck's cards are in.
+fn sleeve_row(ui: &mut Ui, deck: &mut Deck, t: &Tokens) {
     row(ui, "Sleeves", t, |ui| {
         egui::ComboBox::from_id_salt("design_template_sleeves").selected_text(deck.sleeves.label()).width(ui.available_width()).show_ui(ui, |ui| {
             for v in Sleeves::ALL {
@@ -110,7 +127,84 @@ fn deck_rows(ui: &mut Ui, deck: &mut Deck, inches: bool, t: &Tokens) {
             }
         });
     });
+}
+
+/// A deck box: the deck's cards, how many, the sleeves they're in, and the box's style.
+fn deck_rows(ui: &mut Ui, deck: &mut Deck, inches: bool, t: &Tokens) {
+    card_rows(ui, deck, inches, t);
+    row(ui, "How many", t, |ui| ui.add(egui::DragValue::new(&mut deck.cards).range(1..=1000).speed(0.25)));
+    sleeve_row(ui, deck, t);
     row(ui, "Style", t, |ui| choice(ui, &mut deck.style, &DeckStyle::ALL, DeckStyle::label));
+}
+
+/// Card dividers: the cards they're for, how their tabs step across, and their labels,
+/// typed in or filled in by set or colour.
+fn divider_rows(ui: &mut Ui, s: &mut Templates, inches: bool, t: &Tokens) {
+    card_rows(ui, &mut s.deck, inches, t);
+    sleeve_row(ui, &mut s.deck, t);
+    let d = &mut s.dividers;
+    row(ui, "Tabs", t, |ui| ui.add(egui::DragValue::new(&mut d.tabs).range(3..=5).speed(0.05).suffix(" across")));
+    row(ui, "Labels", t, |ui| ui.add(egui::TextEdit::multiline(&mut d.labels).desired_rows(4).desired_width(f32::INFINITY)));
+    let sets = d.deck.as_ref().map(|k| k.sets.join("\n")).filter(|s| !s.is_empty());
+    let colours = d.deck.as_ref().map(|k| k.colours.join("\n")).filter(|c| !c.is_empty()).unwrap_or_else(games::all_colours);
+    let mut fill = None;
+    row(ui, "", t, |ui| {
+        ui.add_enabled_ui(sets.is_some(), |ui| {
+            if craft_ui::button(ui, "By set", Variant::Secondary).clicked() {
+                fill.clone_from(&sets);
+            }
+        });
+        if craft_ui::button(ui, "By colour", Variant::Secondary).clicked() {
+            fill = Some(colours);
+        }
+    });
+    if let Some(labels) = fill {
+        d.labels = labels;
+        d.page = 0;
+    }
+    match &d.deck {
+        Some(k) => {
+            let mut text = format!("From {}: {} and {}.", k.name, plural(k.sets.len(), "set"), plural(k.colours.len(), "colour"));
+            if k.unknown > 0 {
+                let cards = if k.unknown == 1 { "1 card's colour isn't".to_owned() } else { format!("{} cards' colours aren't", k.unknown) };
+                text.push_str(&format!(" {cards} known: pictures of your own, or cards Scryfall couldn't find."));
+            }
+            note(ui, &text, t);
+        }
+        None => note(ui, "By set takes a deck: choose Make card dividers for this deck in its project. By colour gives all seven colours.", t),
+    }
+}
+
+/// What a printed template comes to on its page, the page of it to add when it takes more
+/// than one, and what adding it does to the material.
+fn page_rows(ui: &mut Ui, page: &mut usize, p: &Pages, sheet: &Sheet, design: &Design, (one, many): (&str, &str), t: &Tokens) {
+    let n = |k: usize| if k == 1 { format!("1 {one}") } else { format!("{k} {many}") };
+    if p.pages > 1 {
+        note(
+            ui,
+            &format!(
+                "{} fit on {}, so all {} take {} pages. Add a page, print it and cut it out, then come back for the next.",
+                n(p.per_page),
+                sheet.label,
+                p.total,
+                p.pages
+            ),
+            t,
+        );
+        row(ui, "Page", t, |ui| {
+            let mut shown = p.page + 1;
+            if ui.add(egui::DragValue::new(&mut shown).range(1..=p.pages).speed(0.05).suffix(format!(" of {}", p.pages))).changed() {
+                *page = shown.saturating_sub(1);
+            }
+        });
+    } else {
+        note(ui, &format!("{} on {}, printed and then cut out.", n(p.total), sheet.label), t);
+    }
+    if let Some((material, mat)) = sheet.page
+        && (material != design.material || mat != design.mat)
+    {
+        note(ui, &format!("Adding them makes the material {}, on the {}, to print on.", sheet.label, mat.label()), t);
+    }
 }
 
 /// What a deck box holds, and how big it is inside.
@@ -213,16 +307,27 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
                 }
             }
             Which::DeckBox => deck_rows(ui, &mut s.deck, inches, t),
+            Which::Dividers => divider_rows(ui, &mut s, inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
             note(ui, &deck_note(&s.deck, inches), t);
         }
-        let m = made(ui.ctx(), &s, design.material.w);
+        let sheet = s.which.prints().then(|| Sheet::for_design(design, &doc.project.layout));
+        let m = made(ui.ctx(), &s, design.material.w, sheet);
         let mut add = None;
-        match &m.parts {
-            Err(e) => super::super::inspector::warning(ui, e, t),
-            Ok(parts) => {
+        match (&m.parts, &m.sheet, &m.pages) {
+            (Err(e), _, _) => super::super::inspector::warning(ui, e, t),
+            (Ok(parts), Some(Ok(sheet)), Some(p)) => {
+                let noun = ("divider", "dividers");
+                page_rows(ui, &mut s.dividers.page, p, sheet, design, noun, t);
+                let what = s.which.label().to_lowercase();
+                let label = if p.pages > 1 { format!("Add page {} of the {what}", p.page + 1) } else { format!("Add the {what}") };
+                if craft_ui::button(ui, &label, Variant::Primary).clicked() {
+                    add = Some(parts.clone());
+                }
+            }
+            (Ok(parts), _, _) => {
                 if let Some(b) = template::bounds(parts) {
                     let size = format!("{} × {}", crate::design::length_text(b.w(), inches), crate::design::length_text(b.h(), inches));
                     if b.w() > design.material.w + 1e-6 || b.h() > design.material.h + 1e-6 {
@@ -260,7 +365,10 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         ui.data_mut(|d| d.insert_temp(settings_id(), s));
         if let Some(parts) = add {
             let mut ids = Vec::new();
-            doc.edit_design("", now, |d| ids = d.add_template(parts));
+            match &m.sheet {
+                Some(Ok(sheet)) => doc.edit_design("", now, |d| ids = d.add_printed(parts.into_iter().flatten().collect(), sheet)),
+                _ => doc.edit_design("", now, |d| ids = d.add_template(parts)),
+            }
             doc.view.selection = ids;
         }
     });
@@ -272,6 +380,7 @@ impl App {
         let deck = self.doc().is_some_and(|d| !d.project.is_design() && !d.project.cards.is_empty());
         match id {
             "cards.deck_box" => Some(deck),
+            "cards.dividers" => Some(deck && !self.jobs.is_running(LOOKUP_JOB)),
             _ => None,
         }
     }
@@ -280,6 +389,7 @@ impl App {
     pub(in crate::app) fn run_deck_command(&mut self, ctx: &egui::Context, id: &str) -> bool {
         match id {
             "cards.deck_box" => self.deck_box_for_deck(ctx),
+            "cards.dividers" => self.look_up_deck(ctx),
             _ => return false,
         }
         true
@@ -303,6 +413,82 @@ impl App {
                 d.add_template(parts);
             }),
             Err(e) => self.toasts.push(Toast::error(e)),
+        }
+    }
+
+    /// Look up the open project's sets and colours on Scryfall, to make dividers for them.
+    fn look_up_deck(&mut self, ctx: &egui::Context) {
+        if self.jobs.is_running(LOOKUP_JOB) {
+            return;
+        }
+        let Some(d) = self.doc().filter(|d| !d.project.is_design() && !d.project.cards.is_empty()) else { return };
+        let (doc, name, cards) = (d.id, d.title(), d.project.cards.clone());
+        self.jobs.spawn(ctx, LOOKUP_JOB, true, move |r| {
+            let printings = games::printings(&cards);
+            let (found, error) = if printings.is_empty() {
+                (Vec::new(), None)
+            } else {
+                r.progress("Looking up the cards\u{2019} sets and colours", None);
+                match crate::scryfall::Client::new().cards_at(&printings) {
+                    Ok(found) => (found, None),
+                    Err(e) => (Vec::new(), Some(e.to_string())),
+                }
+            };
+            if r.cancelled() {
+                return Err("Stopped looking up the deck.".into());
+            }
+            r.send(Msg::DeckLabels { doc, labels: games::deck_labels(&name, &cards, &found), error });
+            Ok(())
+        });
+    }
+
+    /// A new design with dividers in it for a card project's deck, labelled by set (or by
+    /// colour, when the cards don't say their sets), on the deck's paper, and the Templates
+    /// section open to change them. `error` is why Scryfall couldn't say, if it couldn't.
+    pub(in crate::app) fn deck_labels_found(&mut self, ctx: &egui::Context, doc: u64, labels: DeckLabels, error: Option<String>) {
+        let now = ctx.input(|i| i.time);
+        let Some(d) = self.doc_by_id(doc).filter(|d| !d.project.is_design()) else { return };
+        let (title, layout) = (d.title(), d.project.layout.clone());
+        let mut s = kept(ctx);
+        s.which = Which::Dividers;
+        s.deck.card = crate::layout::card_size(&layout.card).map_or(Deck::default().card, |c| (c.width, c.height));
+        let lines = if labels.sets.is_empty() { &labels.colours } else { &labels.sets };
+        if !lines.is_empty() {
+            s.dividers.labels = lines.join("\n");
+        }
+        s.dividers.page = 0;
+        let unlabelled = labels.sets.is_empty() && labels.colours.is_empty();
+        s.dividers.deck = Some(labels);
+        ctx.data_mut(|d| d.insert_temp(settings_id(), s.clone()));
+        let Some(doc) = self.design_for_deck(&title, layout, "dividers") else { return };
+        let made = doc.design().map(|design| Sheet::for_design(design, &doc.project.layout).and_then(|sheet| Ok((s.make_on(&sheet)?, sheet))));
+        let mut said = Vec::new();
+        match made {
+            Some(Ok((pages, sheet))) => {
+                doc.edit_design("", now, |d| {
+                    d.add_printed(pages.pieces, &sheet);
+                });
+                if pages.pages > 1 {
+                    said.push(Toast::info(format!(
+                        "{} of the {} dividers fit on {}. The rest are on the next pages, under Templates.",
+                        pages.per_page, pages.total, sheet.label
+                    )));
+                }
+            }
+            Some(Err(e)) => said.push(Toast::error(e)),
+            None => {}
+        }
+        if let Some(e) = error {
+            said.push(Toast::info(format!(
+                "Couldn\u{2019}t look up the cards on Scryfall, so their sets go by their codes and their colours aren\u{2019}t known: {e}"
+            )));
+        } else if unlabelled {
+            said.push(Toast::info(format!(
+                "The cards in {title} don\u{2019}t say their sets or colours, so type the dividers\u{2019} labels under Templates."
+            )));
+        }
+        for toast in said {
+            self.toasts.push(toast);
         }
     }
 
@@ -406,5 +592,58 @@ mod tests {
         assert!(doc.undo());
         assert!(doc.design().unwrap().shapes.is_empty());
         assert!(!doc.can_undo());
+    }
+
+    #[test]
+    fn a_card_project_makes_dividers_for_its_sets_on_a_page_to_print() {
+        use crate::design::{Material, print};
+        use crate::project::{CardEntry, Project};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&ctx, Vec::new());
+        let mut time = 0.0;
+        let mut project = Project { cards: vec![CardEntry::from_image(std::path::Path::new("island.png"))], ..Project::default() };
+        project.layout.paper = "a4".into();
+        let id = app.new_doc_id();
+        let mut doc = Doc::new(id, project, None);
+        doc.name = Some("Mono Blue".into());
+        app.add_doc(doc);
+        assert!(app.command_enabled("cards.dividers"));
+        // What the lookup found: two sets, and the colours.
+        let labels = DeckLabels {
+            name: "Mono Blue".into(),
+            sets: vec!["Ice Age".into(), "Modern Horizons 2".into()],
+            colours: vec!["Blue".into(), "Colourless".into()],
+            unknown: 0,
+        };
+        app.deck_labels_found(&ctx, id, labels.clone(), None);
+        frame(&ctx, &mut app, &mut time);
+        assert!(app.designing());
+        assert!(!app.command_enabled("cards.dividers"), "not from a design");
+        let s = kept(&ctx);
+        assert_eq!(s.which, Which::Dividers);
+        assert_eq!(s.dividers.labels(), ["Ice Age", "Modern Horizons 2"]);
+        assert_eq!(s.dividers.deck.as_ref(), Some(&labels));
+        // A design for them, on the deck's A4 paper, that prints and then cuts.
+        let doc = app.doc().unwrap();
+        assert_eq!(doc.title(), "Mono Blue dividers");
+        let design = doc.design().unwrap();
+        assert_eq!(design.shapes.len(), 2);
+        assert!(design.shapes.iter().all(|s| s.print && s.parts.len() == 3));
+        assert_eq!(design.material, Material { w: 210.0, h: 297.0 });
+        assert!(print::check(design, &doc.project.layout).is_ok());
+        assert_eq!(app.modes(), [Mode::Cards, Mode::Print, Mode::Cut]);
+        // Made with the Templates section as it shows them.
+        let m = ctx.data(|d| d.get_temp::<Made>(Id::new("design_template_made"))).unwrap();
+        assert_eq!(m.pages.as_ref().map(|p| (p.total, p.pages)), Some((2, 1)));
+        // All in one undo step, the page and all.
+        let doc = app.doc_mut().unwrap();
+        assert!(doc.undo());
+        let design = doc.design().unwrap();
+        assert!(design.shapes.is_empty() && design.material == Material::default());
+        assert!(!doc.can_undo());
+        // Offline, the dividers are by set code, and it says why.
+        app.deck_labels_found(&ctx, id, DeckLabels { sets: vec!["ICE".into()], ..labels }, Some("No network.".into()));
+        assert!(app.toasts.items().iter().any(|t| t.message.contains("go by their codes and their colours aren\u{2019}t known: No network.")));
+        assert_eq!(kept(&ctx).dividers.labels(), ["ICE"]);
     }
 }

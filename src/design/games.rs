@@ -1,8 +1,19 @@
-//! Things for card games: a deck box sized for a deck and the sleeves it's in.
+//! Things for card games: a deck box sized for a deck and the sleeves it's in, and card
+//! dividers with tabs, labelled by set or colour. The dividers print, then cut: each is a
+//! piece made as Flatten makes one, its face, tab and label printed and only its outline
+//! cut, laid out inside the registration marks of a page a page full at a time.
 
-use super::Shape;
-use super::geom::{self, Affine};
-use super::template::{self, BoxSize, GAP_MM, MIN_MM};
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+
+use super::geom::{self, Affine, Bounds, Point};
+use super::template::{self, BoxSize, GAP_MM, MIN_MM, Templates, Which};
+use super::text::{self, Text, TextAlign};
+use super::{Design, Kind, Material, Shape, print};
+use crate::cutter::gpgl::Mat;
+use crate::layout::LayoutSettings;
+use crate::project::CardEntry;
 
 /// A bare card's thickness. Magic cards are printed on card of about 0.3 mm (12 pt), so
 /// 100 of them stack to about 31 mm.
@@ -170,11 +181,383 @@ fn turned(part: &[Shape]) -> Vec<Shape> {
     part.iter().map(|s| Shape { op: s.op, ..Shape::from_path(&geom::transform(&s.world(), &Affine::rotate(90.0)), &s.name) }).collect()
 }
 
+/// Where printed pieces go: inside a page's registration marks, clear of the space kept
+/// round each mark.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sheet {
+    pub area: Bounds,
+    pub zones: Vec<Bounds>,
+    /// The material and mat a design takes to print the page; None for rows across the
+    /// material, which aren't a page.
+    pub page: Option<(Material, Mat)>,
+    /// What it is, to say what doesn't fit on it: "a Letter portrait page".
+    pub label: String,
+}
+
+impl Sheet {
+    /// The page a design prints: its own material when that's a sheet the printer takes, on
+    /// a mat, or else a page of the paper the layout names, on a mat it fits, since what's
+    /// printed is cut from the page on a mat rather than from the roll.
+    pub fn for_design(design: &Design, layout: &LayoutSettings) -> Result<Sheet, String> {
+        let on = |material: Material, mat: Mat| Design { material, mat, ..Design::default() };
+        let (d, page) = match print::page(&on(design.material, design.mat), layout) {
+            Ok(page) => (on(design.material, design.mat), page),
+            Err(_) => {
+                let paper = crate::layout::paper_size(&layout.paper)
+                    .or_else(|| crate::layout::paper_size("letter"))
+                    .ok_or("There's no paper size to print on.")?;
+                // Legal is longer than the 12 in mat.
+                let mat = if paper.height > 304.8 { Mat::Mat12x24 } else { Mat::Mat12x12 };
+                let d = on(Material { w: paper.width, h: paper.height }, mat);
+                let page = print::page(&d, layout)?;
+                (d, page)
+            }
+        };
+        Ok(Sheet {
+            area: page.area().expand(-0.5),
+            zones: page.clear_zones(),
+            page: Some((d.material, d.mat)),
+            label: format!("a {} page", page.label()),
+        })
+    }
+
+    /// Rows as wide as the material, as long as they need to be.
+    pub fn across(material_w: f64) -> Sheet {
+        Sheet { area: Bounds::new(0.0, 0.0, material_w, f64::INFINITY), zones: Vec::new(), page: None, label: "the material".into() }
+    }
+}
+
+/// Printed pieces laid out a page at a time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pages {
+    /// The pieces of the page asked for, where they go on it.
+    pub pieces: Vec<Shape>,
+    /// Which page that is (from 0), how many fit on a page, how many pages they all take,
+    /// and how many there are in all.
+    pub page: usize,
+    pub per_page: usize,
+    pub pages: usize,
+    pub total: usize,
+}
+
+impl Pages {
+    /// Each piece a part of its own, as templates are made.
+    pub fn parts(self) -> Vec<Vec<Shape>> {
+        self.pieces.into_iter().map(|s| vec![s]).collect()
+    }
+}
+
+/// The room left between printed pieces on a page.
+pub const PRINTED_GAP_MM: f64 = 4.0;
+
+/// Lay `pieces` out in rows `gap` apart, in the middle of the sheet clear of its marks, a
+/// page full at a time, and keep those of page `page` (from 0; the last when there are fewer
+/// pages). `what` names one, to say when not even one fits.
+fn lay_out(pieces: Vec<Shape>, sheet: &Sheet, gap: f64, page: usize, what: &str) -> Result<Pages, String> {
+    let total = pieces.len();
+    let (cw, ch) = pieces.iter().filter_map(Shape::bounds).fold((0.0_f64, 0.0_f64), |(w, h), b| (w.max(b.w()), h.max(b.h())));
+    let a = sheet.area;
+    let inside = if sheet.page.is_some() { " inside the registration marks" } else { "" };
+    let too_big = || format!("{what} doesn't fit on {}{inside}. Make it smaller.", sheet.label);
+    let long = a.h().is_finite();
+    let cols = ((a.w() + gap) / (cw + gap)).floor();
+    let rows = if long { ((a.h() + gap) / (ch + gap)).floor() } else { (total as f64 / cols).ceil().max(1.0) };
+    if !(cols >= 1.0 && rows >= 1.0) {
+        return Err(too_big());
+    }
+    let (cols, rows) = (cols as usize, rows as usize);
+    let x0 = a.x0 + (a.w() - (cols as f64 * (cw + gap) - gap)) / 2.0;
+    let y0 = if long { a.y0 + (a.h() - (rows as f64 * (ch + gap) - gap)) / 2.0 } else { a.y0 };
+    let cells: Vec<Point> = (0..rows)
+        .flat_map(|r| (0..cols).map(move |c| (x0 + c as f64 * (cw + gap), y0 + r as f64 * (ch + gap))))
+        .filter(|&(x, y)| !sheet.zones.iter().any(|z| Bounds::new(x, y, x + cw, y + ch).intersects(z)))
+        .collect();
+    if cells.is_empty() {
+        return Err(too_big());
+    }
+    let per_page = cells.len();
+    let pages = total.div_ceil(per_page).max(1);
+    let page = page.min(pages - 1);
+    let pieces = pieces
+        .into_iter()
+        .skip(page * per_page)
+        .zip(&cells)
+        .map(|(mut s, &(x, y))| {
+            if let Some(b) = s.bounds() {
+                s.x += x + (cw - b.w()) / 2.0 - b.x0;
+                s.y += y + (ch - b.h()) / 2.0 - b.y0;
+            }
+            s
+        })
+        .collect();
+    Ok(Pages { pieces, page, per_page, pages, total })
+}
+
+impl Design {
+    /// Add printed pieces where they are on the sheet, the design taking the sheet's page
+    /// and mat so it prints them, in one go. Returns their ids.
+    pub fn add_printed(&mut self, pieces: Vec<Shape>, sheet: &Sheet) -> Vec<u64> {
+        if pieces.is_empty() {
+            return Vec::new();
+        }
+        if let Some((material, mat)) = sheet.page {
+            self.material = material;
+            self.mat = mat;
+        }
+        pieces.into_iter().map(|s| self.add(s)).collect()
+    }
+}
+
+/// The label laid out in a bold face, its lines centred, on one line or (when it's two
+/// words or more) on two, whichever comes out bigger: as big as `scale` lets it be (the most
+/// a box `w` × `h` can be scaled by to fit), and no bigger than `max_em` (a font size).
+fn fitted(label: &str, max_em: f64, scale: impl Fn(f64, f64) -> f64) -> Option<Text> {
+    let one = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.is_empty() {
+        return None;
+    }
+    let mut tries = vec![one.clone()];
+    // Two lines, broken at the space nearest the middle.
+    if let Some(at) = one.match_indices(' ').map(|(i, _)| i).min_by_key(|i| i.abs_diff(one.len() / 2))
+        && let Some((a, b)) = one.split_at_checked(at)
+    {
+        tries.push(format!("{a}\n{}", b.trim_start()));
+    }
+    let base = Text { bold: text::styles(text::FALLBACK).0, align: TextAlign::Centre, size: 10.0, ..Text::new("") };
+    let mut best: Option<Text> = None;
+    for words in tries {
+        let t = Text { text: words, ..base.clone() };
+        let (w, h) = t.laid().size;
+        if !(w > 0.0 && h > 0.0) {
+            continue;
+        }
+        let size = (t.size * scale(w, h)).min(max_em);
+        if size > 0.0 && best.as_ref().is_none_or(|b| size > b.size + 1e-9) {
+            best = Some(Text { size, ..t });
+        }
+    }
+    best
+}
+
+/// Black or white, whichever reads better on `ink`.
+fn lettering(ink: [u8; 3]) -> [u8; 3] {
+    let luma = 0.299 * f64::from(ink[0]) + 0.587 * f64::from(ink[1]) + 0.114 * f64::from(ink[2]);
+    if luma > 150.0 { [0x1C, 0x1C, 0x1E] } else { [0xFF, 0xFF, 0xFF] }
+}
+
+/// `ink` mixed with plenty of white, for a face that takes little ink.
+fn pale(ink: [u8; 3]) -> [u8; 3] {
+    ink.map(|c| (f64::from(c) + (255.0 - f64::from(c)) * 0.8).round() as u8)
+}
+
+/// How tall a divider's tab is, above the card.
+pub const TAB_MM: f64 = 10.0;
+/// The band of the tab's colour across the top of a divider, under its tab.
+const BAND_MM: f64 = 4.0;
+/// A divider's bottom corners, rounded like a card's.
+const DIVIDER_CORNER_MM: f64 = 3.0;
+/// The biggest a tab's label is, as a font size.
+const TAB_EM_MM: f64 = 5.0;
+
+/// Magic's colours as cards are sorted by them, and the ink a divider for each prints in:
+/// a cream that shows on white paper, the usual blue, black, red and green, gold for cards
+/// of more than one colour, and grey for those of none.
+pub const COLOURS: [(&str, [u8; 3]); 7] = [
+    ("White", [0xF3, 0xEA, 0xCB]),
+    ("Blue", [0x1E, 0x6B, 0xB8]),
+    ("Black", [0x2B, 0x2B, 0x2E]),
+    ("Red", [0xC8, 0x37, 0x2D]),
+    ("Green", [0x2F, 0x80, 0x46]),
+    ("Multicolour", [0xD2, 0xA6, 0x3C]),
+    ("Colourless", [0xB4, 0xB8, 0xBE]),
+];
+/// The ink of a divider whose label isn't one of the colours.
+pub const PLAIN_INK: [u8; 3] = [0xD5, 0xDA, 0xE0];
+/// The letters Magic writes its colours with, in the order of [`COLOURS`].
+const COLOUR_LETTERS: &str = "WUBRG";
+
+/// The ink of a divider with this label: its colour when the label names one of Magic's
+/// (spelt "colour" or "color", or as "gold" or "multi"), or plain.
+pub fn ink_of(label: &str) -> [u8; 3] {
+    let l = label.trim().to_lowercase().replace("color", "colour");
+    let name = match l.as_str() {
+        "gold" | "multi" | "multicoloured" | "multi-colour" | "multi-coloured" => "multicolour",
+        other => other,
+    };
+    COLOURS.iter().find(|(n, _)| n.to_lowercase() == name).map_or(PLAIN_INK, |(_, c)| *c)
+}
+
+/// Card dividers: their labels, a line each, and how their tabs step across.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dividers {
+    pub labels: String,
+    /// How many places across the top the tabs step through.
+    pub tabs: u32,
+    /// Which page of them to add (from 0), when they take more than one.
+    pub page: usize,
+    /// The sets and colours of the deck they were made for, to label them by.
+    pub deck: Option<DeckLabels>,
+}
+
+impl Default for Dividers {
+    fn default() -> Self {
+        Self { labels: all_colours(), tabs: 3, page: 0, deck: None }
+    }
+}
+
+impl Dividers {
+    /// The labels, a divider each: the lines typed, trimmed, blank ones left out.
+    pub fn labels(&self) -> Vec<&str> {
+        self.labels.lines().map(str::trim).filter(|l| !l.is_empty()).collect()
+    }
+}
+
+/// Every colour, a line each.
+pub fn all_colours() -> String {
+    COLOURS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join("\n")
+}
+
+/// One divider for cards `w` × `h`, its tab in place `at` of `tabs` across the top. It
+/// prints a pale face, its tab and a band under it in its ink, and its label on the tab,
+/// and is cut round its outline.
+pub fn divider(label: &str, (w, h): (f64, f64), at: u32, tabs: u32) -> Shape {
+    let tw = w / f64::from(tabs.max(1));
+    let (tx0, tx1) = (tw * f64::from(at), tw * f64::from(at + 1));
+    let slant = (TAB_MM * 0.25).min(tw * 0.15);
+    let t = TAB_MM;
+    // Across the top from the left, up over the tab, its sides slanting in.
+    let mut top = vec![(0.0, t)];
+    if tx0 > 1e-9 {
+        top.push((tx0, t));
+    }
+    top.extend([(tx0 + slant, 0.0), (tx1 - slant, 0.0)]);
+    if tx1 < w - 1e-9 {
+        top.push((tx1, t));
+    }
+    top.push((w, t));
+    let r = DIVIDER_CORNER_MM.min(w / 4.0).min(h / 4.0);
+    let mut pts = top.clone();
+    pts.push((w, t + h - r));
+    pts.extend(template::arc((w - r, t + h - r), r, 0.0, 90.0));
+    pts.push((r, t + h));
+    pts.extend(template::arc((r, t + h - r), r, 90.0, 180.0));
+    let mut band = top;
+    band.extend([(w, t + BAND_MM), (0.0, t + BAND_MM)]);
+    let ink = ink_of(label);
+    let mut piece = template::cut(&format!("{label} divider"), &pts);
+    let (cx, cy) = (piece.x, piece.y);
+    let here = |s: Shape| Shape { x: s.x - cx, y: s.y - cy, ..s };
+    let mut parts =
+        vec![here(Shape { colour: pale(ink), ..template::cut("Face", &pts) }), here(Shape { colour: ink, ..template::cut("Tab", &band) })];
+    let (room_w, room_h) = (tx1 - tx0 - 2.0 * slant - 2.0, t - 3.0);
+    if let Some(words) = fitted(label, TAB_EM_MM, |lw, lh| (room_w / lw).min(room_h / lh)) {
+        parts.push(here(Shape { colour: lettering(ink), ..Shape::new(Kind::Text(words), ((tx0 + tx1) / 2.0, t / 2.0)) }));
+    }
+    piece.parts = parts;
+    piece.colour = ink;
+    piece.print = true;
+    piece
+}
+
+/// A divider for each label, the size of a sleeved card of the deck, laid out on the sheet.
+pub fn dividers(deck: &Deck, d: &Dividers, sheet: &Sheet) -> Result<Pages, String> {
+    let labels = d.labels();
+    if labels.is_empty() {
+        return Err("Type a label for each divider, a line each.".into());
+    }
+    let (w, h) = deck.sleeves.sleeved(deck.card);
+    if w.is_nan() || h.is_nan() || w < 20.0 || h < 20.0 {
+        return Err("A card needs to be at least 20 mm each way.".into());
+    }
+    let tabs = d.tabs.clamp(3, 5);
+    let pieces = labels.iter().enumerate().map(|(k, l)| divider(l, (w, h), k as u32 % tabs, tabs)).collect();
+    lay_out(pieces, sheet, PRINTED_GAP_MM, d.page, "A divider")
+}
+
+/// What a deck's cards say about their sets and colours, to label dividers by.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DeckLabels {
+    /// The deck's name.
+    pub name: String,
+    /// Its sets, by name where Scryfall gave one and by code where not, in alphabetical
+    /// order.
+    pub sets: Vec<String>,
+    /// Its colours, in the order of [`COLOURS`].
+    pub colours: Vec<String>,
+    /// How many of its cards' colours aren't known: pictures of your own, or cards Scryfall
+    /// didn't find.
+    pub unknown: usize,
+}
+
+/// The printings of a deck's cards to look up: the set and collector number of each that
+/// has them, tokens and playtest cards left out.
+pub fn printings(cards: &[CardEntry]) -> Vec<(String, String)> {
+    cards.iter().filter(|c| !c.token && c.playtest.is_none() && c.copies > 0).filter_map(|c| Some((c.set.clone()?, c.number.clone()?))).collect()
+}
+
+/// A deck's sets and colours, from its cards and the card objects Scryfall gave for them
+/// (`found`). A playtest card's colours come from its mana cost. Tokens are left out.
+pub fn deck_labels(name: &str, cards: &[CardEntry], found: &[Value]) -> DeckLabels {
+    let field = |c: &Value, k: &str| c.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+    let card_of =
+        |set: &str, number: &str| found.iter().find(|c| field(c, "set").eq_ignore_ascii_case(set) && field(c, "collector_number") == number);
+    let mut sets = BTreeSet::new();
+    let mut have = [false; 7];
+    let mut unknown = 0;
+    for c in cards.iter().filter(|c| !c.token && c.copies > 0) {
+        let card = c.set.as_deref().zip(c.number.as_deref()).and_then(|(s, n)| card_of(s, n));
+        if let Some(set) = &c.set {
+            sets.insert(card.map(|v| field(v, "set_name")).filter(|n| !n.is_empty()).unwrap_or_else(|| set.to_uppercase()));
+        }
+        let letters = match (&c.playtest, card) {
+            (Some(p), _) => Some(crate::playtest::symbols(&p.cost).concat()),
+            (None, Some(v)) => colours_of(v),
+            (None, None) => None,
+        };
+        match letters.and_then(|l| have.get_mut(colour_index(&l))) {
+            Some(h) => *h = true,
+            None => unknown += 1,
+        }
+    }
+    let colours = COLOURS.iter().zip(have).filter(|(_, h)| *h).map(|((n, _), _)| (*n).to_owned()).collect();
+    DeckLabels { name: name.to_owned(), sets: sets.into_iter().collect(), colours, unknown }
+}
+
+/// A card object's colours, as letters: its own, or its front face's for a card of two
+/// faces.
+fn colours_of(card: &Value) -> Option<String> {
+    let list = card.get("colors").or_else(|| card.get("card_faces")?.as_array()?.first()?.get("colors"))?.as_array()?;
+    Some(list.iter().filter_map(Value::as_str).collect())
+}
+
+/// Which of [`COLOURS`] a card whose colours are these letters goes under.
+fn colour_index(letters: &str) -> usize {
+    let mut found: Vec<usize> = letters.chars().filter_map(|c| COLOUR_LETTERS.find(c)).collect();
+    found.sort_unstable();
+    found.dedup();
+    match found.as_slice() {
+        [] => 6,
+        [one] => *one,
+        _ => 5,
+    }
+}
+
+impl Templates {
+    /// A printed template (card dividers), laid out on the sheet: the page of them asked
+    /// for. Other templates are made with [`Templates::make`].
+    pub fn make_on(&self, sheet: &Sheet) -> Result<Pages, String> {
+        match self.which {
+            Which::Dividers => dividers(&self.deck, &self.dividers, sheet),
+            _ => Err("This template isn't printed.".into()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::design::template::{Templates, Which};
-    use crate::design::{Design, Op};
+    use crate::cutter::gpgl::CutSettings;
+    use crate::design::{Op, cut};
 
     fn near(a: f64, b: f64) -> bool {
         (a - b).abs() < 0.01
@@ -246,5 +629,183 @@ mod tests {
         let ids = d.add_template(parts);
         assert_eq!(ids.len(), 2);
         assert!(d.get(ids[0]).unwrap().group.is_some());
+    }
+
+    fn letter() -> Design {
+        Design { material: Material { w: 215.9, h: 279.4 }, ..Design::default() }
+    }
+
+    fn sheet_of(d: &Design) -> Sheet {
+        Sheet::for_design(d, &LayoutSettings::default()).unwrap()
+    }
+
+    /// Which of `tabs` places across a divider's tab is in.
+    fn tab_place(p: &Shape, tabs: f64) -> f64 {
+        let b = p.bounds().unwrap();
+        let top: Vec<f64> = p.polys()[0].pts.iter().filter(|q| (q.1 - b.y0).abs() < 1e-6).map(|q| q.0).collect();
+        let mid = top.iter().sum::<f64>() / top.len() as f64;
+        ((mid - b.x0) / (b.w() / tabs)).floor()
+    }
+
+    #[test]
+    fn divider_tabs_step_across_and_start_again() {
+        let d = Dividers { labels: "Alpha\nBeta\n\n  Unlimited \nIce Age\nMirage".into(), ..Dividers::default() };
+        assert_eq!(d.labels(), ["Alpha", "Beta", "Unlimited", "Ice Age", "Mirage"]);
+        let pages = dividers(&Deck::default(), &d, &Sheet::across(1000.0)).unwrap();
+        assert_eq!(pages.pieces.len(), 5);
+        let places: Vec<f64> = pages.pieces.iter().map(|p| tab_place(p, 3.0)).collect();
+        assert_eq!(places, [0.0, 1.0, 2.0, 0.0, 1.0]);
+        let five = dividers(&Deck::default(), &Dividers { tabs: 5, ..d.clone() }, &Sheet::across(1000.0)).unwrap();
+        let places: Vec<f64> = five.pieces.iter().map(|p| tab_place(p, 5.0)).collect();
+        assert_eq!(places, [0.0, 1.0, 2.0, 3.0, 4.0]);
+        // The size of a sleeved card, with the tab above it.
+        let b = pages.pieces[0].bounds().unwrap();
+        assert!(near(b.w(), 66.0) && near(b.h(), 91.0 + TAB_MM), "{b:?}");
+        let bare = dividers(&Deck { sleeves: Sleeves::None, ..Deck::default() }, &d, &Sheet::across(1000.0)).unwrap();
+        assert!(near(bare.pieces[0].bounds().unwrap().w(), 63.0));
+        assert!(dividers(&Deck::default(), &Dividers { labels: " \n".into(), ..d }, &Sheet::across(1000.0)).is_err());
+    }
+
+    #[test]
+    fn dividers_print_their_colour_and_label_and_cut_round_them() {
+        let layout = LayoutSettings::default();
+        let mut d = letter();
+        let sheet = sheet_of(&d);
+        let t = Dividers { labels: "Blue\nmulticolor\nModern Horizons 2".into(), ..Dividers::default() };
+        let ids = d.add_printed(dividers(&Deck::default(), &t, &sheet).unwrap().pieces, &sheet);
+        assert_eq!(ids.len(), 3);
+        assert!(print::prints(&d));
+        assert_eq!(print::check(&d, &layout).unwrap().label(), "Letter portrait");
+        // Each is cut once, round its outline: not round its label.
+        assert_eq!(cut::pieces(&d).len(), 3);
+        let stages = print::job(&d, &layout, &CutSettings::default()).unwrap();
+        assert!(stages.iter().all(|s| s.job.marks.is_some()), "found by the marks, where they printed");
+        for (k, (id, ink)) in ids.iter().zip([COLOURS[1].1, COLOURS[5].1, PLAIN_INK]).enumerate() {
+            let s = d.get(*id).unwrap();
+            assert!(s.print && s.parts.len() == 3, "{s:?}");
+            assert_eq!((s.colour, s.parts[1].colour), (ink, ink));
+            let Kind::Text(words) = &s.parts[2].kind else { panic!("{:?}", s.parts[2]) };
+            // The label is inside the tab.
+            let (b, l) = (s.bounds().unwrap(), s.parts[2].bounds().unwrap());
+            let (x0, y0, x1, y1) = (l.x0 + s.x, l.y0 + s.y, l.x1 + s.x, l.y1 + s.y);
+            let tw = b.w() / 3.0;
+            let (tx0, tx1) = (b.x0 + tw * k as f64, b.x0 + tw * (k + 1) as f64);
+            assert!(y0 > b.y0 && y1 < b.y0 + TAB_MM && x0 > tx0 && x1 < tx1, "{:?} in {tx0}..{tx1}", words.text);
+        }
+        // A long label goes on two lines, to be bigger.
+        let Kind::Text(long) = &d.get(ids[2]).unwrap().parts[2].kind else { panic!() };
+        assert_eq!(long.text, "Modern\nHorizons 2");
+        // White on the dark ones, black on the light ones.
+        assert_eq!(lettering(COLOURS[2].1), [0xFF; 3]);
+        assert_eq!(lettering(COLOURS[0].1), [0x1C, 0x1C, 0x1E]);
+    }
+
+    #[test]
+    fn printed_pieces_go_on_a_page_on_a_mat() {
+        let layout = LayoutSettings::default();
+        let letter_page = Material { w: 215.9, h: 279.4 };
+        // The 12 × 12 in material isn't paper: they go on a Letter page instead.
+        assert_eq!(sheet_of(&Design::default()).page, Some((letter_page, Mat::Mat12x12)));
+        // Nor is a page cut from the roll: it goes on a mat.
+        let mut roll = Design { mat: Mat::None, ..letter() };
+        assert!(print::page(&roll, &layout).is_err());
+        let sheet = sheet_of(&roll);
+        assert_eq!(sheet.page, Some((letter_page, Mat::Mat12x12)));
+        roll.add_printed(dividers(&Deck::default(), &Dividers::default(), &sheet).unwrap().pieces, &sheet);
+        assert!(print::check(&roll, &layout).is_ok() && roll.mat == Mat::Mat12x12);
+        // The paper the layout prints on, and Legal on the longer mat.
+        for (paper, material, mat) in
+            [("a4", Material { w: 210.0, h: 297.0 }, Mat::Mat12x12), ("legal", Material { w: 215.9, h: 355.6 }, Mat::Mat12x24)]
+        {
+            let s = Sheet::for_design(&Design::default(), &LayoutSettings { paper: paper.into(), ..LayoutSettings::default() }).unwrap();
+            assert_eq!(s.page, Some((material, mat)), "{paper}");
+        }
+        // A design on paper already keeps it: A4 the long way across, here.
+        let own = Design { material: Material { w: 297.0, h: 210.0 }, ..Design::default() };
+        assert_eq!(sheet_of(&own).page, Some((own.material, Mat::Mat12x12)));
+        assert_eq!(sheet_of(&own).label, "a A4 landscape page");
+        // Adding nothing changes nothing.
+        let mut d = Design::default();
+        assert!(d.add_printed(Vec::new(), &sheet).is_empty() && d == Design::default());
+    }
+
+    #[test]
+    fn dividers_that_dont_fit_on_a_page_take_more() {
+        let d = Dividers::default();
+        assert_eq!(d.labels().len(), 7, "the colours, to start with");
+        let sheet = sheet_of(&letter());
+        let first = dividers(&Deck::default(), &d, &sheet).unwrap();
+        assert_eq!((first.total, first.per_page, first.pages, first.page), (7, 4, 2, 0));
+        for p in &first.pieces {
+            let b = p.bounds().unwrap();
+            assert!(sheet.area.contains_bounds(&b) && !sheet.zones.iter().any(|z| z.intersects(&b)), "{b:?}");
+        }
+        let second = dividers(&Deck::default(), &Dividers { page: 1, ..d.clone() }, &sheet).unwrap();
+        assert_eq!(second.pieces.len(), 3);
+        assert_eq!(second.pieces[0].name, "Green divider");
+        assert_eq!(dividers(&Deck::default(), &Dividers { page: 9, ..d.clone() }, &sheet).unwrap().page, 1, "the last there is");
+        let err = dividers(&Deck { card: (300.0, 88.0), ..Deck::default() }, &d, &sheet).unwrap_err();
+        assert_eq!(err, "A divider doesn't fit on a Letter portrait page inside the registration marks. Make it smaller.");
+    }
+
+    #[test]
+    fn labels_come_from_the_decks_sets_and_colours() {
+        use crate::playtest::PlaytestCard;
+        use crate::project::CardEntry;
+        use serde_json::json;
+        let card = |name: &str, set: &str, number: &str| CardEntry {
+            set: Some(set.into()),
+            number: Some(number.into()),
+            ..CardEntry::from_image(std::path::Path::new(name))
+        };
+        let cards = vec![
+            card("Counterspell.png", "mh2", "267"),
+            card("Brainstorm.png", "ice", "61"),
+            card("Island.png", "lea", "289"),
+            card("Fire // Ice.png", "apc", "128"),
+            card("Delver of Secrets.png", "isd", "51"),
+            CardEntry { token: true, ..card("Treasure.png", "tmh2", "21") },
+            CardEntry { copies: 0, ..card("Sol Ring.png", "c21", "263") },
+            card("Lost.png", "zzz", "1"),
+            CardEntry {
+                playtest: Some(PlaytestCard { cost: "{1}{W}".into(), ..PlaytestCard::default() }),
+                ..CardEntry::from_image(std::path::Path::new("Homebrew.png"))
+            },
+            CardEntry::from_image(std::path::Path::new("My own.png")),
+        ];
+        assert_eq!(printings(&cards).len(), 6, "tokens, playtest cards and those with no copies left out");
+        let found = vec![
+            json!({ "set": "mh2", "set_name": "Modern Horizons 2", "collector_number": "267", "colors": ["U"] }),
+            json!({ "set": "ice", "set_name": "Ice Age", "collector_number": "61", "colors": ["U"] }),
+            json!({ "set": "lea", "set_name": "Limited Edition Alpha", "collector_number": "289", "colors": [] }),
+            json!({ "set": "apc", "set_name": "Apocalypse", "collector_number": "128", "colors": ["R", "U"] }),
+            json!({ "set": "isd", "set_name": "Innistrad", "collector_number": "51",
+                    "card_faces": [{ "colors": ["U"] }, { "colors": ["U"] }] }),
+        ];
+        let l = deck_labels("Mono Blue", &cards, &found);
+        assert_eq!(l.name, "Mono Blue");
+        assert_eq!(l.sets, ["Apocalypse", "Ice Age", "Innistrad", "Limited Edition Alpha", "Modern Horizons 2", "ZZZ"]);
+        assert_eq!(l.colours, ["White", "Blue", "Multicolour", "Colourless"]);
+        assert_eq!(l.unknown, 2, "the card Scryfall didn't find, and the picture of your own");
+        // Labels that name a colour print in it.
+        assert_eq!(ink_of(" Blue "), COLOURS[1].1);
+        assert_eq!(ink_of("Colorless"), COLOURS[6].1);
+        assert_eq!(ink_of("Gold"), COLOURS[5].1);
+        assert_eq!(ink_of("Ice Age"), PLAIN_INK);
+        // Offline, sets are known by their codes, and the colours only of playtest cards.
+        let offline = deck_labels("Mono Blue", &cards, &[]);
+        assert_eq!(offline.sets, ["APC", "ICE", "ISD", "LEA", "MH2", "ZZZ"]);
+        assert_eq!((offline.colours.as_slice(), offline.unknown), (&["White".to_owned()][..], 7));
+    }
+
+    #[test]
+    fn dividers_are_a_printed_template() {
+        let t = Templates { which: Which::Dividers, ..Templates::default() };
+        assert!(Which::Dividers.prints() && !Which::DeckBox.prints());
+        // Made for the material alone, they're in rows across it.
+        assert_eq!(t.make(304.8).unwrap().len(), 7);
+        let on = t.make_on(&sheet_of(&letter())).unwrap();
+        assert_eq!(on.pieces.len(), 4);
+        assert!(Templates { which: Which::DeckBox, ..t }.make_on(&sheet_of(&letter())).is_err());
     }
 }
