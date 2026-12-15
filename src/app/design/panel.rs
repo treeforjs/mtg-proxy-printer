@@ -119,7 +119,9 @@ impl App {
             "design.nest" => {
                 !self.jobs.is_running(super::layout::NEST_JOB) && design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked))
             }
-            "design.trace" | "design.picture_layers" | "design.jigsaw" => design.is_some_and(|d| super::picture::selected_picture(d, sel).is_some()),
+            "design.trace" | "design.picture_layers" | "design.pen_drawing" | "design.jigsaw" => {
+                design.is_some_and(|d| super::picture::selected_picture(d, sel).is_some())
+            }
             // Not on Home: there Ctrl+Plus and Ctrl+Minus change the text size instead.
             "view.fit" | "view.zoom_in" | "view.zoom_out" => design.is_some() && !self.home,
             "design.snap" | "design.units" => design.is_some(),
@@ -178,6 +180,9 @@ impl App {
         }
         if id == "design.trace" {
             self.trace_selected(now);
+            return true;
+        }
+        if self.run_pen_drawing(ctx, id, now) {
             return true;
         }
         if id == "design.picture_layers" {
@@ -443,6 +448,7 @@ impl App {
     pub(in crate::app) fn design_panel(&mut self, ui: &mut Ui, t: &Tokens) {
         let now = ui.input(|i| i.time);
         let nesting = self.jobs.is_running(super::layout::NEST_JOB);
+        let pen_speed = self.settings.cut.tools.pen_speed;
         let Some(doc) = self.docs.get_mut(self.active) else { return };
         let Some(design) = doc.project.design.clone() else { return };
         let sel = doc.view.selection.clone();
@@ -461,6 +467,7 @@ impl App {
             super::geometry::sections(ui, doc, &design, &sel, now, t, &mut self.pending);
             super::repeat::section(ui, doc, &design, &sel, now, t);
             super::picture::sections(ui, doc, &design, &sel, now, t, &mut self.pending);
+            super::pen::section(ui, &design, &sel, pen_speed, t, &mut self.pending);
             arrange_section(ui, &design, &sel, t, &mut self.pending);
             super::ops::rhinestone_section(ui, doc, &design, &sel, now, t);
         }

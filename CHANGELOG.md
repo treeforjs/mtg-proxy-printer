@@ -101,6 +101,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   its colour, then made as a shape in that colour, named after it and grouped with
   the picture, which is hidden; one more click turns on a mat for each colour and
   the marks to line up the layers.
+- **Draw it with the pen**: a picture (a photo, say) made into lines for a pen to
+  draw over it, at its size, more of them where it's darker. Hatching in 1 to 4
+  directions, dots (stippling), one line drawn without lifting the pen, or a spiral
+  that wiggles more where it's darker; with detail, the pen's width and how dark,
+  shown on the mat as the pen will draw it, with about how long it takes. It's
+  made as one shape drawn with a pen, and the picture is hidden.
 - **A shape library** of a hundred shapes, from the shapes button on the rail or
   **Find a shape** in the command palette: basic shapes the rail hasn't room for
   (rounded rectangles, semicircles, arches, rings, crescents, crosses, teardrops),

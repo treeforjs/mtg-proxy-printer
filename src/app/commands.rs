@@ -160,6 +160,10 @@ pub const COMMANDS: &[Command] = &[
     ),
     kw(cmd("design.trace", "Trace the picture", "Design › Pictures", Some("spline")), "outline cut round contour print then cut vector"),
     kw(
+        cmd("design.pen_drawing", "Draw the picture with the pen", "Design › Pictures", Some("signature")),
+        "photo portrait hatching hatch crosshatch cross stipple stippling dots pointillism one continuous single line tsp spiral pen plotter sketch ink",
+    ),
+    kw(
         cmd("design.picture_layers", "Make the picture into layers of vinyl", "Design › Pictures", Some("layers")),
         "colours colors trace by colour flatten separate posterise posterize layered decal htv iron-on stack",
     ),

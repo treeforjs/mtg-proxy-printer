@@ -13,6 +13,7 @@ mod ops;
 mod pages;
 mod panel;
 mod pdf;
+mod pen;
 mod points;
 pub(super) mod print;
 
@@ -365,6 +366,7 @@ pub fn show(ui: &mut Ui, doc: &mut Doc, cut_step: bool, t: &Tokens) -> Commands 
     overlay(ui, &painter, doc, &shown, &resp, m, t);
     picture::trace_preview(&painter, doc, &shown, m);
     separation::preview(&painter, doc, &shown, m);
+    pen::mat_preview(&painter, doc, &shown, m);
     repeat::preview(&painter, doc, &shown, m);
 
     rulers(ui, area, draw, m, &design, t);

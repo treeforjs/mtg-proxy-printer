@@ -1076,6 +1076,28 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   mat for each colour** and **Marks to line up the layers**, to cut each from vinyl
   of its colour and stack them. The same picture always gives the same colours and
   layers.
+- **Draw it with the pen**, from a picture (a photo, say): select it and open **Draw
+  it with the pen** in the inspector (or **Draw the picture with the pen** from the
+  search box). It's made into lines for a pen to draw over the picture, at its size,
+  more of them where it's darker. **Hatching** draws straight lines in 1 to 4
+  **Directions**: every fourth line where it's light, then every second, then all of
+  them, and the next direction across them as it gets darker. **Dots** (stippling)
+  puts dots closer together where it's darker, each a small circle the pen goes
+  round, taken in the order that goes from each to the nearest. **One line** goes
+  through points placed like the dots, from each to the nearest and then shortened
+  where it crosses itself, and is drawn without lifting the pen. **Spiral**
+  winds one line out from the middle, wiggling more where it's darker; it's round,
+  as big as fits in the picture. **Detail** sets how close the lines and dots get
+  where it's darkest, from just over the pen's width to a few times it, **Pen width**
+  is the width of the line your pen draws (0.5 mm to start with), and **How dark**
+  draws the middle tones darker or lighter. What's taken out of the picture's
+  background stays white. The lines show on the mat over the picture, the width
+  your pen draws them, with how many there are, how long, and about how long the pen
+  takes over them at the pen's speed (under Pen in the Cut step). **Make the pen
+  drawing** adds them as one shape set to Draw with a pen, named after the picture,
+  and hides the picture so it isn't printed under them, as one step to undo. Very
+  fine settings on a big picture are kept to 20,000 dots, 6,000 points for one line
+  or 40,000 lines, and it says so.
 - **Select** by clicking, Shift-click to add to the selection, or drag a box over
   shapes. Drag to move. Drag a corner to size (hold Shift to stretch freely), a side
   to stretch one way, and the round handle above to turn (Shift turns in steps of
