@@ -119,6 +119,10 @@ pub const COMMANDS: &[Command] = &[
         "open outline vector cut file svg dxf inkscape illustrator cad png jpg jpeg photo image picture",
     ),
     kw(cmd("design.trace", "Trace the picture", "Design › Pictures", Some("spline")), "outline cut round contour print then cut vector"),
+    kw(
+        cmd("design.picture_layers", "Make the picture into layers of vinyl", "Design › Pictures", Some("layers")),
+        "colours colors trace by colour flatten separate posterise posterize layered decal htv iron-on stack",
+    ),
     kw(cmd("design.text_to_letters", "Turn text into letters", "Design › Text", Some("ungroup")), "split separate characters"),
     kw(cmd("design.text_to_shape", "Turn text into a shape", "Design › Text", Some("spline")), "outline convert path"),
     kw(

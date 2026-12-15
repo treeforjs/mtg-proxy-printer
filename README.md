@@ -800,6 +800,23 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   you go; **Make the cut outline** adds it as a shape just behind the picture,
   grouped with it. Pictures print rather than cut, so the Cut step shows them dashed
   and marked "Printed, not cut".
+- **Layers of vinyl, a colour each**, from a picture: a logo, a cartoon or card art
+  made into a layered decal. Its colours are flattened to as many as you choose, 2
+  to 8 (the background left out once it's taken out), and listed with how much of
+  the picture each covers. Leave a colour out and its pixels go to the nearest colour
+  kept; merge one into another to cut them as one; move a layer up or down. Layer 1,
+  at the bottom, is the colour covering the most unless you choose otherwise.
+  **Stacked** layers each go under the pieces of the layers above that sit on them,
+  reaching the **overlap** (half a millimetre to start with) past their edges, so no
+  gaps show if a layer goes down a little off; **side by side**, each colour is only
+  where it is. Pieces smaller than **Smallest** go to the colour round them, and
+  **Detail** and **Smoothing** are Trace's. Each layer shows on the mat in its colour
+  as you go. **Make the layers** adds a shape for each, in its colour and named after
+  it ("Layer 1, dark blue"), grouped with the picture, which is hidden rather than
+  deleted, all as one step to undo. With the layers selected, one click turns on **A
+  mat for each colour** and **Marks to line up the layers**, to cut each from vinyl
+  of its colour and stack them. The same picture always gives the same colours and
+  layers.
 - **Select** by clicking, Shift-click to add to the selection, or drag a box over
   shapes. Drag to move. Drag a corner to size (hold Shift to stretch freely), a side
   to stretch one way, and the round handle above to turn (Shift turns in steps of

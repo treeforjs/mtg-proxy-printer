@@ -50,6 +50,15 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   colour or its shape, with detail, smoothing and outer edge only, previewed in pink
   on the mat before the outline is made. Pictures print rather than cut; the Cut
   step shows them dashed.
+- **Layers of vinyl, a colour each**, from a picture: its colours flattened to 2 to
+  8, the background left out, the same every time, each traced into a layer of its
+  own for a layered decal. Leave colours out, merge them or change their order (the
+  colour covering most goes at the bottom to start with); stack the layers, each
+  reaching an overlap under the ones above it, or lay them side by side. Specks too
+  small to weed go to the colour round them. Each layer is previewed on the mat in
+  its colour, then made as a shape in that colour, named after it and grouped with
+  the picture, which is hidden; one more click turns on a mat for each colour and
+  the marks to line up the layers.
 - **A shape library** of a hundred shapes, from the shapes button on the rail or
   **Find a shape** in the command palette: basic shapes the rail hasn't room for
   (rounded rectangles, semicircles, arches, rings, crescents, crosses, teardrops),

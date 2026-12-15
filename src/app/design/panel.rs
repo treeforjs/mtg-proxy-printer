@@ -109,7 +109,7 @@ impl App {
             "design.nest" => {
                 !self.jobs.is_running(super::layout::NEST_JOB) && design.is_some_and(|d| d.shapes.iter().any(|s| !s.hidden && !s.locked))
             }
-            "design.trace" => design.is_some_and(|d| super::picture::selected_picture(d, sel).is_some()),
+            "design.trace" | "design.picture_layers" => design.is_some_and(|d| super::picture::selected_picture(d, sel).is_some()),
             "view.fit" | "view.zoom_in" | "view.zoom_out" | "design.snap" | "design.units" => design.is_some(),
             _ if id.starts_with("design.add_") => true,
             _ if id.starts_with("design.") => !sel.is_empty(),
@@ -162,6 +162,10 @@ impl App {
         }
         if id == "design.trace" {
             self.trace_selected(now);
+            return true;
+        }
+        if id == "design.picture_layers" {
+            self.picture_layers_selected(now);
             return true;
         }
         if self.run_library(ctx, id) {

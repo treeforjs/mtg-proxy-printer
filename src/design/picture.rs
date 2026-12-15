@@ -1,6 +1,7 @@
 //! Pictures in designs: PNG and JPG photos and drawings, kept inside the design file so it
 //! needs nothing else to open. A picture prints rather than cuts. Its background can be
-//! taken out, and it can be traced into outlines to cut round it.
+//! taken out, and it can be traced into outlines to cut round it, or into layers of vinyl, a
+//! colour each (see [`super::separation`]).
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -9,6 +10,7 @@ use image::{ImageDecoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 use super::geom::{self, Affine, El, Point, Poly};
+use super::separation::{Layers, Palette};
 use super::{Design, Kind, MM_PER_INCH, Shape};
 
 /// The kinds of picture that can be added, by extension.
@@ -127,6 +129,9 @@ pub struct Picture {
     pub background: Background,
     #[serde(default, skip_serializing_if = "Trace::is_default")]
     pub trace: Trace,
+    /// How it's made into layers of vinyl, a colour each.
+    #[serde(default, skip_serializing_if = "Layers::is_default")]
+    pub layers: Layers,
     /// The decoded pixels and what's made from them, shared by every copy of the picture
     /// (undo keeps a copy of the design for every step).
     #[serde(skip)]
@@ -136,7 +141,13 @@ pub struct Picture {
 impl PartialEq for Picture {
     fn eq(&self, o: &Self) -> bool {
         // The same file, the same size and the same settings: the cache follows from them.
-        self.data == o.data && self.px == o.px && self.w == o.w && self.h == o.h && self.background == o.background && self.trace == o.trace
+        self.data == o.data
+            && self.px == o.px
+            && self.w == o.w
+            && self.h == o.h
+            && self.background == o.background
+            && self.trace == o.trace
+            && self.layers == o.layers
     }
 }
 
@@ -149,6 +160,7 @@ impl std::fmt::Debug for Picture {
             .field("h", &self.h)
             .field("background", &self.background)
             .field("trace", &self.trace)
+            .field("layers", &self.layers)
             .finish()
     }
 }
@@ -163,7 +175,13 @@ struct Cache {
     shown: Mutex<Option<(Background, Arc<Shown>)>>,
     /// What the background settings take out of the small copy.
     small_removed: Mutex<Option<(Background, Arc<Vec<bool>>)>>,
+    /// The colours found for its layers.
+    palette: Mutex<Option<FoundFor>>,
 }
+
+/// Colours found for a picture's layers, with the background settings and the number of
+/// colours they were found with.
+type FoundFor = ((Background, usize), Arc<Palette>);
 
 /// A picture ready to draw: premultiplied, its background taken out, and smaller copies of
 /// it, each half the size of the last, to draw it small without it looking rough.
@@ -190,6 +208,7 @@ impl Picture {
             h: tidy(f64::from(ph) / ppi * MM_PER_INCH),
             background: Background::default(),
             trace: Trace::default(),
+            layers: Layers::default(),
             cache: Arc::new(cache),
         })
     }
@@ -220,7 +239,8 @@ impl Picture {
         self.cache.image.get_or_init(|| decode(&self.data).ok().map(Arc::new)).clone()
     }
 
-    fn small(&self) -> Option<Arc<RgbaImage>> {
+    /// The copy tracing works on.
+    pub(super) fn small(&self) -> Option<Arc<RgbaImage>> {
         self.cache
             .small
             .get_or_init(|| {
@@ -237,7 +257,8 @@ impl Picture {
             .clone()
     }
 
-    fn small_removed(&self, small: &RgbaImage) -> Arc<Vec<bool>> {
+    /// Which pixels of the copy tracing works on the background settings take out.
+    pub(super) fn small_removed(&self, small: &RgbaImage) -> Arc<Vec<bool>> {
         if let Ok(c) = self.cache.small_removed.lock()
             && let Some((bg, r)) = &*c
             && *bg == self.background
@@ -249,6 +270,25 @@ impl Picture {
             *c = Some((self.background, r.clone()));
         }
         r
+    }
+
+    /// The colours its layers are made from (see [`super::separation`]): found once for the
+    /// background settings and the number of colours.
+    pub fn palette(&self) -> Option<Arc<Palette>> {
+        let key = (self.background, self.layers.count());
+        if let Ok(c) = self.cache.palette.lock()
+            && let Some((k, p)) = &*c
+            && *k == key
+        {
+            return Some(p.clone());
+        }
+        let img = self.small()?;
+        let removed = self.small_removed(&img);
+        let palette = Arc::new(super::separation::palette(&img, &removed, key.1));
+        if let Ok(mut c) = self.cache.palette.lock() {
+            *c = Some((key, palette.clone()));
+        }
+        Some(palette)
     }
 
     /// The picture's main colours, the commonest first: to pick one to take out or trace.
@@ -618,13 +658,27 @@ pub fn trace(img: &RgbaImage, removed: &[bool], t: &Trace, w_mm: f64, h_mm: f64)
         return Traced::default();
     }
     let field = field(img, removed, t);
-    let loops = contours(&field, w as usize, h as usize);
+    outlines(&field, (w, h), t, (w_mm, h_mm), speck(w, h, t.detail))
+}
+
+/// The smallest speck, in square pixels, that tracing a picture `w` × `h` pixels keeps: a
+/// fiftieth of the picture across with no detail, a five-hundredth with all of it.
+pub fn speck(w: u32, h: u32, detail: f64) -> f64 {
+    let speck = f64::from(w.max(h)) * (0.02 - 0.018 * (detail / 100.0).clamp(0.0, 1.0));
+    (speck * speck).max(2.0)
+}
+
+/// The outlines where `field` (`w` × `h` pixels, row by row, more than nothing inside what's
+/// traced) crosses nothing, for a picture `w_mm` × `h_mm`, leaving out loops smaller than
+/// `min_area` square pixels: marching squares round what's traced, then fewer points where
+/// they make no difference, then curves through them.
+pub fn outlines(field: &[f32], (w, h): (u32, u32), t: &Trace, (w_mm, h_mm): (f64, f64), min_area: f64) -> Traced {
+    if w == 0 || h == 0 {
+        return Traced::default();
+    }
+    let loops = contours(field, w as usize, h as usize);
     let detail = (t.detail / 100.0).clamp(0.0, 1.0);
     let smooth = (t.smoothing / 100.0).clamp(0.0, 1.0);
-    // Specks smaller than this square are left out: a fiftieth of the picture across with
-    // no detail, a five-hundredth with all of it.
-    let speck = f64::from(w.max(h)) * (0.02 - 0.018 * detail);
-    let min_area = (speck * speck).max(2.0);
     let mut polys: Vec<Poly> = loops.into_iter().filter(|p| p.area2().abs() / 2.0 >= min_area).collect();
     if t.outer {
         polys = outermost(polys);

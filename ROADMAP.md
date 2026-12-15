@@ -40,7 +40,7 @@ Ticked off as each one is done:
 - [x] A deck box sized for the deck in a project and the sleeves it's in
 - [x] Card dividers with tabs, by set or colour, printed and cut
 - [x] Counters and tokens to punch out: +1/+1, poison, life and the like
-- [ ] A picture into layers of vinyl: its colours flattened, and each traced into a
+- [x] A picture into layers of vinyl: its colours flattened, and each traced into a
       layer of its own
 - [ ] Text along any path, not only round a circle
 - [ ] Guides dragged out of the rulers, for shapes to snap to

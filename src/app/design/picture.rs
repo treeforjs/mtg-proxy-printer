@@ -1,6 +1,6 @@
 //! Pictures on the canvas: their settings in the inspector (the background taken out, and
-//! tracing them into outlines, shown on the mat before they're made), and how they look on
-//! the Cut step, where they're printed rather than cut.
+//! tracing them into outlines or layers of vinyl, shown on the mat before they're made), and
+//! how they look on the Cut step, where they're printed rather than cut.
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Ui, vec2};
 
@@ -37,7 +37,7 @@ pub fn selected_picture<'a>(design: &'a Design, sel: &[u64]) -> Option<&'a Shape
 }
 
 /// Change a picture, as an undo step (or one step for changes close together with `key`).
-fn edit_picture(doc: &mut Doc, id: u64, key: &'static str, now: f64, f: impl FnOnce(&mut Picture)) {
+pub(super) fn edit_picture(doc: &mut Doc, id: u64, key: &'static str, now: f64, f: impl FnOnce(&mut Picture)) {
     doc.edit_design(key, now, |d| {
         if let Some(Shape { kind: Kind::Image(p), .. }) = d.get_mut(id) {
             f(p);
@@ -46,7 +46,7 @@ fn edit_picture(doc: &mut Doc, id: u64, key: &'static str, now: f64, f: impl FnO
 }
 
 /// A percentage, 0–100, on a slider.
-fn percent(ui: &mut Ui, v: &mut f64, tip: &str) -> bool {
+pub(super) fn percent(ui: &mut Ui, v: &mut f64, tip: &str) -> bool {
     ui.add(egui::Slider::new(v, 0.0..=100.0).suffix("%").max_decimals(0)).on_hover_text(tip).changed()
 }
 
@@ -70,16 +70,22 @@ fn colour_choice(ui: &mut Ui, p: &Picture, colour: &mut [u8; 3], t: &Tokens) -> 
     changed
 }
 
-/// The Picture and Trace sections, when the selection has a picture in it.
+/// The Picture, Trace and Layers of vinyl sections, when the selection has a picture in it.
 pub(super) fn sections(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], now: f64, t: &Tokens, pending: &mut Vec<String>) {
     let Some(s) = selected_picture(design, sel) else {
         doc.view.trace_open = false;
+        doc.view.layers.open = false;
+        super::separation::made_section(ui, doc, design, sel, now, t);
         return;
     };
     let Kind::Image(p) = &s.kind else { return };
     picture_section(ui, doc, s.id, p, now, t);
     let open = craft_ui::section(ui, "design_trace", "Trace a cut outline", false, |ui| trace_section(ui, doc, s.id, p, now, t, pending));
     doc.view.trace_open = open.is_some();
+    let open = craft_ui::section(ui, "design_picture_layers", "Layers of vinyl, a colour each", false, |ui| {
+        super::separation::section(ui, doc, design, s, p, now, t, pending)
+    });
+    doc.view.layers.open = open.is_some();
 }
 
 /// How sharp the picture is at its size, and its background.
