@@ -877,6 +877,30 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     room, each with its own overlap or tab, to join in a ring; when they don't all fit
     on the material together, turn on **A mat for each colour** in the Cut step and they
     go on as many mats as they need.
+  - a **pop-up card**, cut in one piece that folds across the middle and stands open
+    at a right angle, its top half the back and its bottom half the floor, with up to
+    four pop-ups cut and scored across the fold, spaced evenly along it in order.
+    **Size** is the card folded: how wide it is along the fold, and how tall from it.
+    A **Box** (a parallel fold) is a strip between two cuts, folded up from the floor
+    and over to the back: its **Height** is how high its top stands, and its **Depth**
+    how far it stands out from the back. A **V-fold** is a slit across the fold with
+    folds from its ends to the fold either side, so a beak pops out towards you: its
+    **Width** along the fold, and its **Reach**, how far the slit goes each side of the
+    fold, no more than half its width. **Picture or shape** stands the picture or
+    shape you've selected on a box: it's moved onto the card at the **Height** you
+    give, its bottom on the front of a box half as tall as it, and above the box the
+    card is cut round it, so it rises as the card opens. A picture is cut round what's
+    left with its background taken out, and prints; a shape is hidden, so it isn't cut
+    out as well. A part of it that would stand clear of the box on its own is pointed
+    out, as it would come loose. Each pop-up has to fold flat inside the card when it's
+    shut, and the section says when one would reach past the edge. Valley folds are
+    scored and mountain folds cut in dashes, so you can tell them apart, and the cuts
+    and mountain folds show a shade darker than the card: with the side that faced up
+    as it was cut towards you, fold the valleys towards you and the mountains away,
+    then shut the card with the pop-ups inside and press it flat. **Cover** adds a
+    plain folded card 3 mm bigger at its edges, its fold in line with the card's, to
+    glue the card into round its edges, clear of the pop-ups, hiding the holes they
+    leave.
 
   The section says how big it comes out and warns when that's bigger than the
   material. **Add** puts it in the middle of the material in one colour, each piece

@@ -46,7 +46,7 @@ Ticked off as each one is done:
 - [ ] PDF, EPS and AI import
 - [x] Paper dice: d4 to d20 nets with glue tabs and printed numbers
 - [x] Cones and cylinders unrolled: lampshades, party hats and cup sleeves
-- [ ] Pop-up cards: V-folds, parallel folds and a pop-up from a picture
+- [x] Pop-up cards: V-folds, parallel folds and a pop-up from a picture
 - [ ] Shadow boxes: a picture in stacked layers of card, with spacer frames
 - [ ] Papercraft from 3D models: an OBJ or STL unfolded into nets with numbered tabs
 - [ ] Sewing and quilting: pattern pieces with seam allowance and notches

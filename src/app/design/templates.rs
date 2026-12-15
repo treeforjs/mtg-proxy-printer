@@ -6,7 +6,7 @@
 //! when there's one. A QR code or barcode prints like them, or is cut from vinyl. A monogram
 //! is welded into one piece, or kept as letters. Paper dice print their numbers like
 //! counters, or have them drawn with the pen. A cone or cylinder is split to fit the
-//! design's material.
+//! design's material. A pop-up card stands up the selected picture or shape.
 
 use egui::{Id, Ui};
 
@@ -23,6 +23,7 @@ use crate::design::dice::{self, Dice, Die, Numbers, SizeBy};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
 use crate::design::jigsaw::{self, Jigsaw};
 use crate::design::monogram::{self, Frame as MonogramFrame, Monogram, Style};
+use crate::design::popup::{self, Pop, PopUp, PopUpCard};
 use crate::design::rolled::{self, Form, Join, Rolled};
 use crate::design::template::{self, BoxSize, CARD_SIZES, Flap, Fold, TagShape, Templates, Which};
 use crate::design::{Design, Op, Shape, length_text};
@@ -525,6 +526,89 @@ fn rolled_note(ui: &mut Ui, r: &Rolled, inches: bool, t: &Tokens) {
     }
 }
 
+/// A pop-up card: its size folded, its pop-ups each with their sizes, and its cover.
+fn popup_rows(ui: &mut Ui, c: &mut PopUpCard, inches: bool, t: &Tokens) {
+    if let Some(v) = row(ui, "Size", t, |ui| pair(ui, c.size, inches)) {
+        c.size = v;
+    }
+    let mut remove = None;
+    for i in 0..c.pops.len() {
+        let picture_taken = c.pops.iter().enumerate().any(|(j, p)| j != i && p.kind == Pop::Picture);
+        let Some(p) = c.pops.get_mut(i) else { continue };
+        row(ui, &format!("Pop-up {}", i + 1), t, |ui| {
+            let mut kind = p.kind;
+            let width = (ui.available_width() - 80.0).max(60.0);
+            egui::ComboBox::from_id_salt(("design_template_pop", i)).selected_text(kind.label()).width(width).show_ui(ui, |ui| {
+                for k in Pop::ALL {
+                    ui.add_enabled_ui(k != Pop::Picture || !picture_taken, |ui| {
+                        if ui.selectable_label(kind == k, k.label()).clicked() {
+                            kind = k;
+                        }
+                    });
+                }
+            });
+            if kind != p.kind {
+                *p = PopUp::new(kind);
+            }
+            if craft_ui::button(ui, "Remove", Variant::Ghost).clicked() {
+                remove = Some(i);
+            }
+        });
+        let min = popup::MIN_MM;
+        let lengths: Vec<(&str, &mut f64)> = match p.kind {
+            Pop::Box => vec![("Width", &mut p.width), ("Height", &mut p.height), ("Depth", &mut p.depth)],
+            Pop::V => vec![("Width", &mut p.width), ("Reach", &mut p.height)],
+            Pop::Picture => vec![("Height", &mut p.height), ("Depth", &mut p.depth)],
+        };
+        for (label, v) in lengths {
+            if let Some(n) = row(ui, label, t, |ui| length(ui, *v, inches, min)) {
+                *v = n;
+            }
+        }
+    }
+    if let Some(i) = remove {
+        c.pops.remove(i);
+    }
+    if c.pops.len() < popup::MOST_POPS {
+        row(ui, "", t, |ui| {
+            if craft_ui::button(ui, "Add a pop-up", Variant::Secondary).clicked() {
+                c.pops.push(PopUp::new(Pop::Box));
+            }
+        });
+    }
+    row(ui, "Cover", t, |ui| ui.checkbox(&mut c.cover, "A card to glue it into"));
+}
+
+/// How a pop-up card's folds fold, what happens to the picture it stands up, and the cover.
+fn popup_note(ui: &mut Ui, c: &PopUpCard, t: &Tokens) {
+    note(
+        ui,
+        "Valley folds are scored: with the side that faced up as it was cut towards you, fold them towards you. Mountain folds are cut in dashes: fold them away from you. Then shut the card with the pop-ups inside and press it flat.",
+        t,
+    );
+    if c.pops.iter().any(|p| p.kind == Pop::Picture)
+        && let Some(f) = &c.figure
+    {
+        let what = if matches!(f.kind, crate::design::Kind::Image(_)) {
+            "The picture is moved onto the card and stands on a box half as tall as it; above the box, the card is cut round it, round what's left with its background taken out. It prints, then the card is cut."
+        } else {
+            "The shape is moved onto the card and stands on a box half as tall as it; above the box, the card is cut round it. The shape itself is hidden, so it isn't cut out too."
+        };
+        note(ui, what, t);
+    }
+    if c.cover {
+        note(ui, "Glue the card into the cover round its edges, clear of the pop-ups, to hide the holes they leave.", t);
+    }
+}
+
+/// The one shape selected, when it's a picture or a shape with an inside, to stand up on a
+/// pop-up card.
+fn selected_figure<'a>(design: &'a Design, sel: &[u64]) -> Option<&'a Shape> {
+    let mut chosen = design.shapes.iter().filter(|s| sel.contains(&s.id) && !s.hidden);
+    let first = chosen.next()?;
+    (chosen.next().is_none() && (matches!(first.kind, crate::design::Kind::Image(_)) || first.is_closed())).then_some(first)
+}
+
 /// Which code a template is, if it's one.
 fn code_of(which: Which) -> Option<Code> {
     match which {
@@ -575,6 +659,7 @@ fn add_made(doc: &mut Doc, m: &Made, over: Option<u64>, now: f64) -> Vec<u64> {
             let added = d.add_jigsaw(parts.into_iter().flatten().collect(), over);
             ids = d.with_groups(&added);
         }),
+        _ if m.of.which == Which::PopUp => doc.edit_design("", now, |d| ids = d.add_pop_up(parts, m.of.popup.figure.as_ref().map(|f| f.id))),
         _ => doc.edit_design("", now, |d| ids = d.add_template(parts)),
     }
     // Pages added along the canvas are brought into view.
@@ -731,6 +816,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
             Which::Monogram => monogram_rows(ui, &mut s.monogram, inches, t),
             Which::Dice => dice_rows(ui, &mut s.dice, inches, t),
             Which::Cone => rolled_rows(ui, &mut s.rolled, inches, t),
+            Which::PopUp => popup_rows(ui, &mut s.popup, inches, t),
         }
         note(ui, s.which.about(), t);
         if s.which == Which::DeckBox {
@@ -745,6 +831,10 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         }
         // A cone or cylinder is split to fit the material it's cut from.
         making.rolled.room = (design.material.w, design.material.h);
+        // A pop-up card stands up the picture or shape selected.
+        if s.which == Which::PopUp && s.popup.pops.iter().any(|p| p.kind == Pop::Picture) {
+            making.popup.figure = selected_figure(design, &doc.view.selection).cloned();
+        }
         if s.which == Which::Jigsaw {
             jigsaw_note(ui, &making.jigsaw, over.is_some(), design, doc, t);
         }
@@ -756,6 +846,9 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         }
         if s.which == Which::Cone {
             rolled_note(ui, &making.rolled, inches, t);
+        }
+        if s.which == Which::PopUp {
+            popup_note(ui, &making.popup, t);
         }
         let sheet = s.prints().then(|| Sheet::for_design(design, &doc.project.layout));
         let m = made(ui.ctx(), &making, design.material.w, sheet);

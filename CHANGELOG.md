@@ -168,6 +168,12 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   the circles round its top and bottom, joined with an overlap or a glue tab whose fold is
   scored. Too big for the material, it comes in as few pieces as fit, each with its own
   overlap or tab, to join in a ring.
+- **Pop-up cards**, under Templates: a card that stands open at a right angle, with
+  pop-ups cut and scored across its fold: boxes (parallel folds) and V-folds of the sizes
+  you give, and the selected picture or shape standing on a box, the card cut round it
+  above the box. Valley folds are scored and mountain folds cut in dashes, so they're told
+  apart, and the section says which way each folds. Each pop-up is checked to fold flat
+  inside the shut card, and a cover to glue it into can come with it.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

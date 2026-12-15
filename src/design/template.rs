@@ -19,6 +19,7 @@ use super::games;
 use super::geom::{self, Bounds, El, Point};
 use super::jigsaw::{self, Jigsaw};
 use super::monogram::{self, Monogram};
+use super::popup::{self, PopUpCard};
 use super::rolled::{self, Rolled};
 use super::text::{self, Text};
 use super::{Design, Kind, Op, Shape};
@@ -60,10 +61,11 @@ pub enum Which {
     Monogram,
     Dice,
     Cone,
+    PopUp,
 }
 
 impl Which {
-    pub const ALL: [Which; 15] = [
+    pub const ALL: [Which; 16] = [
         Which::TuckBox,
         Which::LidBox,
         Which::Envelope,
@@ -79,6 +81,7 @@ impl Which {
         Which::Monogram,
         Which::Dice,
         Which::Cone,
+        Which::PopUp,
     ];
 
     /// Whether it always prints, then cuts, laid out on a page: see [`Templates::make_on`].
@@ -104,6 +107,7 @@ impl Which {
             Which::Monogram => "Monogram",
             Which::Dice => "Paper dice",
             Which::Cone => "Cone or cylinder",
+            Which::PopUp => "Pop-up card",
         }
     }
 
@@ -150,6 +154,9 @@ impl Which {
             }
             Which::Cone => {
                 "The side of a lampshade, a party hat, a cup sleeve or a tube, unrolled flat, its arcs as long as the circles round its top and bottom. Diameters are across the outside. Too big for the material, it comes in pieces that join in a ring."
+            }
+            Which::PopUp => {
+                "A card that stands open at a right angle, its pop-ups cut and scored across the fold: boxes, V-folds, and the picture or shape selected standing on a box. They're spaced evenly along the fold, in order. A box's height is how high its top stands, and its depth how far it stands out from the back; a V-fold's reach is how far its slit goes each side of the fold."
             }
         }
     }
@@ -267,6 +274,8 @@ pub struct Templates {
     pub dice: Dice,
     /// A cone or cylinder to unroll, and how its ends join.
     pub rolled: Rolled,
+    /// A pop-up card: its size, its pop-ups and its cover.
+    pub popup: PopUpCard,
 }
 
 impl Default for Templates {
@@ -298,6 +307,7 @@ impl Default for Templates {
             monogram: Monogram::default(),
             dice: Dice::default(),
             rolled: Rolled::default(),
+            popup: PopUpCard::default(),
         }
     }
 }
@@ -320,6 +330,7 @@ impl Templates {
             Which::Jigsaw => vec![jigsaw::make(&self.jigsaw)?],
             Which::Monogram => vec![monogram::make(&self.monogram)?],
             Which::Cone => rolled::make(&self.rolled)?.parts,
+            Which::PopUp => popup::make(&self.popup)?,
             Which::Dice if !self.prints() => dice::on_sheet(&self.dice, &games::Sheet::across(material_w))?.parts(),
             Which::QrCode if !self.prints() => vec![codes::make(&self.codes, Code::Qr)?],
             Which::Barcode if !self.prints() => vec![codes::make(&self.codes, Code::Bar)?],

@@ -32,6 +32,7 @@ pub mod pages;
 pub mod pattern;
 pub mod picture;
 pub mod points;
+pub mod popup;
 pub mod print;
 pub mod render;
 pub mod repeat;
