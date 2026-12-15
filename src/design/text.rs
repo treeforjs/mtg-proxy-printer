@@ -3,6 +3,9 @@
 //! do the Hershey single-line fonts, whose letters are strokes for a pen.
 
 mod hershey;
+mod path;
+
+pub use path::{Side, TextPath};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -69,6 +72,9 @@ pub struct Text {
     /// than nothing and sagging down when it's less.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub curve: f64,
+    /// Set along a path, any outline, rather than in straight lines or round a circle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<TextPath>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -102,6 +108,7 @@ impl Text {
             line: 1.0,
             align: TextAlign::Left,
             curve: 0.0,
+            path: None,
         }
     }
 
@@ -160,6 +167,7 @@ struct Key {
     bold: bool,
     italic: bool,
     align: TextAlign,
+    path: Vec<u64>,
 }
 
 impl Key {
@@ -171,6 +179,7 @@ impl Key {
             bold: t.bold,
             italic: t.italic,
             align: t.align,
+            path: t.path.as_ref().map(path::key).unwrap_or_default(),
         }
     }
 }
@@ -192,6 +201,14 @@ pub struct Laid {
     pub missing: bool,
     /// Laid out in a single-line font: each letter is lines to draw along, not an outline.
     pub single_line: bool,
+    /// How far the letters were moved to centre them on the origin.
+    pub offset: Point,
+    /// How long the widest line is, from where its first letter starts to where its last
+    /// one ends, spaces between the letters and all.
+    pub advance: f64,
+    /// Set along a path, and longer than it: past the end of an open path, or round a closed
+    /// one and into itself.
+    pub too_long: bool,
 }
 
 impl Laid {
@@ -323,7 +340,8 @@ fn lay_in(t: &Text, data: &[u8], index: u32) -> Option<Laid> {
     Some(arrange(t, lines))
 }
 
-/// Line the lines up, each given with its width, then bend them and centre them.
+/// Line the lines up, each given with its width, then bend them (or set them along the
+/// path) and centre them.
 fn arrange(t: &Text, lines: Vec<(Vec<Letter>, f64)>) -> Laid {
     // Line the lines up with the widest.
     let widest = lines.iter().map(|(_, w)| *w).fold(0.0, f64::max);
@@ -337,7 +355,10 @@ fn arrange(t: &Text, lines: Vec<(Vec<Letter>, f64)>) -> Laid {
         let m = geom::Affine::translate(shift, 0.0);
         letters.extend(line.into_iter().map(|l| Letter { outline: geom::transform(&l.outline, &m), ..l }));
     }
-    if t.curve.abs() > 0.01 && widest > 1e-6 {
+    let mut too_long = false;
+    if let Some(p) = &t.path {
+        too_long = path::place(&mut letters, widest, p);
+    } else if t.curve.abs() > 0.01 && widest > 1e-6 {
         let radius = widest / t.curve.clamp(-MAX_CURVE, MAX_CURVE).to_radians();
         let step = t.size / 12.0;
         for l in &mut letters {
@@ -353,7 +374,7 @@ fn arrange(t: &Text, lines: Vec<(Vec<Letter>, f64)>) -> Laid {
     for l in &mut letters {
         l.outline = geom::transform(&l.outline, &m);
     }
-    Laid { letters, size: (b.w(), b.h()), ..Laid::default() }
+    Laid { letters, size: (b.w(), b.h()), offset: (-cx, -cy), advance: widest, too_long, ..Laid::default() }
 }
 
 /// Bend the outline around a circle of `radius` (more than nothing arches it up), the middle

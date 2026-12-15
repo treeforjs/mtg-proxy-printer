@@ -88,6 +88,9 @@ impl App {
         if let Some(on) = self.deck_command_enabled(id) {
             return Some(on);
         }
+        if let Some(on) = self.text_path_command_enabled(id) {
+            return Some(on);
+        }
         let doc = self.doc().filter(|d| d.project.is_design());
         let design = doc.and_then(Doc::design);
         let sel = doc.map_or(&[][..], |d| d.view.selection.as_slice());
@@ -205,6 +208,9 @@ impl App {
             return true;
         }
         if self.run_repeat(ctx, id) || self.run_export(ctx, id) {
+            return true;
+        }
+        if self.run_text_path(ctx, id) {
             return true;
         }
         let Some(d) = self.doc_mut() else { return false };
@@ -536,6 +542,8 @@ fn selection_section(ui: &mut Ui, doc: &mut Doc, design: &Design, sel: &[u64], n
                 Kind::Text(text) => text_settings(ui, doc, s.id, text, inches, now, t, pending),
                 _ => kind_settings(ui, doc, s, inches, now, t),
             }
+        } else {
+            super::textpath::put_button(ui, design, sel, pending);
         }
         // A picture prints as it is: no action, and colours of its own.
         if single.as_ref().is_some_and(|s| matches!(s.kind, Kind::Image(_))) {
@@ -669,12 +677,21 @@ fn text_settings(ui: &mut Ui, doc: &mut Doc, id: u64, text: &Text, inches: bool,
             key = "design.line";
         }
     });
-    let r = row(ui, "Curve", t, |ui| {
-        ui.add(egui::DragValue::new(&mut new.curve).speed(1.0).range(-text::MAX_CURVE..=text::MAX_CURVE).max_decimals(0).suffix("°"))
-            .on_hover_text("Bends the text round a circle: more than 0 arches it up, less than 0 sags it down. 360° goes all the way round.")
-    });
-    if r.changed() {
-        key = "design.curve";
+    if new.path.is_some() {
+        if let Some(k) = super::textpath::rows(ui, &laid, &mut new, t, pending) {
+            key = k;
+        }
+    } else {
+        let r = row(ui, "Curve", t, |ui| {
+            ui.add(egui::DragValue::new(&mut new.curve).speed(1.0).range(-text::MAX_CURVE..=text::MAX_CURVE).max_decimals(0).suffix("°"))
+                .on_hover_text(
+                    "Bends the text round a circle: more than 0 arches it up, less than 0 sags it down. 360° goes all the way round. \
+                     To set it along another shape's outline, select the two and choose Put the text on the path.",
+                )
+        });
+        if r.changed() {
+            key = "design.curve";
+        }
     }
     if new != *text {
         doc.edit_design(key, now, |d| d.set_text(id, new));

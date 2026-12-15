@@ -126,6 +126,11 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("design.text_to_letters", "Turn text into letters", "Design › Text", Some("ungroup")), "split separate characters"),
     kw(cmd("design.text_to_shape", "Turn text into a shape", "Design › Text", Some("spline")), "outline convert path"),
     kw(
+        cmd("design.text_on_path", "Put the text on the path", "Design › Text", Some("route")),
+        "along follow outline shape curve wave circle line bend round",
+    ),
+    kw(cmd("design.text_off_path", "Take the text off the path", "Design › Text", Some("type")), "straight along follow outline"),
+    kw(
         cmd("design.edit_points", "Edit points", "Design", Some("spline-pointer")),
         "nodes vertex vertices anchor bezier curve handles path reshape node editing cricut silhouette",
     ),
@@ -380,6 +385,7 @@ pub const ICONS_USED: &[&str] = &[
     "mouse-pointer-2",
     "pen-tool",
     "signature",
+    "route",
 ];
 
 #[cfg(test)]

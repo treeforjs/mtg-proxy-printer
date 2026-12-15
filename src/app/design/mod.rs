@@ -17,6 +17,7 @@ mod picture;
 mod repeat;
 mod separation;
 mod templates;
+mod textpath;
 
 pub use mats::MatCut;
 

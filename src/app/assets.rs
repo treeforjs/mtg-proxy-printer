@@ -80,6 +80,7 @@ const ICONS: &[(&str, &[u8])] = &[
     ("redo-2", include_bytes!("../../assets/icons/redo-2.svg")),
     ("replace", include_bytes!("../../assets/icons/replace.svg")),
     ("rotate-cw", include_bytes!("../../assets/icons/rotate-cw.svg")),
+    ("route", include_bytes!("../../assets/icons/route.svg")),
     ("ruler", include_bytes!("../../assets/icons/ruler.svg")),
     ("save", include_bytes!("../../assets/icons/save.svg")),
     ("scan", include_bytes!("../../assets/icons/scan.svg")),

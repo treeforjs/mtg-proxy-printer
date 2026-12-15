@@ -748,6 +748,20 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
   **Hershey** fonts come with MagicCraft too, listed with the others: Hershey Sans,
   Serif (with italics) and Script, each with a bold. They're single-line fonts, each
   letter a few strokes rather than an outline, for drawing with a pen.
+- **Text along a path**: select a text and the shape for it to follow (Shift-click
+  both), then press **Put the text on the path** in the inspector, or find it in the
+  command palette. The text is set along the shape's outline, each letter turned to
+  the way the outline runs there: round the top of a circle, round a heart, or along
+  a wave drawn with the pen. **Along** is how far along the outline the text starts,
+  as a percentage, or where its middle goes when it's **Centred**; **Side** has the
+  letters stand on the outline, have it through their middles or hang from it; and
+  **Flip to the other side** runs them the other way, on the outline's other side.
+  Font, size and spacing work as they do for any text. The text keeps its own copy of
+  the outline, so the shape can be moved, hidden or deleted without changing it.
+  Round a closed shape the text carries on past where the outline starts; text longer
+  than an open line is pointed out, and the letters past its end carry on straight.
+  **Off the path** makes it straight text again, where it is, and **Into letters** and
+  **Into a shape** keep the letters where they are along it.
 - **Edit points**: double-click a shape, or press **Edit points** in the inspector,
   to change its outline point by point. Its points show on the mat, and the selected
   ones show the handles that bend the curves either side of them. Drag a point to

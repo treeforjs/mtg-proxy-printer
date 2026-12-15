@@ -923,17 +923,28 @@ impl Design {
         let align = text.align;
         let Some(s) = self.get_mut(id) else { return };
         let (ow, oh) = s.natural_size();
+        // Along a path, where the path is stays put.
+        let on_path = |k: &Kind| match k {
+            Kind::Text(t) if t.path.is_some() => Some(t.laid().offset),
+            _ => None,
+        };
+        let before = on_path(&s.kind);
         if let Kind::Text(old) = &s.kind
             && !contour::same_pieces(old, &text)
         {
             s.left_out.clear();
         }
+        let along = text.path.is_some();
         s.kind = Kind::Text(text);
         if let Some(n) = name {
             s.name = n;
         }
         let (nw, nh) = s.natural_size();
-        if ow > 0.0 || oh > 0.0 {
+        if let (Some(b), Some(a)) = (before, on_path(&s.kind)) {
+            let (mx, my) = Affine::scale(s.sx, s.sy).then(&Affine::rotate(s.rotation)).apply((b.0 - a.0, b.1 - a.1));
+            s.x += mx;
+            s.y += my;
+        } else if before.is_none() && !along && (ow > 0.0 || oh > 0.0) {
             let dx = match align {
                 text::TextAlign::Left => (nw - ow) / 2.0,
                 text::TextAlign::Centre => 0.0,

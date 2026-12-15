@@ -42,7 +42,7 @@ Ticked off as each one is done:
 - [x] Counters and tokens to punch out: +1/+1, poison, life and the like
 - [x] A picture into layers of vinyl: its colours flattened, and each traced into a
       layer of its own
-- [ ] Text along any path, not only round a circle
+- [x] Text along any path, not only round a circle
 - [ ] Guides dragged out of the rulers, for shapes to snap to
 - [ ] Designs from a list: a copy for each name or line, for name tags, place cards and
       labels

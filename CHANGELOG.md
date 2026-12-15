@@ -37,6 +37,16 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   they're moved. Freehand follows a drag and makes it a few smooth curves, keeping
   the corners where it turns sharply, and closes it when it ends where it started.
   The new shape is selected, in the design's next colour, as one step to undo.
+- **Text along a path**: select a text and another shape, and **Put the text on the
+  path** sets the text along the shape's outline, each letter turned to follow it,
+  round a circle or a heart or along a wave drawn with the pen. Choose how far along
+  it the text starts, or centre it there; whether the letters stand on the outline,
+  have it through their middles or hang from it; and flip them to its other side.
+  Letter spacing works as ever. The text keeps its own copy of the outline, so the
+  shape can be hidden or deleted. Round a closed shape the text runs on past where the
+  outline starts, and text longer than an open line is pointed out. **Take the text
+  off the path** makes it straight again; Into letters, Into a shape and weld take the
+  letters where they are along it.
 - **Import SVG and DXF files** into a design, from the rail, by dropping them on
   the window, or by opening them with MagicCraft. SVGs keep their size, colours and
   place on the page, text included; DXFs keep their units and layers, and loose
