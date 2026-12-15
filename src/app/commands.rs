@@ -292,6 +292,10 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("cards.reprint", "Reprint selected card", "Cards", Some("printer")), "again misprint miscut redo"),
     kw(cmd("cards.open_reprints", "Open Reprints", "Cards", Some("printer")), "again misprint miscut redo"),
     kw(cmd("cards.add_tokens", "Add the tokens these cards make", "Cards", Some("plus")), "emblem treasure clue food monarch dungeon"),
+    kw(
+        cmd("cards.offline", "Download cards for offline use", "Cards", Some("download")),
+        "offline internet wifi set cube travel plane trip no connection downloaded update remove",
+    ),
     kw(cmd("cards.make_card", "Make a playtest card", "Cards", Some("file-plus")), "custom spoiler cube design own homebrew"),
     kw(cmd("cards.edit_card", "Change the selected playtest card", "Cards", Some("pencil")), "edit custom spoiler cube design own homebrew"),
     kw(cmd("cards.check_deck", "Check the deck for changes", "Cards", Some("rotate-cw")), "update sync reimport changed new added cut moxfield"),
@@ -478,6 +482,8 @@ pub const ICONS_USED: &[&str] = &[
     "list",
     "puzzle",
     "keyboard",
+    "download",
+    "wifi-off",
 ];
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ mod jobs;
 mod keyboard;
 mod materials;
 mod measure;
+mod offline;
 mod playtest;
 mod printings;
 mod search;
@@ -137,6 +138,8 @@ pub struct App {
     /// The program as it was started, to start again after an update replaces it.
     exe: PathBuf,
     updates_dialog: Option<updates::UpdatesDialog>,
+    /// Downloading cards for offline use, and what's downloaded.
+    offline: Option<offline::OfflineDialog>,
     /// Where unsaved projects are copied in case of a crash (none in tests), and when they
     /// were last looked at.
     recovery_dir: Option<PathBuf>,
@@ -310,6 +313,7 @@ impl App {
             allow_quit: false,
             exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("magiccraft")),
             updates_dialog: None,
+            offline: None,
             recovery_dir: if cfg!(test) { None } else { crate::recovery::dir() },
             autosave_checked_at: 0.0,
             readings: [(0.0, 0.0); 5],
@@ -984,6 +988,7 @@ impl App {
             "cards.add_tokens" => self.add_tokens(ctx, false),
             "cards.check_deck" => self.check_deck(ctx),
             "app.check_updates" => self.check_for_updates(ctx),
+            "cards.offline" => self.open_offline(ctx),
             "cards.make_card" => self.open_make_card(false),
             "cards.low_ink_copy" => self.low_ink_copy(ctx),
             "cards.edit_card" => self.open_make_card(true),
@@ -2001,6 +2006,9 @@ impl App {
                     }
                 }
                 Msg::LatestRelease(found) => self.latest_release(found),
+                Msg::OfflineSets(sets) => self.offline_sets(sets),
+                Msg::OfflineCube { text, found } => self.offline_cube(text, found),
+                Msg::OfflineDone(done) => self.offline_done(done),
                 Msg::UpdateDone { release, done } => self.update_done(release, done),
                 Msg::LowInkCopy { title, copy } => self.low_ink_made(title, *copy),
                 Msg::DeckLabels { doc, labels, error } => self.deck_labels_found(ctx, doc, labels, error),
@@ -2862,7 +2870,31 @@ impl App {
                 self.search.query = query;
                 let generation = self.search.generation;
                 self.search.receive(generation, page, false);
+            } else if let Ok(query) = std::env::var("MTGPP_SEARCH") {
+                // A real search, or one of the cards downloaded for offline use with no network.
+                self.search.input = query;
+                self.start_search(ctx);
             }
+        }
+        // In the offline download dialog: a set's code to choose (and what to find sets by), a
+        // cube's link to look up, or "project"; and the frame to start downloading on.
+        if frame == 7
+            && let (Some(d), Ok(what)) = (&mut self.offline, std::env::var("MTGPP_OFFLINE"))
+        {
+            if import::detect(&what).is_some() {
+                d.kind = offline::Kind::Cube;
+                d.cube_text = what;
+                self.look_up_cube(ctx);
+            } else if what == "project" {
+                d.kind = offline::Kind::Project;
+            } else {
+                d.kind = offline::Kind::Set;
+                d.filter = std::env::var("MTGPP_OFFLINE_FILTER").unwrap_or_else(|_| what.clone());
+                d.set = Some(what);
+            }
+        }
+        if std::env::var("MTGPP_OFFLINE_START").ok().and_then(|v| v.parse::<u32>().ok()) == Some(frame) {
+            self.start_offline_download(ctx);
         }
         if frame == 7
             && let (Some(d), Ok(text)) = (&mut self.add_dialog, std::env::var("MTGPP_DECK"))

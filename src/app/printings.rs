@@ -38,6 +38,8 @@ pub(crate) struct Picker {
     /// Step only through the cards whose printing the list left to Scryfall, and move on to
     /// the next one after choosing.
     pub only_default: bool,
+    /// Scryfall couldn't be reached: these are the printings downloaded for offline use.
+    pub offline: bool,
 }
 
 impl Picker {
@@ -48,6 +50,7 @@ impl Picker {
         self.loading = false;
         if !more {
             self.total = page.total;
+            self.offline = page.offline;
         }
         self.results.extend(page.cards);
         self.next = page.next;
@@ -334,6 +337,10 @@ impl App {
         // The printing in use comes first, so it's easy to compare with.
         let mut shown: Vec<&SearchCard> = p.results.iter().filter(|c| matches(c, &p.filter)).collect();
         shown.sort_by_key(|c| !in_use(c));
+        if p.offline && !p.loading {
+            super::offline::banner(ui, "No internet: these are the printings downloaded for offline use.", t);
+            ui.add_space(space::XS);
+        }
         if let Some(e) = &p.error {
             super::inspector::warning(ui, e, t);
         } else {
@@ -358,9 +365,11 @@ impl App {
         }
         ui.add_space(space::SM);
         let applying = p.applying.clone();
+        let store = if p.offline { crate::offline::Store::open() } else { None };
         let chosen = card_grid(ui, &shown, &mut self.thumbs, t, "check", |c| {
             let year = c.year().map(|y| format!("  \u{b7}  {y}")).unwrap_or_default();
             Tile {
+                local: store.as_ref().and_then(|s| s.image(c.faces.first()?)),
                 badge: in_use(c).then(|| "In use".to_owned()),
                 busy: applying.as_deref() == Some(c.id.as_str()),
                 current: in_use(c),

@@ -297,10 +297,12 @@ impl App {
         self.deck_changes_dialog(ctx, t);
         self.make_card_dialog(ctx, t);
         self.updates_dialog(ctx, t);
+        self.offline_dialog(ctx, t);
         self.measure_dialog(ctx, t);
         self.shortcuts_dialog(ctx, t);
         if self.settings_open {
             let mut check_now = false;
+            let mut offline = false;
             let r = egui::Modal::new(egui::Id::new("settings")).frame(modal_frame(t)).show(ctx, |ui| {
                 ui.set_width(420.0);
                 title(ui, "Settings", t);
@@ -320,6 +322,19 @@ impl App {
                         .size(type_size::SMALL)
                         .color(t.text_muted),
                     );
+                    ui.add_space(space::XS);
+                    ui.label(
+                        RichText::new("Sets, cubes and cards you download for offline use are kept apart from it, so deleting it leaves them.")
+                            .size(type_size::SMALL)
+                            .color(t.text_muted),
+                    );
+                    ui.add_space(space::XS);
+                    if craft_ui::button_with_icon(ui, Some("download"), "Cards for offline use\u{2026}", Variant::Secondary)
+                        .on_hover_text("Download a set, a cube or a project's cards to add and print with no internet, and see what's downloaded")
+                        .clicked()
+                    {
+                        offline = true;
+                    }
                 });
                 craft_ui::section(ui, "settings-updates", "New versions", true, |ui| {
                     let mut on = !self.settings.updates.off;
@@ -358,6 +373,10 @@ impl App {
             if check_now {
                 self.settings_open = false;
                 self.check_for_updates(ctx);
+            }
+            if offline {
+                self.settings_open = false;
+                self.open_offline(ctx);
             }
         }
         if self.help_open {

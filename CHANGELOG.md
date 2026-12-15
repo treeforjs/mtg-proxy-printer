@@ -496,16 +496,19 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   counters) can wait the same way, in the app as on the command line, whose `--help`
   lists `--pause` for them. Troubleshooting explains why the note helps the cutter
   find the marks.
-- **Cards for offline use.** `magiccraft offline` downloads a set (by its code), a
-  Cube Cobra cube or a project's cards ahead of time: their Scryfall data, the images
-  of both faces and the tokens they make, saying first how much it will take. When
-  Scryfall can't be reached, a deck list, a downloaded cube's link, **Add tokens**,
-  choosing a printing, search (by name, set and type) and card backs use what's
-  downloaded and say so, and cards that aren't downloaded are named rather than
-  stopping the import. Downloads are kept in `~/.local/share/magiccraft/offline/`,
-  apart from the cache: deleting the cache leaves them, and a project whose images
-  went with it gets them back when it opens. Run it again to bring a download up to
-  date; `--remove` takes one away.
+- **Cards for offline use.** **Offline** above the card list (or *Download cards for
+  offline use* in the command palette, or Settings › Card images) downloads a set,
+  found by its name or code, a Cube Cobra cube or the open project's cards ahead of
+  time: their Scryfall data, the images of both faces and the tokens they make. It
+  says first about how much they'll take, shows how far it's got with a **Stop**
+  button, and lists what's downloaded, with each one's size and date, to **Update** or
+  **Remove**. `magiccraft offline` does the same on the command line. When Scryfall
+  can't be reached, a deck list, a downloaded cube's link, **Add tokens**, choosing a
+  printing, search (by name, set and type, with the downloaded images) and card backs
+  use what's downloaded and say so, and cards that aren't downloaded are named rather
+  than stopping the import. Downloads are kept in
+  `~/.local/share/magiccraft/offline/`, apart from the cache: deleting the cache
+  leaves them, and a project whose images went with it gets them back when it opens.
 
 ### Cut
 

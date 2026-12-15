@@ -24,9 +24,10 @@ use crate::scryfall::{self, Client, Face, Found, Http, Prefer, PrintingChoice, S
 /// is plenty.
 pub const IMAGES_AT_ONCE: usize = 4;
 /// About how big a card image is: Scryfall's PNGs of cards from Wilds of Eldraine (September
-/// 2023) on are smaller than older ones.
-pub const NEWER_IMAGE_BYTES: u64 = 420_000;
-pub const OLDER_IMAGE_BYTES: u64 = 1_550_000;
+/// 2023) on are smaller than older ones. Sampled in December 2026: most newer ones are 0.4 MB,
+/// with a few as big as the older ones' 1.5 to 1.8 MB.
+pub const NEWER_IMAGE_BYTES: u64 = 550_000;
+pub const OLDER_IMAGE_BYTES: u64 = 1_600_000;
 const SMALLER_IMAGES_FROM: &str = "2023-09";
 /// For a card whose set isn't known.
 const ANY_IMAGE_BYTES: u64 = 1_200_000;
@@ -1582,8 +1583,8 @@ mod tests {
         let old = SetInfo { code: "m10".into(), name: "Magic 2010".into(), released: "2009-07-17".into(), cards: 100 };
         assert_eq!(Estimate::set(&new), Estimate { cards: 100, images: 100, bytes: 100 * (NEWER_IMAGE_BYTES + CARD_DATA_BYTES) });
         assert_eq!(Estimate::set(&old).bytes, 100 * (OLDER_IMAGE_BYTES + CARD_DATA_BYTES));
-        assert_eq!(size_text(Estimate::set(&new).bytes), "42 MB");
-        assert_eq!(size_text(Estimate::set(&old).bytes), "155 MB");
+        assert_eq!(size_text(Estimate::set(&new).bytes), "55 MB");
+        assert_eq!(size_text(Estimate::set(&old).bytes), "160 MB");
         assert_eq!((size_text(1_234_000_000), size_text(5_000), size_text(10)), ("1.2 GB".into(), "5 KB".into(), "1 KB".into()));
         // A list: by each card's set, when it says, and each card once.
         let released = |set: &str| (set == "blb").then(|| "2024-08-02".to_owned());

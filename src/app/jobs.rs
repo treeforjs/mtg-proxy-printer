@@ -92,6 +92,15 @@ pub enum Msg {
     },
     /// The latest release, or why it couldn't be found.
     LatestRelease(Result<crate::updates::Release, String>),
+    /// Scryfall's sets, to choose one to download for offline use.
+    OfflineSets(Result<Vec<crate::offline::SetInfo>, String>),
+    /// A Cube Cobra cube looked up to download for offline use, by the link typed.
+    OfflineCube {
+        text: String,
+        found: Result<super::offline::Cube, String>,
+    },
+    /// What a download for offline use came to.
+    OfflineDone(Result<crate::offline::Summary, String>),
     /// A project's low-ink copy, to open as a new project.
     LowInkCopy {
         title: String,

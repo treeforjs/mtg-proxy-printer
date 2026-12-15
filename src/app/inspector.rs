@@ -300,6 +300,14 @@ impl App {
                 action: None,
             };
             craft_ui::empty_state(ui, &e);
+            ui.vertical_centered(|ui| {
+                if craft_ui::button_with_icon(ui, Some("download"), "Download cards for offline use", Variant::Ghost)
+                    .on_hover_text("A set, a Cube Cobra cube or a project's cards, to add and print with no internet")
+                    .clicked()
+                {
+                    self.pending.push("cards.offline".into());
+                }
+            });
             return;
         }
         // A project made from a deck can look at it again for what's changed.
@@ -367,6 +375,12 @@ impl App {
                 .clicked()
             {
                 self.pending.push("cards.export_list".into());
+            }
+            if craft_ui::button_with_icon(ui, Some("download"), "Offline", Variant::Ghost)
+                .on_hover_text("Download these cards, a set or a Cube Cobra cube, to add and print them with no internet")
+                .clicked()
+            {
+                self.pending.push("cards.offline".into());
             }
         });
         ui.add_space(space::XS);

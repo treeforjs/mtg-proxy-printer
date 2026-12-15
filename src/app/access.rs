@@ -152,7 +152,7 @@ pub(super) mod tests {
             }
             check(&mut app, mode.label(), &[mode.command()]);
         }
-        for dialog in ["cards.add_deck", "cards.export_list", "app.settings", "help.workflow", "cards.make_card", "cut.history"] {
+        for dialog in ["cards.add_deck", "cards.export_list", "app.settings", "help.workflow", "cards.make_card", "cut.history", "cards.offline"] {
             check(&mut app, dialog, &["mode.cards", dialog]);
             app.add_dialog = None;
             app.export_open = false;
@@ -160,6 +160,7 @@ pub(super) mod tests {
             app.help_open = false;
             app.make_card = None;
             app.log.open = false;
+            app.offline = None;
         }
         check(&mut app, "a design", &["file.new_design", "design.add_square", "design.add_text"]);
         check(&mut app, "making one for each line", &["design.from_list"]);

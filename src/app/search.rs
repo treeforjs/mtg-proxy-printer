@@ -37,6 +37,8 @@ pub(crate) struct Search {
     pub focus: bool,
     /// Cards downloading to be added, by job.
     pub adding: HashMap<u64, String>,
+    /// Scryfall couldn't be reached: the results are from the cards downloaded for offline use.
+    pub offline: bool,
 }
 
 impl Search {
@@ -59,6 +61,7 @@ impl Search {
         if !more {
             self.total = page.total;
             self.warnings = page.warnings;
+            self.offline = page.offline;
         }
         self.results.extend(page.cards);
         self.next = page.next;
@@ -210,8 +213,19 @@ impl App {
         });
         ui.add_space(space::XS);
         let s = &self.search;
+        if s.offline && !s.loading {
+            super::offline::banner(ui, "No internet: searching the cards downloaded for offline use, by name, set (e:) and type (t:).", t);
+            ui.add_space(space::XS);
+        }
         let status = if let Some(e) = &s.error {
             super::inspector::warning(ui, e, t);
+            if scryfall::is_unreachable_message(e) {
+                ui.label(
+                    RichText::new("Without the internet, search looks through the cards downloaded for offline use, and there are none yet.")
+                        .size(type_size::SMALL)
+                        .color(t.text_muted),
+                );
+            }
             None
         } else if s.loading && s.results.is_empty() {
             Some("Searching Scryfall".to_owned())
@@ -262,7 +276,9 @@ impl App {
         }
         let adding: Vec<String> = self.search.adding.values().cloned().collect();
         let cards: Vec<&SearchCard> = self.search.results.iter().collect();
+        let store = if self.search.offline { crate::offline::Store::open() } else { None };
         let add = card_grid(ui, &cards, &mut self.thumbs, t, "plus", |card| Tile {
+            local: store.as_ref().and_then(|s| s.image(card.faces.first()?)),
             badge: in_project.get(&(card.set.to_ascii_lowercase(), card.number.clone())).map(|n| format!("{n}\u{d7}")),
             busy: adding.contains(&card.id),
             current: false,
@@ -273,8 +289,13 @@ impl App {
             self.add_search_card(&ctx, &card);
         }
         if add_all && let Some(doc) = self.docs.get(self.active).map(|d| d.id) {
-            let link = import::scryfall_search_link(&self.search.query, self.search.all_prints);
-            self.find_cards_in(&ctx, doc, super::Source::Text(link));
+            // With no internet, the results are every card found, each by its printing.
+            let list = if self.search.offline {
+                add_all_list(&self.search.results)
+            } else {
+                import::scryfall_search_link(&self.search.query, self.search.all_prints)
+            };
+            self.find_cards_in(&ctx, doc, super::Source::Text(list));
         }
         if self.search.next.is_some() || (self.search.loading && !self.search.results.is_empty()) {
             ui.add_space(space::XS);
@@ -294,6 +315,11 @@ impl App {
     }
 }
 
+/// Search results as a deck list, one of each printing.
+fn add_all_list(cards: &[SearchCard]) -> String {
+    cards.iter().map(|c| format!("1 {} ({}) {}\n", c.name, c.set.to_ascii_uppercase(), c.number)).collect()
+}
+
 /// How one tile of a card grid looks.
 pub(super) struct Tile {
     /// A pill in the top-right corner, like "2×".
@@ -304,6 +330,8 @@ pub(super) struct Tile {
     pub current: bool,
     pub caption: String,
     pub tip: String,
+    /// The image on the computer, downloaded for offline use, to show in place of the preview.
+    pub local: Option<std::path::PathBuf>,
 }
 
 /// Scryfall cards in two columns with captions under them. Returns the card clicked.
@@ -333,8 +361,9 @@ pub(super) fn card_grid(
             let resp = ui.interact(image, ui.id().with(("result", &card.id)), Sense::click());
             super::access::button(&resp, &format!("{}, {} {}", card.name, card.set_name, card.number));
             let rounding = CornerRadius::same((tile_w * 0.045).round().clamp(2.0, 255.0) as u8);
-            let thumb = match (&card.preview_url, &preview_dir) {
-                (Some(url), Some(dir)) => thumbs.get_remote(url, &dir.join(card.preview_name())),
+            let thumb = match (&look.local, &card.preview_url, &preview_dir) {
+                (Some(path), ..) => thumbs.get(path),
+                (None, Some(url), Some(dir)) => thumbs.get_remote(url, &dir.join(card.preview_name())),
                 _ => &Thumb::Failed,
             };
             match thumb {
@@ -395,6 +424,26 @@ mod tests {
         assert_eq!(thousands(7), "7");
         assert_eq!(thousands(1234), "1,234");
         assert_eq!(thousands(1_234_567), "1,234,567");
+    }
+
+    /// With no internet, Add all asks for the printings found, which the downloads have.
+    #[test]
+    fn add_all_lists_the_printings_found() {
+        let card = |name: &str, set: &str, number: &str| SearchCard {
+            id: String::new(),
+            name: name.into(),
+            set: set.into(),
+            set_name: String::new(),
+            number: number.into(),
+            released: String::new(),
+            preview_url: None,
+            faces: Vec::new(),
+        };
+        let list = add_all_list(&[card("Fell the Mighty", "otp", "1"), card("Brazen Borrower // Petty Theft", "eld", "39")]);
+        assert_eq!(list, "1 Fell the Mighty (OTP) 1\n1 Brazen Borrower // Petty Theft (ELD) 39\n");
+        let parsed = crate::deck::parse(&list);
+        assert_eq!(parsed.total(), 2);
+        assert!(parsed.cards.iter().any(|l| l.set.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("eld")) && l.number.as_deref() == Some("39")));
     }
 
     #[test]

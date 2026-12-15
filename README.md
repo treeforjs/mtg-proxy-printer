@@ -428,24 +428,37 @@ new project takes the first one's layout. `magiccraft a.mtgproxy b.mtgproxy` ope
 several projects at once.
 
 **With no internet.** Download a set, a Cube Cobra cube or the cards in a project
-ahead of time, and you can add and print them where there's no internet. On the
-command line, `magiccraft offline mh3` downloads a set by its code, and a cube's link
-or a project file works the same way. It says how much it will take first, then
-downloads each card's Scryfall data and images, both faces, and the tokens the cards
-make (`--no-tokens` leaves those out); a set of 300 cards takes about 130 MB, or
-470 MB for a set from before late 2023, whose images are bigger. Run it again to bring
-a download up to date, or to finish one that stopped. `magiccraft offline` lists
-what's downloaded, and `--remove` takes one away, with its images unless another
-download has them too.
+ahead of time, and you can add and print them where there's no internet. Choose
+**Offline** above the card list (or *Download cards for offline use* in the command
+palette, or **Cards for offline use…** in Settings), then one of:
+
+- **A set**: find it by its name or code, like `mh3`, and click it.
+- **A Cube Cobra cube**: paste its link and choose **Look it up**.
+- **This project's cards**: the printings in the open project.
+
+The dialog says about how much it will take before you start: a set of 300 cards takes
+about 170 MB, or 480 MB for a set from before late 2023, whose images are bigger.
+**Download** gets each card's Scryfall data and the images of both faces, and with
+**The tokens they make too** ticked, the tokens, emblems and the like they make. A bar
+shows how far it's got, and **Stop** stops it part way; what came is kept. Under
+**Downloaded** is each download with its size and the day it came: **Update**
+downloads it again, for cards added since and images that didn't come, and **Remove**
+takes it away, with its images unless another download has them too.
+
+On the command line, `magiccraft offline mh3` downloads a set by its code, and a cube's
+link or a project file works the same way (`--no-tokens` leaves the tokens out). Run it
+again to bring a download up to date, or to finish one that stopped.
+`magiccraft offline` lists what's downloaded, and `--remove` takes one away.
 
 When Scryfall can't be reached, the app uses what's downloaded: a pasted deck list or
-card list file, a Cube Cobra link to a cube you downloaded, **Add tokens**, choosing a
-printing, search, and card backs. It says so when it does. Cards that aren't
+card list file, a Cube Cobra link to a cube you downloaded, **Add tokens**, choosing
+a printing, search, and card backs. It says so when it does. Cards that aren't
 downloaded are listed by name, to add once you're online. Search without the internet
-looks at names, sets (`e:mh3`) and types (`t:goblin`) only, and says which parts of
-the search it left out. A low-ink copy still needs the internet, for each card's
-rules text. Downloads are kept apart from the cache, so deleting the cache leaves
-them, and a project whose images went with the cache gets them back from the
+looks at names, sets (`e:mh3`) and types (`t:goblin`) only: a note above the results
+says so, and which parts of the search it left out. The printings to choose from are
+those downloaded, and say so too. A low-ink copy still needs the internet, for each
+card's rules text. Downloads are kept apart from the cache, so deleting the cache
+leaves them, and a project whose images went with the cache gets them back from the
 downloads when it opens.
 
 **Blurry images.** An image under 200 dpi at card size prints soft. The Cards panel
