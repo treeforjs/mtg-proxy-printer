@@ -326,6 +326,14 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("help.workflow", "How print and cut works", "Help", Some("circle-help")), "guide tutorial steps"),
     also(
         with_key(
+            kw(cmd("help.shortcuts", "Keyboard shortcuts", "Help", Some("keyboard")), "keys list help accessibility"),
+            Modifiers::SHIFT,
+            Key::Questionmark,
+        ),
+        &[KeyboardShortcut::new(Modifiers::NONE, Key::F1), KeyboardShortcut::new(Modifiers::COMMAND, Key::Slash)],
+    ),
+    also(
+        with_key(
             kw(cmd("app.text_larger", "Larger text", "View", Some("zoom-in")), "zoom bigger font size scale read accessibility"),
             CMD_ALT,
             Key::Plus,
@@ -449,6 +457,7 @@ pub const ICONS_USED: &[&str] = &[
     "eraser",
     "list",
     "puzzle",
+    "keyboard",
 ];
 
 #[cfg(test)]

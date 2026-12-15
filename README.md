@@ -1255,7 +1255,8 @@ design's rail, the sheet or the mat, the panel on the right, then the status bar
 ring shows which has the focus, and the panel scrolls to it; Enter or Space presses
 it. Escape closes any dialog and the command palette (Ctrl+K), where every command
 can be found by name. The keys work wherever the focus is, except while you type in
-a field or a dialog is open.
+a field or a dialog is open. **Keyboard shortcuts** (F1, Ctrl+/ or Shift+?, or the
+button on Home) lists every key, as the table below does.
 
 - Alt+1, Alt+2 and Alt+3 go to the Cards (or Design), Print and Cut steps, and
   Alt+Home goes Home. Ctrl+Page Down and Ctrl+Page Up, or Ctrl+Tab and
@@ -1285,6 +1286,73 @@ how many shapes it has and which are selected.
 **Contrast.** In every appearance (Light, Warm, Dim, Dark and High contrast) the
 app's text stands out from what's behind it by at least 4.5 to 1, and the focus ring
 by at least 3 to 1, as WCAG AA asks.
+
+### Every key
+
+| Keys | What they do |
+| --- | --- |
+| **Moving around** | |
+| `Tab`, `Shift+Tab` | Go to the next or previous button, field or list |
+| `Enter`, `Space` | Press the button that has the focus |
+| `Esc` | Close a dialog or the command palette |
+| `Ctrl+K` | Search the commands by name |
+| `Shift+?`, `F1`, `Ctrl+/` | Keyboard shortcuts |
+| `Alt+Home` | Home |
+| `Ctrl+Page Down`, `Ctrl+Tab` | The next tab |
+| `Ctrl+Page Up`, `Ctrl+Shift+Tab` | The tab before |
+| `Alt+1` | The Cards step, or a design's Design step |
+| `Alt+2` | The Print step |
+| `Alt+3` | The Cut step |
+| `Ctrl+,` | Settings |
+| `Ctrl+Q` | Quit |
+| **Text size** | |
+| `Ctrl+Alt+Plus`, `Ctrl+Alt+=` | Larger text |
+| `Ctrl+Alt+Minus` | Smaller text |
+| `Ctrl+Alt+0` | Text at its usual size |
+| `Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0` | The same, except on a design's mat, which they zoom |
+| **Files** | |
+| `Ctrl+N` | New project |
+| `Ctrl+Shift+N` | New design |
+| `Ctrl+O` | Open project |
+| `Ctrl+S` | Save |
+| `Ctrl+Shift+S` | Save as |
+| `Ctrl+Shift+E` | Save sheets as PDF, or export a design |
+| `Ctrl+W` | Close project |
+| **Editing** | |
+| `Ctrl+Z` | Undo |
+| `Ctrl+Shift+Z` | Redo |
+| `Ctrl+A` | Select all |
+| `Delete` | Delete the selection |
+| **Cards** | |
+| `Ctrl+F` | Search Scryfall |
+| Arrow keys | With the sheet focused: choose the card to the left or right, or in the row above or below |
+| `Page Up`, `Page Down` | Previous and next sheet |
+| `Ctrl+P` | Print sheets |
+| `Ctrl+Enter` | In Add cards: find the cards in the list |
+| **Designs** | |
+| `V` | Select tool |
+| `P` | Pen tool |
+| `F` | Freehand tool |
+| `1`, `2`, `3`, `4`, `5`, `6` | Add a square, circle, triangle, star, heart or line |
+| `T` | Add text |
+| `Ctrl+I` | Import a drawing or picture |
+| `Ctrl+D` | Duplicate |
+| `Ctrl+G` | Group |
+| `Ctrl+Shift+G` | Ungroup |
+| `Ctrl+]` | Bring forward |
+| `Ctrl+[` | Send backward |
+| `Ctrl+C`, `Ctrl+X`, `Ctrl+V` | Copy, cut and paste shapes, into another design too |
+| Arrow keys | With the mat focused: nudge the selection 1 mm (1/16 in) |
+| `Shift` and the arrow keys | Nudge it 10 mm (1/4 in) |
+| `Esc` | Let go of the selection |
+| `Ctrl+Plus`, `Ctrl+=` | Zoom in on the mat |
+| `Ctrl+Minus` | Zoom out |
+| `Ctrl+0` | Fit the mat in the window |
+| **Drawing and editing points** | |
+| `Enter` | Finish the pen's line |
+| `Backspace` | Take back the pen's last point, or take out the selected points |
+| Arrow keys | Nudge the selected points |
+| `Esc` | Let go of the line being drawn, then of the pen; or stop editing points |
 
 ## Command line
 

@@ -110,7 +110,7 @@ After the first runs on a Silhouette Cameo 5 and an Epson ET-2980, going through
 
 - [x] The project file format settled.
 - [ ] Large decks and cubes stay quick.
-- [ ] Keyboard use and accessibility throughout.
+- [x] Keyboard use and accessibility throughout.
 - [ ] Other Silhouette cutters (Portrait, Cameo 4) where they work the same way.
 
 ## 1.0.0

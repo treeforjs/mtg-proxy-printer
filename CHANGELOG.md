@@ -431,6 +431,8 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   and a design's rail scrolls, so nothing runs into anything else.
 - Tabbing to a button out of sight in the panel on the right, on Home or on a
   design's rail scrolls it into view.
+- **Keyboard shortcuts** lists every key, in groups: press F1, Ctrl+/ or Shift+?, find
+  it in the command palette, or use its button on Home. The README has the same list.
 
 ## 0.2.0 (2026-12-13)
 

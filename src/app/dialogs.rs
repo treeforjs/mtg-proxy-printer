@@ -195,6 +195,12 @@ impl App {
                         right.label(RichText::new("How it works").font(craft_ui::fonts::semibold(right.ctx(), type_size::TITLE)).color(t.text));
                         right.add_space(space::SM);
                         steps(right, t);
+                        let keys = craft_ui::button_with_icon(right, Some("keyboard"), "Keyboard shortcuts", Variant::Ghost);
+                        let shortcut = super::shortcut_text("help.shortcuts");
+                        let tip = craft_ui::Tip::new("Every key, in one list").shortcut(&shortcut);
+                        if craft_ui::with_tip(keys, &tip).clicked() {
+                            self.pending.push("help.shortcuts".into());
+                        }
                     }
                 });
                 super::keyboard::follow_focus(ui);
@@ -287,6 +293,7 @@ impl App {
         self.make_card_dialog(ctx, t);
         self.updates_dialog(ctx, t);
         self.measure_dialog(ctx, t);
+        self.shortcuts_dialog(ctx, t);
         if self.settings_open {
             let mut check_now = false;
             let r = egui::Modal::new(egui::Id::new("settings")).frame(modal_frame(t)).show(ctx, |ui| {

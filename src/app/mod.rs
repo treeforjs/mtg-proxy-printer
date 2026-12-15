@@ -122,6 +122,8 @@ pub struct App {
     printings_generation: u64,
     settings_open: bool,
     help_open: bool,
+    /// The keyboard shortcuts dialog.
+    shortcuts_open: bool,
     confirm_quit: bool,
     allow_quit: bool,
     /// The program as it was started, to start again after an update replaces it.
@@ -270,6 +272,7 @@ impl App {
             printings_generation: 0,
             settings_open: false,
             help_open: false,
+            shortcuts_open: false,
             confirm_quit: false,
             allow_quit: false,
             exe: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("magiccraft")),
@@ -1067,6 +1070,7 @@ impl App {
                 self.pending.push("app.home".into());
             }
             "help.workflow" => self.help_open = true,
+            "help.shortcuts" => self.shortcuts_open = true,
             "app.text_larger" => egui::gui_zoom::zoom_in(ctx),
             "app.text_smaller" => egui::gui_zoom::zoom_out(ctx),
             "app.text_usual" => ctx.set_zoom_factor(1.0),

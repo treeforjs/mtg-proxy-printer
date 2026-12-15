@@ -1,10 +1,10 @@
-//! The keyboard: the commands' keys, moving between the open tabs, and the ring round
-//! whatever has the focus, so Tab can be followed anywhere.
+//! The keyboard: the commands' keys, moving between the open tabs, the ring round whatever
+//! has the focus, so Tab can be followed anywhere, and the list of every key.
 
-use egui::{Context, CornerRadius, Event, KeyboardShortcut, Stroke, StrokeKind, Ui};
+use egui::{Context, CornerRadius, Event, KeyboardShortcut, RichText, Stroke, StrokeKind, Ui, vec2};
 
-use craft_ui::Tokens;
-use craft_ui::tokens::{radius, space};
+use craft_ui::tokens::{radius, space, type_size};
+use craft_ui::{Tokens, Variant};
 
 use super::App;
 use super::commands::{COMMANDS, Mode};
@@ -84,6 +84,208 @@ pub(super) fn focus_ring(ctx: &Context, t: &Tokens) {
     }
     let painter = ctx.layer_painter(r.layer_id).with_clip_rect(r.interact_rect.expand(4.0));
     painter.rect_stroke(r.rect.expand(2.0), CornerRadius::same(radius::MD + 2), Stroke::new(2.0, t.focus), StrokeKind::Outside);
+}
+
+/// A line of the keyboard shortcuts: a command, its keys from the command list and its
+/// name (or the words given), or keys that aren't a command's and what they do.
+#[derive(Clone, Copy)]
+enum Line {
+    Command(&'static str, &'static str),
+    Keys(&'static str, &'static str),
+}
+
+use Line::{Command as C, Keys as K};
+
+/// Every key, in groups, as the keyboard shortcuts dialog lists them.
+const SHORTCUTS: &[(&str, &[Line])] = &[
+    (
+        "Moving around",
+        &[
+            K("Tab, Shift+Tab", "Go to the next or previous button, field or list"),
+            K("Enter, Space", "Press the button that has the focus"),
+            K("Esc", "Close a dialog or the command palette"),
+            K("Ctrl+K", "Search the commands by name"),
+            C("help.shortcuts", "This list"),
+            C("app.home", ""),
+            C("app.next_tab", "The next tab"),
+            C("app.prev_tab", "The tab before"),
+            C("mode.cards", "The Cards step, or a design's Design step"),
+            C("mode.print", "The Print step"),
+            C("mode.cut", "The Cut step"),
+            C("app.settings", ""),
+            K("Ctrl+Q", "Quit"),
+        ],
+    ),
+    (
+        "Text size",
+        &[
+            C("app.text_larger", ""),
+            C("app.text_smaller", ""),
+            C("app.text_usual", ""),
+            K("Ctrl+Plus, Ctrl+Minus, Ctrl+0", "The same, except on a design's mat, which they zoom"),
+        ],
+    ),
+    (
+        "Files",
+        &[
+            C("file.new", ""),
+            C("file.new_design", ""),
+            C("file.open", ""),
+            C("file.save", ""),
+            C("file.save_as", ""),
+            C("file.export", ""),
+            C("file.export_design", "Export a design"),
+            C("file.close", ""),
+        ],
+    ),
+    ("Editing", &[C("edit.undo", ""), C("edit.redo", ""), C("edit.select_all", ""), C("edit.delete", "")]),
+    (
+        "Cards",
+        &[
+            C("cards.search", ""),
+            K("Arrow keys", "With the sheet focused: choose the card to the left or right, or in the row above or below"),
+            C("sheet.prev", ""),
+            C("sheet.next", ""),
+            C("print.print", ""),
+            K("Ctrl+Enter", "In Add cards: find the cards in the list"),
+        ],
+    ),
+    (
+        "Designs",
+        &[
+            C("design.select_tool", ""),
+            C("design.pen", "Pen tool"),
+            C("design.freehand", "Freehand tool"),
+            C("design.add_square", ""),
+            C("design.add_circle", ""),
+            C("design.add_triangle", ""),
+            C("design.add_star", ""),
+            C("design.add_heart", ""),
+            C("design.add_line", ""),
+            C("design.add_text", ""),
+            C("design.import", "Import a drawing or picture"),
+            C("design.duplicate", ""),
+            C("design.group", ""),
+            C("design.ungroup", ""),
+            C("design.forward", ""),
+            C("design.backward", ""),
+            K("Ctrl+C, Ctrl+X, Ctrl+V", "Copy, cut and paste shapes, into another design too"),
+            K("Arrow keys", "With the mat focused: nudge the selection 1 mm (1/16 in)"),
+            K("Shift+arrow keys", "Nudge it 10 mm (1/4 in)"),
+            K("Esc", "Let go of the selection"),
+            C("view.zoom_in", "Zoom in on the mat"),
+            C("view.zoom_out", "Zoom out"),
+            C("view.fit", ""),
+        ],
+    ),
+    (
+        "Drawing and editing points",
+        &[
+            K("Enter", "Finish the pen's line"),
+            K("Backspace", "Take back the pen's last point, or take out the selected points"),
+            K("Arrow keys", "Nudge the selected points"),
+            K("Esc", "Let go of the line being drawn, then of the pen; or stop editing points"),
+        ],
+    ),
+];
+
+/// The keys of a command, its own and the others that run it too.
+fn command_keys(id: &str) -> String {
+    let Some(c) = super::commands::find(id) else { return String::new() };
+    c.shortcut.iter().chain(c.also).map(super::format_shortcut).collect::<Vec<_>>().join(", ")
+}
+
+/// The groups of shortcuts as text: a heading, then each line's keys and what they do.
+pub(super) fn shortcuts() -> Vec<(&'static str, Vec<(String, String)>)> {
+    SHORTCUTS
+        .iter()
+        .map(|(heading, lines)| {
+            let lines = lines
+                .iter()
+                .map(|line| match *line {
+                    Line::Command(id, words) => {
+                        let label = super::commands::find(id).map_or("", |c| c.label.trim_end_matches('…'));
+                        (command_keys(id), if words.is_empty() { label.to_owned() } else { words.to_owned() })
+                    }
+                    Line::Keys(keys, words) => (keys.to_owned(), words.to_owned()),
+                })
+                .collect();
+            (*heading, lines)
+        })
+        .collect()
+}
+
+/// One group of shortcuts: its heading, and its keys beside what they do.
+fn shortcut_group(ui: &mut Ui, heading: &str, lines: &[(String, String)], t: &Tokens) {
+    ui.label(RichText::new(heading).font(craft_ui::fonts::semibold(ui.ctx(), type_size::BODY)).color(t.text));
+    ui.add_space(space::XS);
+    let keys_w = (ui.available_width() * 0.4).clamp(110.0, 190.0);
+    for (keys, words) in lines {
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(vec2(keys_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_width(keys_w);
+                ui.add(egui::Label::new(RichText::new(keys).font(craft_ui::fonts::medium(ui.ctx(), type_size::BODY)).color(t.text)).wrap());
+            });
+            ui.add(egui::Label::new(RichText::new(words).size(type_size::BODY).color(t.text_muted)).wrap());
+        });
+        ui.add_space(2.0);
+    }
+    ui.add_space(space::MD);
+}
+
+impl App {
+    /// The keyboard shortcuts dialog: every key, in groups, in two columns when there's room.
+    pub(super) fn shortcuts_dialog(&mut self, ctx: &Context, t: &Tokens) {
+        if !self.shortcuts_open {
+            return;
+        }
+        let screen = ctx.content_rect();
+        let r = egui::Modal::new(egui::Id::new("shortcuts")).frame(super::dialogs::modal_frame(t)).show(ctx, |ui| {
+            ui.set_width(860.0f32.min(screen.width() - 2.0 * space::XXL - 2.0 * space::XL).max(280.0));
+            super::dialogs::title(ui, "Keyboard shortcuts", t);
+            ui.label(
+                RichText::new(format!(
+                    "Every command is in the command palette too, by name: {}.",
+                    super::format_shortcut(&craft_ui::shortcuts::PALETTE)
+                ))
+                .size(type_size::BODY)
+                .color(t.text_muted),
+            );
+            ui.add_space(space::MD);
+            let groups = shortcuts();
+            let max_h = (screen.height() - 260.0).max(160.0);
+            egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                if ui.available_width() >= 720.0 {
+                    // Moving around, text, files, editing and cards on the left; designs on the right.
+                    let split = groups.iter().position(|(h, _)| *h == "Designs").unwrap_or(groups.len());
+                    let (left, right) = groups.split_at(split);
+                    ui.columns(2, |cols| {
+                        if let [l, r] = cols {
+                            for (heading, lines) in left {
+                                shortcut_group(l, heading, lines, t);
+                            }
+                            for (heading, lines) in right {
+                                shortcut_group(r, heading, lines, t);
+                            }
+                        }
+                    });
+                } else {
+                    for (heading, lines) in &groups {
+                        shortcut_group(ui, heading, lines, t);
+                    }
+                }
+            });
+            ui.add_space(space::MD);
+            let mut close = false;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                close = craft_ui::button(ui, "Done", Variant::Primary).clicked();
+            });
+            close
+        });
+        if r.inner || r.should_close() {
+            self.shortcuts_open = false;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -306,6 +508,7 @@ pub(super) mod tests {
             "cards.export_list",
             "app.settings",
             "help.workflow",
+            "help.shortcuts",
             "cards.make_card",
             "file.new_design",
             "design.add_text",
@@ -359,6 +562,36 @@ pub(super) mod tests {
         keys(&ctx, &mut app, &mut time, &[press(Key::Enter, Modifiers::NONE)]);
         assert_eq!(app.doc().and_then(|d| d.selected), Some(0), "Enter keeps the card");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// F1, Ctrl+/ and Shift+? each open the keyboard shortcuts, and Escape closes them.
+    #[test]
+    fn the_shortcuts_open_from_their_keys() {
+        let (ctx, mut app, mut time) = app();
+        for (key, modifiers) in [(Key::F1, Modifiers::NONE), (Key::Slash, CTRL), (Key::Questionmark, Modifiers::SHIFT)] {
+            keys(&ctx, &mut app, &mut time, &[press(key, modifiers)]);
+            assert!(app.shortcuts_open, "{key:?}");
+            keys(&ctx, &mut app, &mut time, &[press(Key::Escape, Modifiers::NONE)]);
+            assert!(!app.shortcuts_open);
+        }
+    }
+
+    /// Every key a command has is in the keyboard shortcuts, and in the README.
+    #[test]
+    fn every_key_is_listed() {
+        let listed: Vec<(String, String)> = super::shortcuts().into_iter().flat_map(|(_, lines)| lines).collect();
+        let readme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md")).unwrap();
+        let section = readme.split("### Every key").nth(1).and_then(|s| s.split("\n## ").next()).unwrap_or_default();
+        for c in super::super::commands::COMMANDS {
+            for s in c.shortcut.iter().chain(c.also) {
+                let keys = super::super::format_shortcut(s);
+                assert!(listed.iter().any(|(k, _)| k.split(", ").any(|k| k == keys)), "{keys} ({}) isn't in the dialog", c.id);
+                assert!(section.contains(&format!("`{keys}`")), "{keys} ({}) isn't in the README", c.id);
+            }
+        }
+        for (keys, words) in &listed {
+            assert!(!keys.is_empty() && !words.is_empty(), "{keys:?} {words:?}");
+        }
     }
 
     /// Ctrl+Alt+Plus and Ctrl+Alt+Minus make the text larger and smaller anywhere; Ctrl+Plus
