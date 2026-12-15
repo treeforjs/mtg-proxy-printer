@@ -826,6 +826,22 @@ canvas the size of the Cameo's mat, for paper crafts, vinyl, iron-on and sticker
     to fold), and the section says how deep when it's more. Down the middle, where the
     ends curve in, it's shorter than its length by its depth. Glue the tab inside the
     far edge, then fold the flaps in at each end, one over the other;
+  - a **gable box**, measured inside: its **Width** and **Depth**, the **Height** of its
+    walls up to where the roof starts, and how far its **Handle** stands above the roof.
+    The roof slopes up from the front and the back to meet at the handle, over ends that
+    are triangles with three equal sides, so it slopes at 60° and is as long up its
+    slope as the box is deep; a hole is cut through both halves of the handle in the
+    same place, to carry it by. Each end has a flap on each slope, cut free of the roof
+    beside it, that folds in under the roof. The bottom is glued flaps rather than a
+    crash-lock bottom, whose flaps are glued to each other at angles while the box lies
+    flat, a job for a machine: glued flaps fold in one at a time and press flat from
+    inside. Fold in the sides' small flaps, then the back's, put glue on it and fold the
+    front's, the whole bottom, over it. Looking at the outside, every fold folds away
+    from you but the two where the roof meets the handle, which fold towards you;
+    they're scored like the rest, as a shape of their own, **Gable box valley folds**.
+    Glue the tab inside the far side first, and close the top by folding the ends' flaps
+    in and bringing the handles together, held with a ribbon through the holes, or glued
+    to close it for good;
   - an **envelope** for a card of a given size (A2, A6, A7, a 5½ in square, 3 × 4 in,
     or your own), with room to slide the card in, closing with a pointed, rounded or
     straight flap;

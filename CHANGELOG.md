@@ -233,6 +233,11 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   and a glue tab, each end closing on curved flaps folded in along scored arcs. The arcs
   are worked out from the size, so the two flaps at each end meet in the middle when
   it's folded.
+- **Gable boxes**, under Templates: by their width, depth and height inside and how tall
+  the handle stands, the roof sloping up to a handle with a hole through it to carry the
+  box by, the ends closed by flaps that fold in under the roof, with a glue tab down the
+  side and a bottom of glued flaps. The folds where the roof meets the handle fold the
+  other way, and are a shape of their own.
 - **Weld, unite, subtract, intersect, exclude and slice**, under Combine in the
   inspector. Weld joins overlapping shapes into one outline, with no cuts left where
   they overlapped. Unite joins them too, Subtract cuts the shapes on top out of the

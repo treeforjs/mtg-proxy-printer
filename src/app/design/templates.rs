@@ -11,7 +11,7 @@
 //! a file (or the little house), printed like dividers or cut with its numbers drawn.
 //! A quilt block's pieces keep the colours of their fabrics. A life counter prints like
 //! dividers, with the selected picture, if there's one, on its front. A pillow box says how
-//! its arcs come out.
+//! its arcs come out, and a gable box how its roof and handle do.
 
 use egui::{Id, Ui};
 
@@ -27,7 +27,7 @@ use crate::design::deck_box::{self, CardArt, Crop, DeckFace, NameAlso};
 use crate::design::dial::{self, Dial, Range};
 use crate::design::dice::{self, Dice, Die, Numbers, SizeBy};
 use crate::design::games::{self, COUNTERS, CounterShape, Counters, Deck, DeckLabels, DeckStyle, MOST_OF_EACH, Pages, Sheet, Sleeves};
-use crate::design::gift_box::{self, Pillow};
+use crate::design::gift_box::{self, Gable, Pillow};
 use crate::design::jigsaw::{self, Jigsaw};
 use crate::design::monogram::{self, Frame as MonogramFrame, Monogram, Style};
 use crate::design::papercraft::{self, Papercraft};
@@ -134,6 +134,36 @@ fn pillow_note(ui: &mut Ui, p: &Pillow, inches: bool, t: &Tokens) {
             length_text(f.h, inches),
             length_text(p.l - p.d, inches)
         ),
+        t,
+    );
+}
+
+/// A gable box's width, depth and height inside, and its handle's height, a row each.
+fn gable_rows(ui: &mut Ui, g: &mut Gable, inches: bool, t: &Tokens) {
+    for (label, v) in [("Width", &mut g.w), ("Depth", &mut g.d), ("Height", &mut g.h), ("Handle", &mut g.handle)] {
+        if let Some(n) = row(ui, label, t, |ui| length(ui, *v, inches, 1.0)) {
+            *v = n;
+        }
+    }
+}
+
+/// How high a gable box's roof rises, the hole in its handle, and which way its folds go.
+fn gable_note(ui: &mut Ui, g: &Gable, inches: bool, t: &Tokens) {
+    let (w, h) = gift_box::handle_hole(g);
+    note(
+        ui,
+        &format!(
+            "The roof rises {} at 60° to the handle, its ends triangles with equal sides, and the hole through the handle is {} × {}. The handle stands {} above the roof.",
+            length_text(gift_box::rise(g.d), inches),
+            length_text(w, inches),
+            length_text(h, inches),
+            length_text(g.handle, inches)
+        ),
+        t,
+    );
+    note(
+        ui,
+        "Looking at the outside, every fold folds away from you but the two where the roof meets the handle, which fold towards you: they're a shape of their own, Gable box valley folds.",
         t,
     );
 }
@@ -976,6 +1006,7 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
                 }
             }
             Which::PillowBox => pillow_rows(ui, &mut s.pillow, inches, t),
+            Which::GableBox => gable_rows(ui, &mut s.gable, inches, t),
             Which::Envelope => {
                 row(ui, "For a card", t, |ui| card_sizes(ui, "design_template_envelope", &mut s.envelope));
                 if let Some(v) = row(ui, "", t, |ui| pair(ui, s.envelope, inches)) {
@@ -1031,6 +1062,9 @@ pub(super) fn section(ui: &mut Ui, doc: &mut Doc, design: &Design, now: f64, t: 
         note(ui, s.which.about(), t);
         if s.which == Which::PillowBox {
             pillow_note(ui, &s.pillow, inches, t);
+        }
+        if s.which == Which::GableBox {
+            gable_note(ui, &s.gable, inches, t);
         }
         if s.which == Which::DeckBox {
             note(ui, &deck_note(&s.deck, inches), t);
@@ -1755,7 +1789,13 @@ mod tests {
         frame(&ctx, &mut app, &mut time);
         let made_id = Id::new("design_template_made");
         let pillow = |w, l, d| Templates { which: Which::PillowBox, pillow: Pillow { w, l, d }, ..Templates::default() };
-        for s in [Templates { which: Which::PillowBox, ..Templates::default() }, pillow(50.0, 70.0, 20.0)] {
+        let gable = Templates { which: Which::GableBox, gable: Gable { w: 40.0, d: 30.0, h: 30.0, handle: 20.0 }, ..Templates::default() };
+        for s in [
+            Templates { which: Which::PillowBox, ..Templates::default() },
+            pillow(50.0, 70.0, 20.0),
+            Templates { which: Which::GableBox, ..Templates::default() },
+            gable,
+        ] {
             let which = s.which;
             ctx.data_mut(|d| d.insert_temp(settings_id(), s));
             frame(&ctx, &mut app, &mut time);
@@ -1766,6 +1806,9 @@ mod tests {
             let design = doc.design().unwrap();
             assert_eq!(design.units(&ids).len(), 1, "{which:?}: one thing to move about");
             assert!(design.shapes.iter().all(|s| s.op == Op::Cut || s.op == Op::Score) && design.shapes.iter().any(|s| s.op == Op::Score));
+            if which == Which::GableBox {
+                assert!(design.shapes.iter().any(|s| s.name == "Gable box valley folds" && s.op == Op::Score), "told apart, and scored");
+            }
             // As it starts, it fits on the 12 in mat, in the middle of it.
             let b = design.bounds(&ids).unwrap();
             assert!(b.x0 > 0.0 && b.y0 > 0.0 && b.x1 < design.material.w && b.y1 < design.material.h, "{which:?}: {b:?}");
