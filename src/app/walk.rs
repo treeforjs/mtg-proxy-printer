@@ -835,6 +835,8 @@ impl App {
 
     fn walk_blocks(&mut self, ui: &mut Ui, step: &'static Step, blocks: &'static [Block], shown_result: &mut bool, t: &Tokens) {
         let mut buttons: Vec<&'static Marker> = Vec::new();
+        // A step can have more than one, as 1.1 has for Bluetooth and for USB.
+        let mut folds = 0;
         for b in blocks {
             if let Block::Marker { marker: m @ (Marker::Do(_) | Marker::Run(_)), .. } = b {
                 buttons.push(m);
@@ -852,7 +854,10 @@ impl App {
                 Block::Table(table) => self.walk_table(ui, step, table, t),
                 Block::Code { text, .. } => code(ui, text, t, &mut self.toasts),
                 Block::Marker { marker, .. } => self.walk_marker(ui, marker, t),
-                Block::IfNot(inner) => self.walk_if_not(ui, step, inner, shown_result, t),
+                Block::IfNot(inner) => {
+                    folds += 1;
+                    self.walk_if_not(ui, step, inner, folds, shown_result, t);
+                }
             }
         }
         self.walk_buttons(ui, &buttons, t);
@@ -1112,9 +1117,9 @@ impl App {
     }
 
     /// What to look at when a step doesn't pass, folded away until it fails or you open it.
-    fn walk_if_not(&mut self, ui: &mut Ui, step: &'static Step, inner: &'static [Block], shown_result: &mut bool, t: &Tokens) {
+    fn walk_if_not(&mut self, ui: &mut Ui, step: &'static Step, inner: &'static [Block], n: usize, shown_result: &mut bool, t: &Tokens) {
         let failed = self.walk.results.step(&step.id).and_then(|r| r.outcome) == Some(Outcome::Failed);
-        let id = ui.make_persistent_id(("walk-if-not", step.id.as_str()));
+        let id = ui.make_persistent_id(("walk-if-not", step.id.as_str(), n));
         let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(failed);
         let title = "If it doesn't pass";
         let h = t.control_height();
@@ -1544,7 +1549,7 @@ pub fn section<R>(ui: &mut Ui, salt: &'static str, title: &str, default_open: bo
 mod tests {
     use std::path::Path;
 
-    use egui::accesskit::{Action as Access, ActionRequest, TreeId, TreeUpdate};
+    use egui::accesskit::{Action as Access, ActionRequest, NodeId, TreeId, TreeUpdate};
     use egui::{Event, Pos2};
 
     use super::*;
@@ -1716,6 +1721,41 @@ mod tests {
         press(&ctx, &mut app, "Test cut on blank paper");
         assert!(app.jobs.is_running("Cutting") || app.cutting(), "the test cut didn't start");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Step 1.1's two folds, for Bluetooth and for USB, open one at a time, and its Yes / No
+    /// is kept as it's chosen.
+    #[test]
+    fn a_step_with_two_folds_and_a_choice() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let mut app = App::new(&ctx, Vec::new());
+        app.settings_changed_at = None;
+        app.open_walk();
+        app.walk.go_to("connect", 0.0);
+        let folds = |tree: &TreeUpdate| -> Vec<(NodeId, bool)> {
+            let mut f: Vec<(NodeId, bool, f64)> = tree
+                .nodes
+                .iter()
+                .filter(|(_, n)| n.label() == Some("If it doesn't pass"))
+                .map(|(id, n)| (*id, n.toggled() == Some(egui::accesskit::Toggled::True), n.bounds().map_or(0.0, |b| b.y0)))
+                .collect();
+            f.sort_by(|a, b| a.2.total_cmp(&b.2));
+            f.into_iter().map(|(id, open, _)| (id, open)).collect()
+        };
+        frame(&ctx, &mut app, Vec::new());
+        let tree = frame(&ctx, &mut app, Vec::new());
+        let before = folds(&tree);
+        assert_eq!(before.iter().map(|f| f.1).collect::<Vec<_>>(), [false, false]);
+        let click = ActionRequest { action: Access::Click, target_tree: TreeId::ROOT, target_node: before[0].0, data: None };
+        frame(&ctx, &mut app, vec![Event::AccessKitActionRequest(click)]);
+        let tree = frame(&ctx, &mut app, Vec::new());
+        assert_eq!(folds(&tree).iter().map(|f| f.1).collect::<Vec<_>>(), [true, false]);
+        // "Stops between pieces: Yes / No", named for what it answers.
+        let tree = frame(&ctx, &mut app, Vec::new());
+        assert!(tree.nodes.iter().any(|(_, n)| n.label() == Some("Stops between pieces")));
+        press(&ctx, &mut app, "No");
+        assert_eq!(app.walk.results.step("connect").map(|r| r.value("Stops between pieces")), Some("no"));
     }
 
     #[test]
