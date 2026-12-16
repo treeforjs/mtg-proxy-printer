@@ -91,7 +91,7 @@ pub fn model_for_usb(vendor_id: u16, product_id: u16) -> Option<CutterModel> {
 }
 
 /// The model a cutter names over Bluetooth: in the name it shows there, "CAMEO 5
-/// ALPHA-728461C", or in its answer to the version query, "CAMEO 5 ALPHA V1.02". Words
+/// ALPHA-3F09A2E", or in its answer to the version query, "CAMEO 5 ALPHA V1.02". Words
 /// are matched whole, letters and numbers apart ("Portrait4" is "Portrait 4"), with any
 /// case, and the model that names the most of them wins: the Cameo 5 Alpha Plus over the
 /// Cameo 5 Alpha, and that over the Cameo 5.
@@ -472,7 +472,7 @@ mod tests {
     #[test]
     fn models_are_known_by_their_bluetooth_names_and_version_answers() {
         let name = |n: &str| model_for_bluetooth(n).map(|m| m.name);
-        assert_eq!(name("CAMEO 5 ALPHA-728461C"), Some("Cameo 5 Alpha"));
+        assert_eq!(name("CAMEO 5 ALPHA-3F09A2E"), Some("Cameo 5 Alpha"));
         assert_eq!(name("CAMEO 5 ALPHA V1.02    "), Some("Cameo 5 Alpha"));
         assert_eq!(name("CAMEO 5 ALPHA PLUS V1.02"), Some("Cameo 5 Alpha Plus"));
         assert_eq!(name("cameo 5 plus-0042"), Some("Cameo 5 Plus"));

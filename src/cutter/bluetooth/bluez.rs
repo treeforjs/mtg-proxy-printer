@@ -264,7 +264,7 @@ mod tests {
                 ]),
             )])
         };
-        objects.insert(path("/org/bluez/hci0/dev_C0_1B_41_D0_BA_C4"), device("CAMEO 5 ALPHA-728461C", "C0:1B:41:D0:BA:C4", true, vec![]));
+        objects.insert(path("/org/bluez/hci0/dev_C7_4E_2A_91_5D_08"), device("CAMEO 5 ALPHA-3F09A2E", "C7:4E:2A:91:5D:08", true, vec![]));
         objects.insert(path("/org/bluez/hci0/dev_04_00_6E_D1_A9_DB"), device("Earbuds", "04:00:6E:D1:A9:DB", true, vec![]));
         // Unnamed, but with the cutter's service.
         let service = "e2088282-4fde-42f9-bb22-6ec3c7ed8f91";
@@ -275,7 +275,7 @@ mod tests {
         let alpha = s.cutters.iter().find(|c| c.name.starts_with("CAMEO")).unwrap();
         assert_eq!(alpha.model.map(|m| m.name), Some("Cameo 5 Alpha"));
         assert!(alpha.paired && alpha.connected && alpha.random_address);
-        assert_eq!(alpha.path, "/org/bluez/hci0/dev_C0_1B_41_D0_BA_C4");
+        assert_eq!(alpha.path, "/org/bluez/hci0/dev_C7_4E_2A_91_5D_08");
         let other = s.cutters.iter().find(|c| c.name.is_empty()).unwrap();
         assert!(!other.paired && other.model.is_none());
         // Bluetooth switched off.

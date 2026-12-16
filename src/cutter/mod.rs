@@ -167,7 +167,7 @@ impl FoundCutter {
     }
 
     /// With where it is: "Cameo 5 (USB bus 1 device 4)", or "Cameo 5 Alpha (Bluetooth: CAMEO 5
-    /// ALPHA-728461C)", with the name the system's Bluetooth settings show.
+    /// ALPHA-3F09A2E)", with the name the system's Bluetooth settings show.
     pub fn label(&self) -> String {
         match self {
             FoundCutter::Usb(c) => c.label(),

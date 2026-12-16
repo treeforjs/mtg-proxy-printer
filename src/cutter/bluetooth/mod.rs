@@ -52,12 +52,12 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 /// A cutter the system's Bluetooth service knows: paired, or seen nearby.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BluetoothCutter {
-    /// BlueZ's object for it, such as /org/bluez/hci0/dev_C0_1B_41_D0_BA_C4.
+    /// BlueZ's object for it, such as /org/bluez/hci0/dev_C7_4E_2A_91_5D_08.
     pub path: String,
     pub address: String,
     /// Its address is a random one, as a Bluetooth LE device's usually is, not a public one.
     pub random_address: bool,
-    /// Its name, as the system's Bluetooth settings show it: "CAMEO 5 ALPHA-728461C".
+    /// Its name, as the system's Bluetooth settings show it: "CAMEO 5 ALPHA-3F09A2E".
     pub name: String,
     /// The model its name says it is, if it says.
     pub model: Option<CutterModel>,

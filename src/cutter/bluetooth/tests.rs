@@ -37,7 +37,7 @@ fn the_handshake_subscribes_then_resets_each_characteristic_then_settles() {
     );
     assert_eq!(*sys.slept.lock().unwrap(), [SETTLE]);
     assert_eq!(t.model().name, "Cameo 5 Alpha");
-    assert_eq!(t.description(), "Bluetooth: CAMEO 5 ALPHA-728461C");
+    assert_eq!(t.description(), "Bluetooth: CAMEO 5 ALPHA-3F09A2E");
     // BlueZ didn't have it connected, so there's nothing to give back.
     drop(t);
     assert_eq!(sys.calls(), ["open"]);
@@ -100,7 +100,7 @@ fn answers_come_whole_from_the_read_characteristic_only() {
     // 24 bytes, in four pieces.
     assert_eq!(info.firmware, "CAMEO 5 ALPHA V1.02");
     assert_eq!((info.model.as_str(), info.tools.as_str()), ("Cameo 5 Alpha", "AutoBlade in tool 1"));
-    assert_eq!(info.connection, "Bluetooth: CAMEO 5 ALPHA-728461C");
+    assert_eq!(info.connection, "Bluetooth: CAMEO 5 ALPHA-3F09A2E");
 }
 
 #[test]
@@ -121,8 +121,8 @@ fn a_connection_that_drops_part_way_through_a_job_says_so() {
     sys.cutter.lock().unwrap().drop_after = Some(40);
     let t = open(&sys).unwrap();
     let err = run_job(t, &job(), &AtomicBool::new(false), |_| {}).unwrap_err();
-    assert!(matches!(&err, CutterError::Disconnected(n) if n == "CAMEO 5 ALPHA-728461C"), "{err:?}");
-    assert!(err.to_string().starts_with("The Bluetooth connection to the cutter CAMEO 5 ALPHA-728461C dropped."), "{err}");
+    assert!(matches!(&err, CutterError::Disconnected(n) if n == "CAMEO 5 ALPHA-3F09A2E"), "{err:?}");
+    assert!(err.to_string().starts_with("The Bluetooth connection to the cutter CAMEO 5 ALPHA-3F09A2E dropped."), "{err}");
     assert!(String::from_utf8_lossy(&sys.cutter.lock().unwrap().commands).contains("\x03D"), "it was cutting");
 }
 
@@ -134,7 +134,7 @@ fn a_cutter_that_isnt_paired_is_never_connected() {
     assert!(matches!(err, CutterError::NotPaired(_)), "{err:?}");
     assert_eq!(
         err.to_string(),
-        "The cutter CAMEO 5 ALPHA-728461C isn't paired with this computer. Pair it in your system's Bluetooth settings, then try again: \
+        "The cutter CAMEO 5 ALPHA-3F09A2E isn't paired with this computer. Pair it in your system's Bluetooth settings, then try again: \
          MagicCraft doesn't pair cutters itself."
     );
     assert!(sys.calls().is_empty(), "not even opened");
@@ -157,7 +157,7 @@ fn a_cutter_out_of_reach_or_that_forgot_the_pairing_is_said_plainly() {
     let sys = Arc::new(FakeSystem::alpha());
     *sys.open_error.lock().unwrap() = Some(OpenError::OutOfRange);
     let err = open(&sys).unwrap_err();
-    assert!(err.to_string().starts_with("Couldn't reach the cutter CAMEO 5 ALPHA-728461C over Bluetooth. Check it's switched on"), "{err}");
+    assert!(err.to_string().starts_with("Couldn't reach the cutter CAMEO 5 ALPHA-3F09A2E over Bluetooth. Check it's switched on"), "{err}");
     *sys.open_error.lock().unwrap() = Some(OpenError::PairingLost);
     assert!(matches!(open(&sys).unwrap_err(), CutterError::PairingLost(_)));
     // Gone from what the system knows since it was found.
@@ -228,7 +228,7 @@ fn stopping_part_way_leaves_the_cutter_as_stopping_on_usb_does() {
 
 #[test]
 fn devices_are_cutters_by_their_service_or_their_name() {
-    assert!(is_cutter("CAMEO 5 ALPHA-728461C", &[]));
+    assert!(is_cutter("CAMEO 5 ALPHA-3F09A2E", &[]));
     assert!(is_cutter("", &["E2088282-4FDE-42F9-BB22-6EC3C7ED8F91".to_owned()]));
     assert!(!is_cutter("Earbuds", &["0000110b-0000-1000-8000-00805f9b34fb".to_owned()]));
 }

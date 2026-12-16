@@ -2305,7 +2305,7 @@ mod tests {
         use crate::cutter::bluetooth::{self, fake};
         let sys = std::sync::Arc::new(fake::FakeSystem::alpha());
         let search = bluetooth::pretend(sys.clone(), cutter::find_cutters);
-        assert_eq!(cutter_lines(&search, None), ["Cutters:", "  Cameo 5 Alpha (Bluetooth: CAMEO 5 ALPHA-728461C)"]);
+        assert_eq!(cutter_lines(&search, None), ["Cutters:", "  Cameo 5 Alpha (Bluetooth: CAMEO 5 ALPHA-3F09A2E)"]);
         // Not paired: listed, with what to do about it, and nothing cuts.
         sys.survey.lock().unwrap().cutters[0].paired = false;
         let lines = cutter_lines(&bluetooth::pretend(sys.clone(), cutter::find_cutters), None);

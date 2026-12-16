@@ -305,11 +305,11 @@ impl FakeSystem {
 /// The paired Cameo 5 Alpha the pretend system knows.
 pub fn alpha() -> BluetoothCutter {
     BluetoothCutter {
-        path: "/org/bluez/hci0/dev_C0_1B_41_D0_BA_C4".into(),
-        address: "C0:1B:41:D0:BA:C4".into(),
+        path: "/org/bluez/hci0/dev_C7_4E_2A_91_5D_08".into(),
+        address: "C7:4E:2A:91:5D:08".into(),
         random_address: true,
-        name: "CAMEO 5 ALPHA-728461C".into(),
-        model: gpgl::model_for_bluetooth("CAMEO 5 ALPHA-728461C"),
+        name: "CAMEO 5 ALPHA-3F09A2E".into(),
+        model: gpgl::model_for_bluetooth("CAMEO 5 ALPHA-3F09A2E"),
         paired: true,
         connected: false,
     }
