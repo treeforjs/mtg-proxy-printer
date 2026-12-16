@@ -377,6 +377,7 @@ fn the_checklist_results_saved_by_0_3_0_open() {
     assert!(md.contains("**Result:** Passed"), "{md}");
     assert!(md.contains("| Width (across the mat) | 63.0 mm | 63.1 |"), "{md}");
     assert!(md.contains("Firmware: **1.00**"), "{md}");
+    assert!(md.contains("Sheet 1 over Bluetooth: **14** min  Stops between pieces: **No**"), "{md}");
     assert!(md.contains("- [x] **CUPS**, to print."), "{md}");
     assert!(md.contains("## Results for steps the checklist no longer has"), "{md}");
     let json = checklist::json(list, &r, "0.3.0", "2026-12-15");

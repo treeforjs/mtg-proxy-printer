@@ -110,6 +110,8 @@ pub struct Blank {
     pub line: usize,
     /// Where it is in its line, in bytes.
     pub at: Range<usize>,
+    /// It's a *Yes / No* to choose from rather than a blank, kept as `yes` or `no`.
+    pub choice: bool,
 }
 
 /// An item of a list. A `- [ ]` item is something to do, numbered through the step.
@@ -584,8 +586,26 @@ fn para(lines: &[Line], reading: &mut Reading) -> Para {
     Para { kind, spans }
 }
 
-/// The words of a paragraph's lines, joined, with each blank (three `_` or more) a span of its
-/// own, kept by the words before it.
+/// A choice in a sentence, as in "Stops between pieces: Yes / No". With a colon after it
+/// ("Yes / No: ______"), it's words before a blank instead.
+const YES_NO: &str = "Yes / No";
+
+/// Where the next blank or *Yes / No* is in `text`, and whether it's a choice.
+fn next_blank(text: &str) -> Option<(Range<usize>, bool)> {
+    let blank = text.find("___").map(|i| (i..i + text.get(i..).map_or(0, |r| r.chars().take_while(|c| *c == '_').count()), false));
+    let choice = text
+        .match_indices(YES_NO)
+        .map(|(i, _)| i..i + YES_NO.len())
+        .find(|r| !text.get(r.end..).unwrap_or("").trim_start().starts_with(':'))
+        .map(|r| (r, true));
+    match (blank, choice) {
+        (Some(b), Some(c)) => Some(if c.0.start < b.0.start { c } else { b }),
+        (b, c) => b.or(c),
+    }
+}
+
+/// The words of a paragraph's lines, joined, with each blank (three `_` or more) or *Yes / No*
+/// a span of its own, kept by the words before it.
 fn spans(lines: &[Line], reading: &mut Reading) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     let mut text = String::new();
@@ -599,9 +619,8 @@ fn spans(lines: &[Line], reading: &mut Reading) -> Vec<Span> {
         }
         let line = l.text.trim_end();
         let mut at = 0;
-        while let Some(found) = line.get(at..).and_then(|r| r.find("___")) {
-            let start = at + found;
-            let end = start + line.get(start..).map_or(0, |r| r.chars().take_while(|c| *c == '_').count());
+        while let Some((found, choice)) = line.get(at..).and_then(next_blank) {
+            let (start, end) = (at + found.start, at + found.end);
             let before = line.get(at..start).unwrap_or("");
             text.push_str(before);
             since.push_str(before);
@@ -613,7 +632,7 @@ fn spans(lines: &[Line], reading: &mut Reading) -> Vec<Span> {
             let key = blank_key(&since, after, last.as_deref(), blanks);
             last = Some(key.clone());
             let key = reading.unique(key);
-            out.push(Span::Blank(Blank { key, line: l.no, at: l.col + start..l.col + end }));
+            out.push(Span::Blank(Blank { key, line: l.no, at: l.col + start..l.col + end, choice }));
             since.clear();
             at = end;
         }
@@ -627,9 +646,9 @@ fn spans(lines: &[Line], reading: &mut Reading) -> Vec<Span> {
     out
 }
 
-/// What a blank is kept by: the last few words before it (from the end of the sentence or the
-/// colon before them, and leaving out words in brackets at the end), or failing that the
-/// words after it, or the blank before it in the same paragraph (`previous`).
+/// What a blank is kept by: the last few words before it (from the end of the sentence, the
+/// colon or the wider gap before them, and leaving out words in brackets at the end), or
+/// failing that the words after it, or the blank before it in the same paragraph (`previous`).
 fn blank_key(before: &str, after: &str, previous: Option<&str>, n: usize) -> String {
     let before = plain(before);
     let mut before = before.trim().trim_end_matches(':').trim();
@@ -641,7 +660,7 @@ fn blank_key(before: &str, after: &str, previous: Option<&str>, n: usize) -> Str
         before = before.get(..open).unwrap_or("").trim();
     }
     let mut cut = 0;
-    for sep in [". ", "; ", ": ", ", ", ") "] {
+    for sep in [". ", "; ", ": ", ", ", ") ", "  "] {
         if let Some(i) = before.rfind(sep) {
             cut = cut.max(i + sep.len());
         }
@@ -657,12 +676,13 @@ fn blank_key(before: &str, after: &str, previous: Option<&str>, n: usize) -> Str
     if next.chars().any(char::is_alphanumeric) { next.to_owned() } else { previous.map_or_else(|| format!("Blank {n}"), str::to_owned) }
 }
 
-/// The text of the spans, a blank as `______`.
+/// The text of the spans, a blank as `______` and a choice as `Yes / No`.
 pub fn spans_text(spans: &[Span]) -> String {
     spans
         .iter()
         .map(|s| match s {
             Span::Text(t) => t.as_str(),
+            Span::Blank(b) if b.choice => YES_NO,
             Span::Blank(_) => "______",
         })
         .collect()
@@ -968,7 +988,11 @@ pub fn markdown(list: &Checklist, results: &Results, text: &str, note: &str) -> 
             keys.insert(blank.key.as_str());
             let v = r.value(&blank.key).trim();
             if !v.is_empty() {
-                let v = v.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+                let v = match v {
+                    "yes" if blank.choice => "Yes".to_owned(),
+                    "no" if blank.choice => "No".to_owned(),
+                    _ => v.lines().map(str::trim).collect::<Vec<_>>().join(" "),
+                };
                 edits.entry(blank.line).or_default().push((blank.at.clone(), format!("**{v}**")));
             }
         }
@@ -1197,10 +1221,37 @@ Notes: ____________
         // Nothing of its own: the blank before it, which the step makes "Pen force / speed (2)".
         assert_eq!(blank_key(" / ", "", Some("Pen force / speed"), 2), "Pen force / speed");
         assert_eq!(blank_key(" / ", "", None, 2), "Blank 2");
+        // A wider gap between two things to write down on a line.
+        assert_eq!(blank_key(" min  Stops between pieces: ", "", Some("Sheet 1 over Bluetooth"), 3), "Stops between pieces");
         assert_eq!(plain("**Bold** *it* `code` [link](../x.md)"), "Bold it code link");
         assert_eq!(number("63.0 mm"), Some(63.0));
         assert_eq!(number("yes"), None);
         assert_eq!(number("16 / 5 / 1"), None);
+    }
+
+    #[test]
+    fn yes_or_no_in_a_sentence_is_a_choice() {
+        let text = "# T\n<!-- step: t -->\n\nTime: ____ min  Stops between pieces: Yes / No\n\n- [ ] Does it read them? Yes / No: ______\n";
+        let list = parse(text);
+        assert!(list.problems.is_empty(), "{:?}", list.problems);
+        let step = list.step("t").unwrap();
+        let blanks: Vec<(&str, bool)> = step.blanks().iter().map(|b| (b.key.as_str(), b.choice)).collect();
+        assert_eq!(blanks, [("Time", false), ("Stops between pieces", true), ("Does it read them? Yes / No", false)]);
+        let choice = step.blanks()[1];
+        assert_eq!(text.lines().nth(choice.line).and_then(|l| l.get(choice.at.clone())), Some("Yes / No"));
+        // A tick keeps its words, the choice's with them.
+        let keys: Vec<&str> = step.todos().iter().filter_map(|i| i.todo.as_ref()).map(|t| t.key.as_str()).collect();
+        assert_eq!(keys, ["Does it read them? Yes / No: ______"]);
+        // In the Markdown, as it was chosen.
+        let mut r = Results::default();
+        r.set_value("t", "Stops between pieces", "no", 5);
+        r.set_value("t", "Time", "12", 5);
+        let md = markdown(&list, &r, text, "");
+        assert!(md.contains("Time: **12** min  Stops between pieces: **No**\n"), "{md}");
+        // The built-in checklist's: whether the cutter waits between pieces over Bluetooth.
+        let connect = Checklist::built_in().step("connect").unwrap();
+        assert!(connect.blanks().iter().any(|b| b.key == "Stops between pieces" && b.choice));
+        assert!(connect.blanks().iter().any(|b| b.key == "Sheet 1 over Bluetooth" && !b.choice));
     }
 
     #[test]

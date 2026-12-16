@@ -567,7 +567,7 @@ and results for a step the checklist no longer has are kept and exported at the 
 | --- | --- | --- | --- |
 | `outcome` | `"passed"`, `"failed"` or `"skipped"` | none, *left out when* none | How it went, once you've said. |
 | `done` | list of text | `[]`, *left out when* empty | The things to do that are ticked, each by its first 60 characters (`"Turn on the Cameo."`), so a tick stays with its line when lines are added before it. |
-| `values` | map of text to text | `{}`, *left out when* empty | What's written in the step: a blank by the words before it (`"Found the marks after"`), a table's cell by its row and column (`"Fine / Depth"`, and `"Table 2: Fine / Depth"` for a step's second table), and `"Notes"`. Each at most 4000 characters. |
+| `values` | map of text to text | `{}`, *left out when* empty | What's written in the step: a blank by the words before it (`"Found the marks after"`), a table's cell by its row and column (`"Fine / Depth"`, and `"Table 2: Fine / Depth"` for a step's second table), and `"Notes"`. Each at most 4000 characters. A *Yes / No* to choose, in a table or after words (`"Stops between pieces"`), is `"yes"` or `"no"`. |
 | `changed` | number | 0 | When anything in it last changed, in seconds since 1970. |
 
 ## The tests

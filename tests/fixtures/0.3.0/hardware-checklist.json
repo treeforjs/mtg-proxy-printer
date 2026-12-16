@@ -9,6 +9,14 @@
       },
       "changed": 1797290000
     },
+    "connect": {
+      "outcome": "passed",
+      "values": {
+        "Sheet 1 over Bluetooth": "14",
+        "Stops between pieces": "no"
+      },
+      "changed": 1797292000
+    },
     "dry-runs": {
       "outcome": "failed",
       "done": [

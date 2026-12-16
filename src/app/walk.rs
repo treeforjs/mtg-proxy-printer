@@ -941,6 +941,10 @@ impl App {
 
     fn walk_blank(&mut self, ui: &mut Ui, step: &'static Step, b: &checklist::Blank) {
         let mut v = self.walk_value(step, &b.key);
+        if b.choice {
+            self.walk_yes_no(ui, step, &b.key, &v);
+            return;
+        }
         let w = (b.at.len() as f32 * 7.0).clamp(56.0, 260.0);
         let resp = ui.add(egui::TextEdit::singleline(&mut v).desired_width(w).hint_text(RichText::new("…")));
         access::name(&resp, &b.key);
@@ -1068,18 +1072,7 @@ impl App {
     fn walk_field(&mut self, ui: &mut Ui, step: &'static Step, f: &checklist::Field) {
         let mut v = self.walk_value(step, &f.key);
         match f.kind {
-            FieldKind::YesNo => {
-                let mut i = match v.as_str() {
-                    "yes" => 0,
-                    "no" => 1,
-                    _ => usize::MAX,
-                };
-                ui.scope(|ui| {
-                    if craft_ui::segmented(ui, &mut i, &["Yes", "No"]).changed() {
-                        self.walk_set(ui, step, &f.key, if i == 0 { "yes" } else { "no" });
-                    }
-                });
-            }
+            FieldKind::YesNo => self.walk_yes_no(ui, step, &f.key, &v),
             FieldKind::Number => {
                 let resp = ui.add(egui::TextEdit::singleline(&mut v).desired_width(72.0));
                 access::name(&resp, &f.key);
@@ -1095,6 +1088,22 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Yes or No, kept as `yes` or `no`, named by what it answers.
+    fn walk_yes_no(&mut self, ui: &mut Ui, step: &'static Step, key: &str, v: &str) {
+        let mut i = match v {
+            "yes" => 0,
+            "no" => 1,
+            _ => usize::MAX,
+        };
+        ui.scope(|ui| {
+            let resp = craft_ui::segmented(ui, &mut i, &["Yes", "No"]);
+            access::name(&resp, key);
+            if resp.changed() {
+                self.walk_set(ui, step, key, if i == 0 { "yes" } else { "no" });
+            }
+        });
     }
 
     /// What to look at when a step doesn't pass, folded away until it fails or you open it.
