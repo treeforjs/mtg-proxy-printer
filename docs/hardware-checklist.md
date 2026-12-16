@@ -23,8 +23,8 @@ Or print it, and fill it in by hand as you go.
   **Material** row under **Mat** is something else: the size of the sheet on the mat.
 - *(optional)* marks a step for a tool or material you may not have. Skip it and say so.
 - The figures in the app are schematic. Where they show the machines themselves, they
-  follow Silhouette's and Epson's own manuals; where those don't say, they stay plain,
-  and the words under them say so.
+  follow Silhouette's and Epson's own manuals, and KDE's Bluetooth settings use KDE's
+  own words; where those don't say, they stay plain, and the words under them say so.
 - The steps are in an order that uses little material and few tool changes: the
   AutoBlade stays in tool holder 1 throughout, and holder 2 changes as few times as it
   can. A test cut needs only a quarter of a Letter sheet (about 108 × 140 mm) in the
@@ -225,7 +225,6 @@ in.
 
 ### 1.1 Connect the cutter
 <!-- step: connect -->
-<!-- figure: bluetooth -->
 <!-- live: cutter -->
 <!-- run: magiccraft devices -->
 <!-- do: cut.refresh -->
@@ -235,14 +234,18 @@ cable connects over Bluetooth.
 
 **Over Bluetooth**
 
+<!-- figure: bluetooth -->
+
 - [ ] Switch the Cameo on, and pair it in the system's Bluetooth settings if it isn't
       already: MagicCraft doesn't pair it. `bluetoothctl info` for it says *Paired: yes*.
       The system may show it connected with none of its services: that's expected.
+      <!-- figure: bluetooth-pair -->
 - [ ] `magiccraft devices` lists it under *Cutters:* as *Cameo 5 Alpha (Bluetooth: CAMEO 5
       ALPHA-…)*, with the name the Bluetooth settings show.
 - [ ] Open the app. Home's **Getting set up** ticks *Connect the cutter* ("Found the
       Cameo 5 Alpha (Bluetooth)."), the status bar says *Cameo 5 Alpha (Bluetooth)*, and
       *Cut › Cutter* says *Paired. It connects when a cut starts, so switch it on first.*
+      <!-- figure: bluetooth-found -->
 - [ ] The test cut in 1.3 connects to it: the command line says *Connected to Cameo 5
       Alpha (Bluetooth: CAMEO 5 ALPHA-…), firmware …*. Write down the firmware.
 - [ ] While a cut runs, the Bluetooth settings show the cutter disconnected; afterwards,

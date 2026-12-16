@@ -8,7 +8,8 @@
 //! the buttons and the Bluetooth lamp) and the ET-2980's User's Guide (CPD-64024: the rear
 //! paper feeder, the edge guides, the output tray, the ink tanks, the scanner's corner
 //! mark, the 3 mm margins). What those don't show, such as what the holders and tools look
-//! like or the grid on the mat, is drawn as plain boxes and lines.
+//! like or the grid on the mat, is drawn as plain boxes and lines. KDE Plasma's Bluetooth
+//! settings have Plasma 6's words (Pair Device…, Enabled, Connect) on a plain window.
 //!
 //! Paper, mats, ink and cuts are content, drawn the same in every appearance, as the
 //! canvas draws them; the machines, labels and arrows take the appearance's colours.
@@ -137,9 +138,21 @@ pub fn find(name: &str, args: &[String]) -> Result<Drawing, String> {
         ),
         ("bluetooth", []) => d(
             "The Bluetooth button and its lamp",
-            "Switch Bluetooth on with the cutter's Bluetooth button. Its lamp is white when Bluetooth is off, flashes blue when the cutter can be connected to, and lights dark blue while it's connected (the Alpha's manual). Pair the cutter once in your system's Bluetooth settings, where it's listed as CAMEO 5 ALPHA-…: MagicCraft connects to it when a cut starts, and lets it go when the cut ends.",
-            [660.0, 250.0],
+            "Switch Bluetooth on with the cutter's Bluetooth button. Its lamp is white when Bluetooth is off, flashes blue when the cutter can be connected to, and lights dark blue while it's connected (the Alpha's manual).",
+            [490.0, 250.0],
             bluetooth,
+        ),
+        ("bluetooth-pair", []) => d(
+            "Pairing in KDE's Bluetooth settings",
+            "KDE Plasma's System Settings, on its Bluetooth page, with the words it uses; the rest is drawn plainly. The line under the cutter's name says what kind of device it is, which the cutter decides.",
+            [660.0, 252.0],
+            bluetooth_pair,
+        ),
+        ("bluetooth-found", []) => d(
+            "How MagicCraft shows the paired cutter",
+            "Home, Cut › Cutter and the status bar, with the app's own words. On USB, the status bar says Cameo 5 Alpha connected instead.",
+            [660.0, 214.0],
+            bluetooth_found,
         ),
         ("mat-corner", []) => d(
             "A quarter sheet in the mat's top-left corner",
@@ -711,8 +724,7 @@ fn bluetooth(f: &Fig, _: &[String]) {
     let bt = [175.0, 62.0];
     f.circle(bt, 20.0, Color32::TRANSPARENT, f.stroke(3.0, LAMP_BLUE));
     button(bt);
-    let r = |x: f32, y: f32| [bt[0] + x, bt[1] + y];
-    f.line(&[r(-5.0, -4.0), r(5.0, 4.0), r(0.0, 8.5), r(0.0, -8.5), r(5.0, -4.0), r(-5.0, 4.0)], 1.5, ic);
+    rune(f, bt, 1.0, ic);
     // The position keys round Pause.
     let mid = [125.0, 128.0];
     for (dx, dy) in [(0.0_f32, -1.0_f32), (0.0, 1.0), (-1.0, 0.0), (1.0, 0.0)] {
@@ -755,19 +767,116 @@ fn bluetooth(f: &Fig, _: &[String]) {
         f.circle([262.0, y], 9.0, *colour, f.stroke(1.0, t.icon));
         f.label([282.0, y], Align2::LEFT_CENTER, words);
     }
-    // The system's Bluetooth settings.
-    let (wx, wy, ww) = (486.0, 40.0, 154.0);
-    f.fill([wx, wy], [ww, 136.0], 6.0, t.surface_raised, f.stroke(1.0, t.icon));
+}
+
+/// Bluetooth's mark, `k` times the size it is on the cutter's button.
+fn rune(f: &Fig, c: P, k: f32, colour: Color32) {
+    let r = |x: f32, y: f32| [c[0] + x * k, c[1] + y * k];
+    f.line(&[r(-5.0, -4.0), r(5.0, 4.0), r(0.0, 8.5), r(0.0, -8.5), r(5.0, -4.0), r(-5.0, 4.0)], 1.5, colour);
+}
+
+/// The app's circle-check: a step done, or a cutter found.
+fn circle_check(f: &Fig, c: P, colour: Color32) {
+    f.circle(c, 7.5, Color32::TRANSPARENT, f.stroke(1.5, colour));
+    f.line(&[[c[0] - 3.5, c[1]], [c[0] - 1.0, c[1] + 2.5], [c[0] + 3.5, c[1] - 2.5]], 1.5, colour);
+}
+
+/// A button in a window, with its words.
+fn window_button(f: &Fig, xy: P, wh: P, words: &str) {
+    let t = &f.t;
+    f.fill(xy, wh, 4.0, t.hover, f.stroke(1.0, t.border));
+    f.text([xy[0] + wh[0] / 2.0, xy[1] + wh[1] / 2.0], Align2::CENTER_CENTER, words, type_size::CAPTION, t.text, false);
+}
+
+fn bluetooth_pair(f: &Fig, _: &[String]) {
+    let t = &f.t;
+    // System Settings, on its Bluetooth page.
+    let (wx, wy, ww, wh) = (20.0, 24.0, 420.0, 200.0);
+    f.fill([wx, wy], [ww, wh], 6.0, t.surface_raised, f.stroke(1.0, t.icon));
     f.fill([wx, wy], [ww, 24.0], 6.0, t.hover, Stroke::NONE);
-    f.text([wx + 10.0, wy + 12.0], Align2::LEFT_CENTER, "Bluetooth", type_size::CAPTION, t.text, true);
-    f.fill([wx + 6.0, wy + 34.0], [ww - 12.0, 40.0], 4.0, t.accent_soft, Stroke::NONE);
-    f.text([wx + 14.0, wy + 46.0], Align2::LEFT_CENTER, "CAMEO 5 ALPHA-…", type_size::CAPTION, t.text, true);
-    f.text([wx + 14.0, wy + 62.0], Align2::LEFT_CENTER, "Paired", type_size::CAPTION, t.text_muted, false);
-    for k in 0..2 {
-        let y = wy + 92.0 + k as f32 * 20.0;
-        f.fill([wx + 14.0, y - 3.0], [ww - 60.0 - k as f32 * 20.0, 6.0], 3.0, t.divider, Stroke::NONE);
+    f.line(&[[wx, wy + 24.0], [wx + ww, wy + 24.0]], 1.0, t.divider);
+    f.text([wx + ww / 2.0, wy + 12.0], Align2::CENTER_CENTER, "System Settings", type_size::CAPTION, t.text, true);
+    // Its pages down the side, drawn plainly but for Bluetooth.
+    let side = 112.0;
+    f.line(&[[wx + side, wy + 24.0], [wx + side, wy + wh]], 1.0, t.divider);
+    for k in 0..6 {
+        let y = wy + 44.0 + k as f32 * 26.0;
+        if k == 2 {
+            f.fill([wx + 6.0, y - 11.0], [side - 12.0, 22.0], 4.0, t.accent_soft, Stroke::NONE);
+            f.text([wx + 14.0, y], Align2::LEFT_CENTER, "Bluetooth", type_size::CAPTION, t.accent_text, true);
+        } else {
+            f.fill([wx + 14.0, y - 3.0], [side - 44.0 - (k % 3) as f32 * 10.0, 6.0], 3.0, t.divider, Stroke::NONE);
+        }
     }
-    f.words([wx + ww / 2.0, 190.0], Align2::CENTER_TOP, ww, "Your system's Bluetooth settings", t.text_muted);
+    // The page's title, Pair Device… and the switch for Bluetooth.
+    let (px, pw) = (wx + side, ww - side);
+    f.text([px + 12.0, wy + 44.0], Align2::LEFT_CENTER, "Bluetooth", type_size::SMALL, t.text, true);
+    let (bx, by) = (px + 124.0, wy + 33.0);
+    f.fill([bx, by], [92.0, 22.0], 4.0, t.hover, f.stroke(1.0, t.border));
+    f.text([bx + 24.0, by + 11.0], Align2::LEFT_CENTER, "Pair Device…", type_size::CAPTION, t.text, false);
+    f.line(&[[bx + 10.0, by + 11.0], [bx + 18.0, by + 11.0]], 1.2, t.text);
+    f.line(&[[bx + 14.0, by + 7.0], [bx + 14.0, by + 15.0]], 1.2, t.text);
+    f.text([px + pw - 40.0, wy + 44.0], Align2::RIGHT_CENTER, "Enabled", type_size::CAPTION, t.text, false);
+    f.fill([px + pw - 34.0, wy + 37.0], [24.0, 14.0], 7.0, t.accent, Stroke::NONE);
+    f.circle([px + pw - 17.0, wy + 44.0], 5.0, t.text_on_accent, Stroke::NONE);
+    f.badge([bx - 12.0, wy + 44.0], "1");
+    // The cutter, once it's paired.
+    let ry = wy + 66.0;
+    f.fill([px + 6.0, ry], [pw - 12.0, 44.0], 4.0, t.hover, Stroke::NONE);
+    f.circle([px + 28.0, ry + 22.0], 12.0, t.surface_raised, f.stroke(1.0, t.icon));
+    rune(f, [px + 28.0, ry + 22.0], 0.8, t.icon);
+    f.text([px + 48.0, ry + 15.0], Align2::LEFT_CENTER, "CAMEO 5 ALPHA-…", type_size::CAPTION, t.text, true);
+    f.fill([px + 48.0, ry + 27.0], [56.0, 6.0], 3.0, t.divider, Stroke::NONE);
+    window_button(f, [px + pw - 72.0, ry + 11.0], [60.0, 22.0], "Connect");
+    f.badge([px + pw - 92.0, ry + 22.0], "2");
+    f.text([wx + ww / 2.0, wy + wh + 8.0], Align2::CENTER_TOP, "System Settings › Bluetooth, in KDE Plasma", type_size::CAPTION, t.text_muted, false);
+    // What to do, by the numbers.
+    let tx = 470.0;
+    f.badge([tx + 9.0, 58.0], "1");
+    f.words(
+        [tx + 24.0, 50.0],
+        Align2::LEFT_TOP,
+        162.0,
+        "Switch the cutter's Bluetooth on, so its lamp flashes blue. Then Pair Device…, and choose CAMEO 5 ALPHA-… in the list it shows.",
+        t.text,
+    );
+    f.badge([tx + 9.0, 150.0], "2");
+    f.words(
+        [tx + 24.0, 142.0],
+        Align2::LEFT_TOP,
+        162.0,
+        "Paired: it's listed here from now on. MagicCraft connects to it itself when a cut starts.",
+        t.text,
+    );
+}
+
+fn bluetooth_found(f: &Fig, _: &[String]) {
+    let t = &f.t;
+    let panel = |xy: P, wh: P, title: &str| {
+        f.text([xy[0], xy[1] - 6.0], Align2::LEFT_BOTTOM, title, type_size::CAPTION, t.text_muted, false);
+        f.fill(xy, wh, 6.0, t.surface, f.stroke(1.0, t.border));
+    };
+    // Home's Getting set up, with the step done.
+    panel([20.0, 34.0], [272.0, 60.0], "Home › Getting set up");
+    circle_check(f, [42.0, 54.0], t.success);
+    f.text([58.0, 54.0], Align2::LEFT_CENTER, "Connect the cutter", type_size::BODY, t.text_muted, false);
+    f.text([58.0, 74.0], Align2::LEFT_CENTER, "Found the Cameo 5 Alpha (Bluetooth).", type_size::SMALL, t.text_muted, false);
+    // Cut › Cutter.
+    panel([308.0, 34.0], [332.0, 88.0], "Cut › Cutter");
+    f.text([322.0, 52.0], Align2::LEFT_CENTER, "Cutter", type_size::SMALL, t.text, true);
+    circle_check(f, [328.0, 76.0], t.success);
+    let found = f.words([342.0, 68.0], Align2::LEFT_TOP, 290.0, "Cameo 5 Alpha (Bluetooth: CAMEO 5 ALPHA-…)", t.text);
+    let below = (found.bottom() - f.o.y) / f.s + 6.0;
+    f.words([342.0, below], Align2::LEFT_TOP, 290.0, "Paired. It connects when a cut starts, so switch it on first.", t.text_muted);
+    // The status bar, along the bottom of the window.
+    f.text([20.0, 166.0], Align2::LEFT_BOTTOM, "The status bar, at the bottom of the window", type_size::CAPTION, t.text_muted, false);
+    f.fill([20.0, 172.0], [620.0, 28.0], 0.0, t.surface, f.stroke(1.0, t.border));
+    for (x, w) in [(32.0, 44.0), (88.0, 52.0), (152.0, 60.0)] {
+        f.fill([x, 183.0], [w, 6.0], 3.0, t.divider, Stroke::NONE);
+    }
+    let words = f.text([628.0, 186.0], Align2::RIGHT_CENTER, "Cameo 5 Alpha (Bluetooth)", type_size::SMALL, t.text_muted, false);
+    let left = (words.left() - f.o.x) / f.s;
+    f.fill([left - 6.0, 176.0], [628.0 - left + 10.0, 20.0], 4.0, Color32::TRANSPARENT, f.stroke(1.5, t.accent));
 }
 
 fn mat_corner(f: &Fig, _: &[String]) {
@@ -1685,6 +1794,8 @@ mod tests {
             "keep-results",
             "holder-stages",
             "bluetooth",
+            "bluetooth-pair",
+            "bluetooth-found",
             "mat-corner",
             "load-mat",
             "test-card",

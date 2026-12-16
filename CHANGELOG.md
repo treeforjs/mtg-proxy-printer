@@ -593,18 +593,19 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 
 - **Set up the cutter and printer** goes through the hardware checklist with you a step
   at a time, from **Getting set up** on Home, the Help window or the command palette,
-  for the first runs on a Cameo 5 Alpha and an Epson ET-2980. Each step says what to
-  do, with figures of it in the app's colours and words (the tools in each holder,
-  loading the mat, the Bluetooth lamp, the paper in the printer, the marks to measure,
-  the scanner's glass), and buttons that do it with the app's own commands (make or
-  open the test project and trial design, **Dry run**, the section of the panel it
-  names, a test cut, look for the cutter or printer again) and command lines it runs
-  and shows the answer of (`magiccraft devices`). It shows what the app sees now, what passing looks like,
-  with **Passed**, **Failed** or **Skipped**, and boxes and tables for what to write
-  down. Commands that need sudo are there to copy into a terminal, not run. What you
-  tick and write is kept as you go, in `hardware-checklist.json`, and **Export…** saves
-  the checklist filled in, as Markdown or JSON. The checklist itself stays one
-  document, `docs/hardware-checklist.md`, which the app reads.
+  for the first runs on a Cameo 5 Alpha and an Epson ET-2980. Each step says what to do,
+  with figures of it in the app's colours and words (the tools in each holder, loading
+  the mat, the Bluetooth lamp, pairing in KDE's Bluetooth settings, the paper in the
+  printer, the marks to measure, the scanner's glass), and buttons that do it with the
+  app's own commands (make or open the test project and trial design, **Dry run**, the
+  section of the panel it names, a test cut, look for the cutter or printer again) and
+  command lines it runs and shows the answer of (`magiccraft devices`). It shows what
+  the app sees now, what passing looks like, with **Passed**, **Failed** or **Skipped**,
+  and boxes and tables for what to write down. Commands that need sudo are there to copy
+  into a terminal, not run. What you tick and write is kept as you go, in
+  `hardware-checklist.json`, and **Export…** saves the checklist filled in, as Markdown
+  or JSON. The checklist itself stays one document, `docs/hardware-checklist.md`, which
+  the app reads.
 
 ### Files
 
