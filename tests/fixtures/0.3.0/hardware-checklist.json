@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "format_minor": 0,
+  "at": "test-cut",
+  "steps": {
+    "a-step-since-taken-out": {
+      "values": {
+        "Notes": "Kept for the export, though the checklist no longer has it."
+      },
+      "changed": 1797290000
+    },
+    "dry-runs": {
+      "outcome": "failed",
+      "done": [
+        "Open blade-trials.mcdesign, go to the Cut step, tick Dry run"
+      ],
+      "values": {
+        "Notes": "Cut sheet 1 stopped at the second card: \"Couldn't read the sheet.\""
+      },
+      "changed": 1797295000
+    },
+    "install": {
+      "outcome": "passed",
+      "done": [
+        "Bluetooth, to reach the cutter. KDE's Bluetooth settings nee",
+        "CUPS, to print. The printer is added in 2.1."
+      ],
+      "changed": 1797291000
+    },
+    "long-mat": {
+      "outcome": "skipped",
+      "values": {
+        "Notes": "No 12 × 24 in mat yet."
+      },
+      "changed": 1797299000
+    },
+    "test-cut": {
+      "outcome": "passed",
+      "done": [
+        "Cut › Cutter now says the firmware and what's in each holder",
+        "In blade-trials.mcdesign's Cut step, choose Copy paper (20 l",
+        "Put a quarter sheet of copy paper in the mat's top-left corn"
+      ],
+      "values": {
+        "Corners match a real card's / Measured": "yes",
+        "Firmware": "1.00",
+        "From the paper's left edge / Measured": "10.2",
+        "Height (down the mat) / Measured": "88.0",
+        "Notes": "Clean all round, and the mat barely marked.",
+        "Tools reported": "AutoBlade in 1, nothing in 2",
+        "Width (across the mat) / Measured": "63.1"
+      },
+      "changed": 1797298000
+    }
+  }
+}

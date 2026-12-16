@@ -1,4 +1,5 @@
 # Hardware checklist: the first runs on a Cameo 5 Alpha and an ET-2980
+<!-- step: about -->
 
 MagicCraft has only been run against a simulated cutter. This is the list to go through
 on the real machines: a Silhouette Cameo 5 Alpha, connected by Bluetooth (set up Tuesday
@@ -35,6 +36,7 @@ Print it, and fill it in by hand as you go.
 ## Before you start
 
 ### Install what needs sudo
+<!-- step: install -->
 
 MagicCraft is installed in `~/.local` with `install.sh --no-udev`. These need your
 password, so do them at the desk: the app doesn't run them for you. Copy each into a
@@ -72,8 +74,11 @@ terminal.
       Then, if the cutter is plugged in, unplug it and plug it back in.
 
 ### Materials and tools
+<!-- step: materials -->
 
 Letter size throughout, as the app's sheets are unless you change them.
+
+<!-- figure: quarter-sheet -->
 
 **Paper and card**
 
@@ -115,6 +120,7 @@ the press.
 - [ ] A 12 × 12 in cutting mat that's still sticky (one comes with the Alpha), and a
       spare.
 - [ ] The AutoBlade, in tool holder 1.
+      <!-- figure: holders autoblade empty -->
 - [ ] Silhouette sketch pens, for tool holder 2. The sketch pen adapter that comes with
       the Alpha fits tool holder 1 only, its manual says, where the AutoBlade goes: a pen
       beside the AutoBlade needs a pen holder made for holder 2. Silhouette's Pen Holder
@@ -138,6 +144,7 @@ the press.
 - [ ] *(optional)* An iron or heat press, for the iron-on.
 
 ### Recording results
+<!-- step: recording -->
 
 - [ ] Keep a copy of the settings and the starting values before anything changes:
 
@@ -155,6 +162,8 @@ the press.
 - Photograph each result next to a rule, and keep the pieces in an envelope marked with
   the step number.
 - Save the `--svg` files a step writes in `~/hardware-runs`.
+
+<!-- figure: keep-results -->
 
 What the app learns is kept here (the Flatpak keeps the same under
 `~/.var/app/io.github.treeforjs.MagicCraft/`):
@@ -177,28 +186,42 @@ What the app learns is kept here (the Flatpak keeps the same under
 | Scans made in the app | Measure… | `~/.local/share/magiccraft/scans/` |
 
 ### The test project and the trial design
+<!-- step: test-files -->
 
 Made once, used all the way through. Save them all in `~/hardware-runs`.
+
+<!-- live: files -->
 
 - [ ] **`hardware-test.mtgproxy`**: **New project** (Ctrl+N), then **Add cards** with
       one sheet's worth of cards (the Print step says how many fit a sheet). Put in:
       the real cards you own (for the colour and the size), a few with black borders and
       dark art (the hardest for the cutter's sensor beside a mark), a double-faced card
       (for the backs), and a gold-framed card (for **Gleaming gold**).
+      <!-- do: open hardware-test -->
 - [ ] **`foil-trial.mtgproxy`**: a project with just one card, from the list above. Each
       foil is tried on that one card, so a try takes one card's worth of foil.
+      <!-- do: open foil-trial -->
 - [ ] **`blade-trials.mcdesign`**: **New design** (Ctrl+Shift+N), and under **Mat**:
       **Mat** **12 × 12 in**, **Material** **Letter**. Materials are tried from its Cut
       step: in a card project, choosing a material also changes the **Cut as** of the
       paper in the printer.
+      <!-- do: open blade-trials -->
 
 ## Phase 1: the cutter alone (December 15–17)
+<!-- step: phase-1 -->
 
 Nothing here needs the printer. The AutoBlade is in holder 1 from 1.1 to 1.12, and the
 design features in Phase 4 marked *no printer* can be done after 1.12, before the pen goes
 in.
 
+<!-- figure: holder-stages -->
+
 ### 1.1 Connect the cutter
+<!-- step: connect -->
+<!-- figure: bluetooth -->
+<!-- live: cutter -->
+<!-- run: magiccraft devices -->
+<!-- do: cut.refresh -->
 
 Over Bluetooth or USB: go through the one you'll cut with. A Cameo 5 Alpha with no USB
 cable connects over Bluetooth.
@@ -268,6 +291,7 @@ Firmware: __________  Sheet 1 over Bluetooth: ____ min  Stops between pieces: Ye
 Notes: ______________________________________________________________
 
 ### 1.2 Dry runs
+<!-- step: dry-runs -->
 
 Two kinds: the app's **Dry run**, with nothing sent to the cutter, and an air run on the
 Cameo with no blade in, where everything moves but nothing is cut.
@@ -276,19 +300,29 @@ Cameo with no blade in, where everything moves but nothing is cut.
       *Cut › Cutter*, and choose **Test cut**. The status bar says *Dry run, no cutter*,
       and the run ends with *Dry run of the test cut done. Nothing was sent to a cutter,
       so Try a test cut isn't ticked off.*
+      <!-- do: open blade-trials cut -->
+      <!-- do: cut.dry_run -->
+      <!-- live: dry-run -->
+      <!-- do: cut.test -->
 - [ ] In `hardware-test.mtgproxy`'s Cut step, still on **Dry run**, choose **Cut sheet 1**
       in the top bar. It goes through to the end with no error, and the sheet's **Cut** box
       under **Sheets** stays unticked.
+      <!-- do: open hardware-test cut -->
 - [ ] `magiccraft test-cut --dry-run` says what it would cut and how many bytes it would
       send.
+      <!-- run: magiccraft test-cut --dry-run -->
 - [ ] `magiccraft cut ~/hardware-runs/hardware-test.mtgproxy --sheet 1 --dry-run --svg
       ~/hardware-runs/sheet1.svg`, and open the SVG: the cuts lie on the card edges,
       inside the marks.
+      <!-- run: magiccraft cut ~/hardware-runs/hardware-test.mtgproxy --sheet 1 --dry-run --svg ~/hardware-runs/sheet1.svg -->
 - [ ] Untick **Dry run**.
+      <!-- do: cut.dry_run -->
 - [ ] *(optional)* Air run: take the AutoBlade out of holder 1, put a sheet of copy paper
       in the mat's corner, and run `magiccraft test-cut` (or **Test cut** in the app). The
       head should move round a card shape without touching anything. If the cutter
       complains or won't start with no tool in, note it and don't use air runs later.
+      <!-- figure: holders empty empty -->
+      <!-- do: cut.test -->
 
 **Passes if:** every run finishes, and the messages say what to load where.
 
@@ -300,17 +334,27 @@ waits for the real one in 1.3.
 Notes: ______________________________________________________________
 
 ### 1.3 Test cut on copy paper
+<!-- step: test-cut -->
 
 - [ ] In `blade-trials.mcdesign`'s Cut step, choose **Copy paper (20 lb, 75 gsm)** under
       *Cut › Material*. *Cut › Blade* shows depth 2, force 10, speed 8, 1 pass.
+      <!-- do: open blade-trials cut -->
+      <!-- do: show material -->
+      <!-- live: material -->
 - [ ] Put a quarter sheet of copy paper in the mat's top-left corner, square against the
       grid.
+      <!-- figure: mat-corner -->
 - [ ] Choose **Test cut** under *Cut › Cutter* (or
       `magiccraft test-cut --material copy-paper`). When the app asks, load the mat: the
       right pinch roller at the 12-inch mat's mark, the mat's left edge on the **Guiding
       Line** at the front, its leading edge pushed straight against the rollers, and the
       Cameo's **Media Load** button.
+      <!-- figure: load-mat -->
+      <!-- live: cutter -->
+      <!-- do: cut.test -->
 - [ ] *Cut › Cutter* now says the firmware and what's in each holder. Write it down.
+
+<!-- figure: test-card -->
 
 **Passes if:** the card drops out cleanly all round, the outline closes where it started,
 the corners are round, the 63 mm side runs across the mat and the 88 mm side down it,
@@ -339,6 +383,7 @@ Firmware: ________ Tools reported: ______________________________
   shows the same messages in the terminal.
 
 ### 1.4 Size and place over the whole mat
+<!-- step: whole-mat -->
 
 The test cut checks a small card. This checks the cutter's scale and squareness over a
 whole sheet, and the order of the cuts.
@@ -346,9 +391,13 @@ whole sheet, and the order of the cuts.
 - [ ] In `blade-trials.mcdesign`, add a square from the rail. Unlock the size (the lock
       beside **Size**) and set **Position** 10, 10 mm and **Size** 190 × 250 mm. Add a
       circle 30 mm across inside it.
+      <!-- do: open blade-trials -->
 - [ ] *Cut › Material* **Copy paper (20 lb, 75 gsm)**, a whole Letter sheet in the mat's
       corner, and **Cut the design** in the top bar.
+      <!-- do: cut.design -->
 - [ ] Watch the order: the circle inside is cut before the square round it.
+
+<!-- figure: whole-mat -->
 
 **Passes if:**
 
@@ -367,19 +416,27 @@ differ, the paper went in at an angle or slipped. A hole cut after its outline:
 `src/design/cut.rs`, which orders the cuts.
 
 ### 1.5 Blade settings for card stock
+<!-- step: card-stock -->
 
 The default card stock settings in the next release come from this step.
+
+<!-- figure: blade-depth -->
 
 - [ ] In `blade-trials.mcdesign`'s Cut step, choose **Card stock (65–80 lb)**: depth 7,
       force 30, speed 10, 2 passes (the README's starting point).
 - [ ] A quarter sheet of the card stock you print on, in the mat's corner. **Test cut**.
+      <!-- do: cut.test -->
 - [ ] Change one setting at a time under *Cut › Blade* until it cuts cleanly. What you set
       is kept with the material ("Changed from its starting settings.").
+      <!-- do: show blade -->
+      <!-- live: material -->
 - [ ] Once it cuts cleanly, try it with 1 pass, and with speed 5, and keep the fastest
       that's still clean.
 
 **Passes if:** the card drops out without tearing or fluffing at the corners, both passes
 run in one groove, and the mat is lightly scored, not cut deep.
+
+<!-- figure: cut-result -->
 
 | Try | Depth | Force | Speed | Passes | Through all round? | Mat |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -397,6 +454,7 @@ Scored deep into the mat: less. Torn corners: slower, or a new blade. The settin
 into `BUILT_IN` in `src/materials.rs` after the runs.
 
 ### 1.6 Other materials, with the AutoBlade
+<!-- step: other-materials -->
 
 Same as 1.5, a quarter sheet or a scrap each, starting from the material's own settings.
 Only the ones you have. Laminated card stock is card stock with any laminate smoothed
@@ -404,6 +462,9 @@ over it, film side up.
 
 - [ ] For each material you have, choose it under *Cut › Material*, put a scrap in the
       mat's corner, and **Test cut**. Change it under *Cut › Blade* until it cuts cleanly.
+      <!-- do: show material -->
+      <!-- do: cut.test -->
+      <!-- figure: cut-result -->
 
 | Material | Starts at D / F / S / P | Kept D / F / S / P | Clean? |
 | --- | --- | --- | --- |
@@ -423,16 +484,23 @@ D / F / S / P is depth, force, speed and passes. `magiccraft test-cut --material
 cuts with a material's settings (as you've changed them) without choosing it in the app.
 
 ### 1.7 Kiss cuts, and iron-on
+<!-- step: kiss-cuts -->
 
 A kiss cut goes through the top layer and leaves the backing whole.
 
+<!-- figure: kiss-cut -->
+
 - [ ] **Adhesive vinyl** (1 / 8 / 8 / 1): a scrap of vinyl in the corner, **Test cut**.
+      <!-- do: show material -->
+      <!-- do: cut.test -->
 - [ ] **Sticker paper** (3 / 14 / 8 / 1): a quarter sheet of blank sticker paper. Its
       kiss cut is under *Cut › Kiss cut*, starting at the same numbers. Choose **Test
       kiss cut** there (or `magiccraft test-cut --material sticker-paper --kiss`): it
       kiss-cuts a 25 mm square 10 mm in from the corner. Peel it off, and change the kiss
       cut until it peels cleanly and the backing stays whole. What you set is kept with
       the sticker paper, and printed sticker sheets (3.8) are kiss-cut with it.
+      <!-- do: show kiss -->
+      <!-- do: cut.test_kiss -->
 - [ ] Then, on the same piece, **Test cut** for the sticker paper's blade settings: they
       cut stickers or the sheet right out, backing and all, and start at the kiss cut's
       numbers, so raise them until the card comes right out.
@@ -457,6 +525,8 @@ Then iron-on, mirrored, with weeding:
 - [ ] In the Cut step, turn on **Mirror, for iron-on**, and under **Weeding** turn on
       **Weeding box** and **Weeding lines**.
 - [ ] The iron-on shiny side down in the mat's corner, and **Cut the design**.
+      <!-- figure: iron-on -->
+      <!-- do: cut.design -->
 
 **Passes if:** seen through the shiny carrier, the words read the right way round; the
 carrier isn't cut; the box comes off round the words; the lines stop short of every
@@ -469,6 +539,9 @@ Iron-on kept D / F / S / P: ______ Weeding **Margin** ______ **Lines apart** ___
 `src/design/weed.rs`.
 
 ### 1.8 Folds and perforations
+<!-- step: folds -->
+
+<!-- figure: fold-lines -->
 
 - [ ] **New design**. A rectangle 100 × 60 mm (**Action** **Cut**), and three lines across
       it from the rail: one with **Action** **Score a fold**, one **Perforate** with
@@ -477,6 +550,7 @@ Iron-on kept D / F / S / P: ______ Weeding **Margin** ______ **Lines apart** ___
       **Blade**, **Holder 2** **Pen**: with **Pen** there, the folds are scored with one
       light pass of the blade. Under **Folds**: **Force** 10, **Depth** 1. What you set
       there is kept with the material, as its blade settings are.
+      <!-- do: show folds -->
 - [ ] A quarter sheet of card stock, and **Cut the design**.
 - [ ] *(optional)* The same with **Card stock, light** and **Card stock, heavy**: each
       starts from Force 10, Depth 1 and keeps its own.
@@ -499,6 +573,9 @@ Perforated tears well? ____ Dashed looks even? ____
 more, or the scoring stylus (1.15).
 
 ### 1.9 A mat for each colour, and attached shapes
+<!-- step: mat-per-colour -->
+
+<!-- figure: mats-by-colour -->
 
 - [ ] **New design**. A circle and a star (each new shape comes in a colour of its own),
       and a small square given the circle's **Colour** in the inspector, well away from
@@ -519,6 +596,9 @@ cut exactly where they are on the canvas, measured from the mat's corner.
 **If not:** pieces in the wrong place on a mat: `src/design/mats.rs`.
 
 ### 1.10 Tiles
+<!-- step: tiles -->
+
+<!-- figure: tiles -->
 
 - [ ] **New design**. Under **Mat**, set the material's size to 100 × 130 mm (it fits a
       quarter Letter sheet). Add a circle 180 mm across.
@@ -535,8 +615,11 @@ line up: ______
 **If not:** `src/design/tile.rs`.
 
 ### 1.11 From the roll *(optional)*
+<!-- step: roll -->
 
 Needs vinyl or paper on a roll, and for the Alpha its Roll Feeder, sold separately.
+
+<!-- figure: roll -->
 
 - [ ] **New design**. Under **Mat**, choose **Roll**, and set the material's length to
       about 400 mm. A few shapes along it. *Cut › Material* **Adhesive vinyl**.
@@ -550,6 +633,9 @@ how much of the roll it uses: ______ (said) ______ (measured).
 feed out: `feed_out_commands` in `src/cutter/gpgl.rs`.
 
 ### 1.12 The 12 × 24 in mat *(optional)*
+<!-- step: long-mat -->
+
+<!-- figure: long-mat -->
 
 - [ ] In `blade-trials.mcdesign`, under **Mat**: **Mat** **12 × 24 in**, **Material**
       **12 × 24 in**, and a 50 mm square with **Position** 10, 540 mm. Copy paper under
@@ -562,6 +648,7 @@ Now is a good time for the Phase 4 steps marked *no printer* (4.1 to 4.7), while
 blade is in.
 
 ### 1.13 The pen, in tool holder 2
+<!-- step: pen -->
 
 Tool change: put a sketch pen in holder 2. The AutoBlade stays in 1.
 
@@ -569,6 +656,8 @@ On the Alpha, the sketch pen adapter in the box fits holder 1 only, so the pen g
 holder 2 in a pen holder made for it. Without one, skip 1.13 and 1.14 and say so: a job
 uses both holders at once, and the app can't stop part way for the pen and the blade to
 change places (gap 3).
+
+<!-- figure: holders autoblade pen -->
 
 - [ ] **New design**:
   - **Add text**, font **Hershey Sans** (or Hershey Script), *Hello 123*, about 15 mm,
@@ -582,6 +671,7 @@ change places (gap 3).
       you load. Under *Tool holders*, **Holder 1** **Blade**, **Holder 2** **Pen**; under
       **Pen**, **Force** 18, **Speed** 10. The Cut step says *Put the pen in tool holder 2
       and the blade in tool holder 1.*
+      <!-- do: show holders -->
 - [ ] A half sheet of copy paper or card stock, **Cut the design**.
 - [ ] *Cut › Cutter* now says what's in each holder: ______________________
 
@@ -589,6 +679,8 @@ change places (gap 3).
 unloading. The letters are whole, with no gaps where the pen
 lifted; the fill shades evenly without tearing; the drawn square is 2 mm inside the cut
 on every side.
+
+<!-- figure: pen-gap -->
 
 | Gap, drawn line to cut | Left | Right | Top | Bottom |
 | --- | --- | --- | --- | --- |
@@ -603,6 +695,9 @@ moves one to match the other (see the gaps); the place would be the tool setup i
 `src/cutter/gpgl.rs`.
 
 ### 1.14 Both holders in one job, and the wrong-tool check
+<!-- step: both-holders -->
+
+<!-- figure: stages -->
 
 - [ ] **New design**. *Templates…* (the package button on the rail): **Folded card**, at
       a size that fits half a Letter sheet, **Add the folded card**. **Add text** on its
@@ -629,9 +724,12 @@ AutoBlade in it, where the job needs the pen.*
 tools the way the app expects: `is_wrong` and the tool codes in `src/cutter/tools.rs`.
 
 ### 1.15 The scoring stylus, and foil under a clear sticker
+<!-- step: stylus -->
 
 Tool change: take the pen out of holder 2 and put the stylus in. It stays there for the
 textured foil in 3.11.
+
+<!-- figure: holders autoblade stylus -->
 
 - [ ] After the next cut, *Cut › Cutter* says what the cutter reports in holder 2 with
       the stylus in: ______________________
@@ -652,17 +750,23 @@ or silver mirror card, or holographic card)*
       foil**, choose **Gold mirror card** under **Foil**, and **Textured foil** (or
       **Gleaming gold** for a gold-framed card). The **Stylus** shows holder 2, force 16,
       speed 5, 1 pass.
+      <!-- do: open foil-trial cut -->
+      <!-- do: show texture -->
+      <!-- figure: foil-layers -->
 - [ ] A scrap of the mirror card in the mat's top-left corner, against the guide, and
       **Test press** (or `magiccraft texture ~/hardware-runs/foil-trial.mtgproxy
       --test-press`): it presses a 30 mm square of the card's texture, where it has the
       most grooves, 10 mm in from the corner, with no marks. Change the **Stylus** and
       press again on a fresh corner of scrap until the grooves are crisp.
+      <!-- do: cut.test_press -->
 - [ ] Then the whole card: put the mirror card in the mat's top-left corner and choose
       **Press the texture**. The app asks for a piece the size of the paper; with one
       card on the sheet, a piece reaching from the corner well past where the card is on
       the preview will do. Write down how long the section said it would take, and how
       long it took.
+      <!-- do: cut.texture -->
 - [ ] Without moving the mat, **Cut the foil cards** (cut as **Foil card stock**).
+      <!-- do: cut.foil_cards -->
 - [ ] **Silver mirror card** and **Holographic card**: a **Test press** on a scrap of
       each; *(optional)* the whole card too.
 
@@ -678,6 +782,9 @@ Grooves that sit off the card's outline: the corner origin, as in 1.3, or the ho
 in 1.13.
 
 ### 1.16 The Heat Pen *(optional)*
+<!-- step: heat-pen -->
+
+<!-- figure: holders autoblade heat-pen -->
 
 - [ ] In the design from 1.13, under *Tool holders* choose **Heat Pen** for holder 2, and
       put it in. Set its temperature as its instructions say and let it heat up: the app
@@ -689,6 +796,7 @@ in 1.13.
 scorched. Kept force / speed / temperature: ______ / ______ / ______
 
 ### 1.17 Kraft blade, rotary blade, punch tool *(optional)*
+<!-- step: other-blades -->
 
 **Test cut** works with these blades: it's cut with the blade the material names, and
 if the cutter reports another cutting blade in that holder, with that one, at its own
@@ -697,6 +805,7 @@ force and speed, and the app says so.
 - [ ] **Chipboard (1 mm)**: in `blade-trials.mcdesign`, *Cut › Material* **Chipboard
       (1 mm)**, which says *Put the Kraft blade in holder 2, set to depth 6 by hand.*
       Tape the chipboard to the mat. **Test cut**.
+      <!-- figure: holders autoblade kraft -->
 - [ ] **Felt**: *Cut › Material* **Felt**, the rotary blade in holder 2, a strong-grip
       mat, **Test cut**.
 - [ ] **Cotton fabric**: *Cut › Material* **Cotton fabric (quilting)**, the rotary blade in
@@ -716,18 +825,24 @@ force and speed, and the app says so.
 | Punch tool, template material | | | |
 
 ### End of Phase 1
+<!-- step: end-phase-1 -->
 
 - [ ] Put the AutoBlade in holder 1 and the stylus in holder 2.
+      <!-- figure: holders autoblade stylus -->
 - [ ] Keep the settings as they are now:
 
       ```sh
       cp ~/.config/magiccraft/settings.json ~/hardware-runs/settings-phase1.json
       ```
 - [ ] Home's **Getting set up**: *Connect the cutter* and *Try a test cut* ticked.
+      <!-- live: setup -->
 
 ## Phase 2: the printer (from December 18)
 
 ### 2.1 Set up the printer
+<!-- step: printer -->
+
+<!-- figure: printer-setup -->
 
 - [ ] Connect the ET-2980 to the same Wi-Fi as the computer (or by USB, at its back), as
       its Start Here sheet says.
@@ -738,7 +853,10 @@ force and speed, and the app says so.
       reports ink and the paper loaded.
 - [ ] `magiccraft devices` lists it under *Printers:* with its model, *Ink: …*,
       *Quality: …*, *Prints to within … mm of the paper's edge*, and its paper types.
+      <!-- run: magiccraft devices -->
 - [ ] Home ticks *Set up the printer* ("Cards print on …").
+      <!-- do: print.refresh -->
+      <!-- live: printer -->
 
 Queue name and driver: ______________________________
 
@@ -747,10 +865,17 @@ added. *"CUPS has this printer as black and white only"*: remove the queue and a
 again.
 
 ### 2.2 Papers and paper types
+<!-- step: papers -->
+
+<!-- figure: paper-path -->
 
 - [ ] `magiccraft papers --type` lists the paper types the printer offers.
+      <!-- run: magiccraft papers --type -->
 - [ ] In `hardware-test.mtgproxy`'s Print step, under *Print › Printer*, add a paper for
       each stock with **+**, with its **Name**, **Paper type** and **Cut as**:
+      <!-- do: open hardware-test print -->
+      <!-- do: show printer -->
+      <!-- live: paper -->
 
 | Paper (Name) | Paper type | Cut as |
 | --- | --- | --- |
@@ -770,14 +895,19 @@ laminated, leaving the paper's own **Cut as** alone.
 material's settings, as tuned in Phase 1.
 
 ### 2.3 Printing at 100%
+<!-- step: print-100 -->
 
 - [ ] In `hardware-test.mtgproxy`, choose the **Copy paper** paper under
       *Print › Printer*, load copy paper, and in the Cut step print the calibration sheet:
       *Cut › Calibration* › **Print**. Keep the sheet for 3.1.
+      <!-- do: open hardware-test cut -->
+      <!-- live: paper -->
+      <!-- do: cut.calibration_print -->
 - [ ] Measure the black registration marks: the square at the top left, and the corner
       brackets at the top right and bottom left. Each mark's outer edge should be the
       **Inset** (8 mm) from the paper's edge, and the marks span the paper less twice
       that.
+      <!-- figure: marks-ruler -->
 
 | Measure (Letter) | Should be | Measured |
 | --- | --- | --- |
@@ -797,12 +927,18 @@ sends `print-scaling=none` (`src/printing.rs`). Calibration refuses more than 2%
 stretch.
 
 ### 2.4 Margins
+<!-- step: margins -->
+
+<!-- figure: margins -->
 
 - [ ] Hover over **Printer margin** under *Print › Registration marks*: it says what the
       printer reports. The printer says ______ mm; the sheets allow ______ mm (3 mm to
       start with).
+      <!-- do: show marks -->
 - [ ] If the Printer section warns that the sheets leave less room than the printer
       needs, choose **Use … mm**, and print the calibration sheet again.
+      <!-- do: show printer -->
+      <!-- do: cut.calibration_print -->
 
 **Passes if:** no warning, or none after **Use**, and every mark prints whole, including
 the bottom ones (printers often need more room at the bottom).
@@ -811,14 +947,20 @@ the bottom ones (printers often need more room at the bottom).
 The default margin and inset are in `LayoutSettings::default` in `src/layout.rs`.
 
 ### 2.5 Ink levels and printer problems
+<!-- step: inks -->
 
 - [ ] The Printer section shows each ink's level as a bar, or says they aren't reported
       (a driverless queue reports them once something has printed; Epson's driver
       doesn't).
+      <!-- live: inks -->
+      <!-- do: print.refresh_info -->
 - [ ] Compare them with the tanks: Black ____ Cyan ____ Magenta ____ Yellow ____
+      <!-- figure: ink-tanks -->
 - [ ] Take the paper out and print a calibration sheet: the Printer section (choose the
       refresh button by **Printer**) and `magiccraft devices` say *The printer is out of
       paper.* Put the paper back and let the job finish.
+      <!-- do: cut.calibration_print -->
+      <!-- run: magiccraft devices -->
 - [ ] Later, when the printer itself warns of low ink: the app says *Low ink: …* and
       `magiccraft devices` marks it *(low)*. Date seen: ______
 
@@ -826,27 +968,38 @@ The default margin and inset are in `LayoutSettings::default` in `src/layout.rs`
 `src/printing.rs`, from what CUPS reports.
 
 ### 2.6 The loaded-paper check
+<!-- step: loaded-paper -->
 
 Only a driverless queue says what's loaded. `magiccraft devices` shows *Paper loaded: …*.
+
+<!-- figure: paper-sizes -->
+<!-- live: paper -->
 
 - [ ] With Letter in the tray, set *Print › Sheet* › **Paper** to A4. The Printer section
       says *The printer says it has Letter paper loaded, and the sheets are A4. Load A4,
       or change the paper under Sheet.*
+      <!-- do: show sheet -->
 - [ ] Set **Paper** back to Letter: the warning goes.
 
 **If not:** no *Paper loaded* line at all: the printer doesn't say, and the check can't
 work for it (note it). A line, but no warning: `loaded_problem` in `src/printing.rs`.
 
 ### 2.7 Paper types on card stock, and the colour test
+<!-- step: paper-types -->
 
 - [ ] Choose **Card stock**, and print sheet 1 of `hardware-test.mtgproxy` (**Print 1
       sheet** in the top bar, Ctrl+P) with two or three paper types, a sheet each.
       Mark each sheet with its type. With Epson's driver, **Quality** is set by the paper
       type.
+      <!-- do: open hardware-test print -->
+      <!-- live: paper -->
+      <!-- do: print.print -->
 - [ ] Pick the best by eye, next to the real cards, and keep that type for the paper.
 - [ ] Select a card with plenty of colour and choose **Colour test** under
       *Print › Colour*. Card 2 is how cards print now. Enter the numbers of the one
       closest to the real card.
+      <!-- figure: colour-test -->
+      <!-- do: show colour -->
 
 | Paper type | Dry after (min) | Colour | Sharpness | Notes |
 | --- | --- | --- | --- | --- |
@@ -860,15 +1013,23 @@ Kept: type ______________ Brightness ____ Contrast ____ Saturation ____
 one it lists.
 
 ### 2.8 Lining up the backs
+<!-- step: backs -->
 
 - [ ] In `hardware-test.mtgproxy`, turn on **Print card backs** under
       *Print › Card backs* (the **Back alignment** section shows once backs print).
+      <!-- do: open hardware-test print -->
+      <!-- do: show backs -->
 - [ ] Card stock in the tray. *Print › Back alignment* › **Front**.
+      <!-- do: print.back_test_front -->
 - [ ] Turn the sheet over, put it back in the tray, set **Turn paper** to how you turned
       it, and choose **Back**.
+      <!-- figure: turn-paper -->
+      <!-- do: show back-alignment -->
+      <!-- do: print.back_test_back -->
 - [ ] Against the light, or with a pin through each cross, read where each lands on the
       grid behind it: right and down are positive, the small squares are 0.5 mm. Enter the
       readings and choose **Apply readings**.
+      <!-- figure: back-grid -->
 - [ ] Print the test again on a fresh sheet and read it: every reading close to 0.
 
 How the sheet goes back in: ______________ **Turn paper**: ______________
@@ -892,19 +1053,26 @@ reading is wrong; check the sheet sits against the tray's guide. A test that rea
 the second time: **Turn paper** is the wrong way. The fit is in `src/backalign.rs`.
 
 ### 2.9 Measuring the colour with the scanner
+<!-- step: scanner -->
 
 - [ ] `scanimage -L` lists the ET-2980's scanner: ______________________
+      <!-- run: scanimage -L -->
 - [ ] In `hardware-test.mtgproxy`, choose **Measure…** under *Print › Colour*, with the
       card stock paper chosen.
+      <!-- do: open hardware-test print -->
+      <!-- do: print.measure -->
 - [ ] **Calibrate the scanner's lamp**: a blank sheet of the card stock over the whole
       glass, lid closed, **Scan a blank sheet**. It says how much the light varied along
       the lamp: ______ %.
+      <!-- figure: scanner blank -->
 - [ ] **Print the colour chart**: tick the cards you own a real copy of, and
       **Print chart**. Let it dry.
 - [ ] **Scan the chart**, printed side down, lid closed.
+      <!-- figure: scanner chart -->
 - [ ] **Scan your real cards**: cut out the reference card (the card of squares, first on
       the chart) with scissors for now, or with **Cut it out** after 3.2. Lay it on the
       glass with the real cards, a little apart, and **Scan the cards**.
+      <!-- figure: scanner cards -->
 - [ ] **Measure**, read the report, and choose **Use for Card stock**.
 - [ ] Print sheet 1 again and compare with the real cards by eye.
 
@@ -920,6 +1088,9 @@ scanner is brightening its scans. The scanning is in `src/scanner.rs`, the lamp 
 `src/lamp.rs` and the measuring in `src/colorcal.rs`.
 
 ### End of Phase 2
+<!-- step: end-phase-2 -->
+
+<!-- figure: paper-path -->
 
 - [ ] Keep the settings as they are now:
 
@@ -927,8 +1098,10 @@ scanner is brightening its scans. The scanning is in `src/scanner.rs`, the lamp 
       cp ~/.config/magiccraft/settings.json ~/hardware-runs/settings-phase2.json
       ```
 - [ ] Home ticks *Set up the printer*, *Line up the backs* and *Check the colour*.
+      <!-- live: setup -->
 
 ## Phase 3: print, then cut
+<!-- step: phase-3 -->
 
 The AutoBlade in holder 1 throughout; the stylus in holder 2 for 3.11. Card stock first,
 then sticker paper, then foils, so the paper in the tray changes as little as it can.
@@ -938,6 +1111,7 @@ own: in each design's Cut step, choose *Cut › Material* before cutting (**Card
 (65–80 lb)** unless the step says otherwise).
 
 ### 3.1 Reading the registration marks
+<!-- step: marks -->
 
 - [ ] In `hardware-test.mtgproxy`, choose the **Copy paper** paper under
       *Print › Printer*, so it's cut as copy paper. Put the calibration sheet from 2.3 on
@@ -970,6 +1144,7 @@ Found the marks after ______ s. Tries needed: ______
   marks, which the app doesn't do yet (gap 3 below).
 
 ### 3.2 Calibration
+<!-- step: calibration -->
 
 - [ ] At each target, read where the vertical slit crosses the **X** ruler and the
       horizontal slit the **Y** ruler: right and down are positive, halfway between ticks
@@ -996,6 +1171,7 @@ or a sheet not flat and square on the mat. More than 2% of stretch is refused: t
 is scaling (2.3). The fit is in `src/calibration.rs`.
 
 ### 3.3 A sheet of cards, fronts and backs
+<!-- step: card-sheet -->
 
 - [ ] Choose **Card stock**. In `hardware-test.mtgproxy`, **Print card backs** on, and
       print sheet 1's front (**Print 1 sheet**). Let it dry.
@@ -1038,6 +1214,7 @@ Marks found without the sticky note? ______ With it? ______
   (`run_stages_pausing` in `src/cutter/mod.rs`).
 
 ### 3.4 Several pages: counters
+<!-- step: counters -->
 
 The first printed design, and a design printed over two pages.
 
@@ -1062,6 +1239,7 @@ side only: calibration, as for cards. Marks not found with a dark counter beside
 sticky note over it and **Wait after reading the marks**, as in 3.3; designs wait too.
 
 ### 3.5 The printed deck box
+<!-- step: deck-box -->
 
 - [ ] With `hardware-test.mtgproxy` open, *Make a deck box for this deck*. In the new
       design: the sleeves you use, **Print the front** on, the **Name**, a card for the
@@ -1081,6 +1259,7 @@ Folds off the panel edges by ______ mm. The cards fit? ______
 material, so heavy card stock keeps its own. Too tight: `src/design/deck_box.rs`.
 
 ### 3.6 Card dividers
+<!-- step: dividers -->
 
 - [ ] With `hardware-test.mtgproxy` open, *Make card dividers for this deck*, then **By
       colour** for seven. **Add the card dividers**.
@@ -1090,6 +1269,7 @@ material, so heavy card stock keeps its own. Too tight: `src/design/deck_box.rs`
 and the colours reach the cut.
 
 ### 3.7 Jigsaw
+<!-- step: jigsaw -->
 
 - [ ] **New design**, import a photo (*Import a drawing or picture…*, or the import
       button on the rail), select it, and *Make a jigsaw of the picture…*: **Pieces** 4
@@ -1102,6 +1282,7 @@ and the colours reach the cut.
 together with the picture matching across every join.
 
 ### 3.8 A sticker sheet
+<!-- step: stickers -->
 
 - [ ] **New design**, **Material** **Letter** under **Mat**. Two or three shapes and a
       word, each with **Print, then cut out** on (under **Print** in the inspector).
@@ -1133,6 +1314,7 @@ on a spare piece: it's kept with the sticker paper for every sheet after. It sta
 the sticker paper's own settings, `sticker-paper` in `BUILT_IN` in `src/materials.rs`.
 
 ### 3.9 QR codes and a barcode
+<!-- step: qr-codes -->
 
 - [ ] **New design**, *Templates…*, **QR code**: a link of your own under **Says**,
       **Correction** **15%**, **Size** 40 mm, **Finish** **Print, then cut**, **How many**
@@ -1149,6 +1331,7 @@ Smallest QR **Size** the phone still reads (try 25 and 15 mm, as far as the app 
 ______ mm.
 
 ### 3.10 The colour chart's reference card
+<!-- step: reference-card -->
 
 Only if 2.9 used scissors.
 
@@ -1158,6 +1341,7 @@ Only if 2.9 used scissors.
 **Passes if:** the reference card is cut on its edges, with no squares cut into.
 
 ### 3.11 Textured foil, each foil
+<!-- step: textured-foil -->
 
 The stylus is in holder 2 (from 1.15) and the AutoBlade in holder 1. Each foil is tuned
 with **Test press** on a scrap, nothing printed; then the whole card uses
@@ -1228,6 +1412,7 @@ as the section said.
   and `BUILT_IN` in `src/materials.rs`.
 
 ### End of Phase 3
+<!-- step: end-phase-3 -->
 
 - [ ] Keep the settings as they are now:
 
@@ -1237,11 +1422,13 @@ as the section said.
 - [ ] Home's **Getting set up** shows *6 of 6 done*.
 
 ## Phase 4: design features that cut or print
+<!-- step: phase-4 -->
 
 One quick run each, for the features most likely to behave differently on a real
 machine. Those marked *no printer* can be done in Phase 1, after 1.12.
 
 ### 4.1 Layered vinyl from a picture *(no printer)*
+<!-- step: layered-vinyl -->
 
 - [ ] **New design**, import a logo or cartoon with three or four flat colours, about
       80 mm across. Select it and *Make the picture into layers of vinyl*: **Colours** 3,
@@ -1260,6 +1447,7 @@ Worst misalignment at the marks: ______ mm.
 see the gaps). The marks are in `src/design/layering.rs`.
 
 ### 4.2 Stencil bridges *(no printer)*
+<!-- step: stencil -->
 
 - [ ] **New design**, **Add text** *OAB 48* in a heavy font, 40 mm high. In the
       inspector's **Stencil** section, **Bridges** 1.5 mm, **Each middle** **One**, and
@@ -1270,6 +1458,7 @@ see the gaps). The marks are in `src/design/layering.rs`.
 is lifted. Narrowest bridge that holds: ______ mm.
 
 ### 4.3 Text on a path *(no printer)*
+<!-- step: text-on-path -->
 
 - [ ] **New design**, a circle 60 mm across and a text *ROUND AND ROUND* 6 mm high. Select
       both and **Put the text on the path**.
@@ -1279,6 +1468,7 @@ is lifted. Narrowest bridge that holds: ______ mm.
 nothing tears. Smallest letter height that weeds cleanly: ______ mm.
 
 ### 4.4 A QR code cut from vinyl *(no printer)*
+<!-- step: vinyl-qr -->
 
 - [ ] *Templates…*, **QR code**, **Finish** **Cut from vinyl**, **Size** 40 mm. Note
       what it says each square is. **Add the QR code**, cut it from dark vinyl, weed it,
@@ -1287,6 +1477,7 @@ nothing tears. Smallest letter height that weeds cleanly: ______ mm.
 **Passes if:** the phone reads it. Each square: ______ mm. Weeding fiddly? ______
 
 ### 4.5 A monogram *(no printer)*
+<!-- step: monogram -->
 
 - [ ] *Templates…*, **Monogram**: **Style** **In a frame**, three **Initials**, **Weld
       into one piece**. **Add the monogram** and cut it from card stock.
@@ -1294,6 +1485,7 @@ nothing tears. Smallest letter height that weeds cleanly: ______ mm.
 **Passes if:** it comes off the mat as one piece, with nothing loose.
 
 ### 4.6 A rhinestone template *(no printer, optional)*
+<!-- step: rhinestones -->
 
 - [ ] **New design**, a heart 60 mm across, and in the inspector's **Rhinestone template**
       section choose the stones you have and **Make a template**.
@@ -1303,6 +1495,7 @@ nothing tears. Smallest letter height that weeds cleanly: ______ mm.
 falling through. Stones ______ Holes clean? ______
 
 ### 4.7 A drawing imported at size *(no printer)*
+<!-- step: imported-drawing -->
 
 - [ ] An SVG with a 100 mm square at a known place on its page (export one with *Export
       the design…*, or draw it in another program), then
@@ -1312,6 +1505,7 @@ falling through. Stones ______ Holes clean? ______
 **Passes if:** the square is 100.0 mm, where the SVG's page puts it: ______ mm.
 
 ### 4.8 A traced picture, printed then cut
+<!-- step: traced-picture -->
 
 - [ ] **New design**, **Material** **Letter** under **Mat**. Import a picture of an
       object on a plain background. Under **Picture**, **Background** **Edges**; then in
@@ -1322,6 +1516,7 @@ falling through. Stones ______ Holes clean? ______
 **Passes if:** the cut follows the printed edge all the way round with no white edge.
 
 ### 4.9 A pattern fill and a flattened piece
+<!-- step: pattern-fill -->
 
 - [ ] **New design**, **Material** **Letter** under **Mat**: a star with **Print, then
       cut out** on and **Fill** **Stripes**; a circle with a word on it, both selected
@@ -1332,6 +1527,7 @@ falling through. Stones ______ Holes clean? ______
 outside, with the word printed on it.
 
 ### 4.10 Transfer paper, mirrored *(optional)*
+<!-- step: transfer-paper -->
 
 - [ ] A word with **Print, then cut out**, and in the Print step **Mirror, for
       sublimation or transfer paper**. Print it on transfer paper and cut it.
@@ -1340,6 +1536,7 @@ outside, with the word printed on it.
 print.
 
 ### 4.11 Names from a list, drawn with the pen *(optional)*
+<!-- step: names-from-list -->
 
 - [ ] Put the pen back in holder 2, and choose **Pen** for **Holder 2** under *Tool
       holders*. *Templates…*, **Gift tags**; a text in Hershey Script on the first tag,
@@ -1351,6 +1548,7 @@ print.
 cleanly.
 
 ## After the runs: where the numbers go
+<!-- step: after -->
 
 | What you found | Where it goes |
 | --- | --- |
@@ -1370,6 +1568,7 @@ cleanly.
 | Anything that went wrong, and what fixed it | The README's Troubleshooting |
 
 ## Gaps found while writing this
+<!-- step: gaps -->
 
 Things the runs may need that the app doesn't do yet. The first three need the real
 cutter before they can be done.

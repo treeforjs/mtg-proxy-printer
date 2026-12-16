@@ -1,6 +1,7 @@
 //! The files the app saves, and how they're read and written: projects and designs, the
-//! settings, the collection, the copies kept in case of a crash, the cut history and the cards
-//! downloaded for offline use. `docs/file-format.md` describes each of them.
+//! settings, the collection, the copies kept in case of a crash, the cut history, the cards
+//! downloaded for offline use and the hardware checklist's results. `docs/file-format.md`
+//! describes each of them.
 //!
 //! Every file says which version of its format it's in, as two numbers: `format`, the major
 //! version, and `format_minor`. A file of an older major version is brought up to date one
@@ -45,6 +46,8 @@ pub enum Kind {
     History,
     /// A set, cube or project's cards downloaded for offline use, in `offline/downloads`.
     Offline,
+    /// `hardware-checklist.json`, what's been done and written down in the hardware checklist.
+    Checklist,
 }
 
 impl Kind {
@@ -53,7 +56,7 @@ impl Kind {
         match self {
             Kind::Project => Version { major: 2, minor: 0 },
             Kind::Settings => Version { major: 1, minor: 1 },
-            Kind::Collection | Kind::Recovery | Kind::History | Kind::Offline => Version { major: 1, minor: 0 },
+            Kind::Collection | Kind::Recovery | Kind::History | Kind::Offline | Kind::Checklist => Version { major: 1, minor: 0 },
         }
     }
 }
@@ -369,7 +372,7 @@ mod tests {
 
     #[test]
     fn every_kind_has_a_step_from_each_older_major_version() {
-        for kind in [Kind::Project, Kind::Settings, Kind::Collection, Kind::Recovery, Kind::Offline] {
+        for kind in [Kind::Project, Kind::Settings, Kind::Collection, Kind::Recovery, Kind::History, Kind::Offline, Kind::Checklist] {
             for from in 1..kind.current().major {
                 assert_eq!(STEPS.iter().filter(|s| s.kind == kind && s.from == from).count(), 1, "{kind:?} from {from}");
             }

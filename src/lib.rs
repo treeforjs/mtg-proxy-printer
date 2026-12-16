@@ -4,6 +4,7 @@
 pub mod app;
 pub mod backalign;
 pub mod calibration;
+pub mod checklist;
 pub mod cli;
 pub mod collection;
 pub mod colorcal;

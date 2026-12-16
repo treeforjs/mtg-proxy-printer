@@ -3,13 +3,14 @@
 //! `tests/fixtures/<version>` has files each version saved with its own code: a project, its
 //! settings and, from 0.2.0, a collection and a copy kept in case of a crash. `0.3.0-dev` was
 //! saved while 0.3.0 was being made, before the format had its minor version, and `0.3.0` is the
-//! same files as this version saves them, and the cut history and a cube downloaded for offline
-//! use, both new in 0.3.0.
+//! same files as this version saves them, and the cut history, a cube downloaded for offline
+//! use and the hardware checklist's results, all new in 0.3.0.
 //! docs/file-format.md describes them all.
 #![cfg(test)]
 
 use std::path::{Path, PathBuf};
 
+use magiccraft::checklist::{self, Checklist, Outcome, Results};
 use magiccraft::collection::Collection;
 use magiccraft::cutter::gpgl::Mat;
 use magiccraft::design::guides::RulerGuide;
@@ -352,6 +353,44 @@ fn a_cube_downloaded_by_0_3_0_opens() {
     let saved = store.save(&d).unwrap();
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), text);
     assert_eq!(store.list().len(), 1);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_checklist_results_saved_by_0_3_0_open() {
+    let path = fixtures("0.3.0").join("hardware-checklist.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let r = Results::from_text(&text).unwrap();
+    assert_eq!(r.at, "test-cut");
+    let outcome = |id: &str| r.step(id).and_then(|s| s.outcome);
+    assert_eq!(
+        [outcome("test-cut"), outcome("dry-runs"), outcome("long-mat"), outcome("a-step-since-taken-out")],
+        [Some(Outcome::Passed), Some(Outcome::Failed), Some(Outcome::Skipped), None]
+    );
+    let cut = r.step("test-cut").unwrap();
+    assert_eq!((cut.done.len(), cut.value("Width (across the mat) / Measured"), cut.changed), (3, "63.1", 1797298000));
+    assert!(cut.value("Notes").starts_with("Clean all round"));
+    // In the checklist as it's built in: its ticks and numbers, and the step it no longer has
+    // at the end.
+    let list = Checklist::built_in();
+    let md = checklist::markdown(list, &r, checklist::TEXT, "");
+    assert!(md.contains("**Result:** Passed"), "{md}");
+    assert!(md.contains("| Width (across the mat) | 63.0 mm | 63.1 |"), "{md}");
+    assert!(md.contains("Firmware: **1.00**"), "{md}");
+    assert!(md.contains("- [x] **CUPS**, to print."), "{md}");
+    assert!(md.contains("## Results for steps the checklist no longer has"), "{md}");
+    let json = checklist::json(list, &r, "0.3.0", "2026-12-15");
+    let steps = json["steps"].as_array().unwrap();
+    let test_cut = steps.iter().find(|s| s["id"] == "test-cut").unwrap();
+    assert_eq!((test_cut["number"].as_str(), test_cut["outcome"].as_str()), (Some("1.3"), Some("passed")));
+    // This version saves it as it is, and saving it again over itself keeps no copy.
+    assert_eq!(r.to_text().unwrap(), text);
+    let dir = scratch("checklist");
+    let copy = dir.join("hardware-checklist.json");
+    std::fs::copy(&path, &copy).unwrap();
+    r.save_to(&copy).unwrap();
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), text);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     let _ = std::fs::remove_dir_all(dir);
 }
 

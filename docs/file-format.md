@@ -14,6 +14,7 @@ opens files saved by every release (kept in `tests/fixtures`) to hold it to that
 | [Crash copies](#crash-copies) | `~/.local/share/magiccraft/recovery/PID-N.json` | 1.0 |
 | [Cut history](#cut-history) | `~/.local/share/magiccraft/history.json` | 1.0 |
 | [Cards for offline use](#cards-for-offline-use) | `~/.local/share/magiccraft/offline/downloads/*.json` | 1.0 |
+| [Hardware checklist](#hardware-checklist) | `~/.local/share/magiccraft/hardware-checklist.json` | 1.0 |
 
 `~/.config` and `~/.local/share` are `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` when those
 are set (inside the Flatpak, the sandbox's own). The cache (`~/.cache/magiccraft`) holds
@@ -89,6 +90,7 @@ change the version in `Kind::current`, describe the change here and in
 | Crash copy 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0; the project inside has its own version. |
 | Cut history 1 | 0.3.0 | The first. |
 | Cards for offline use 1 | 0.3.0 | The first. |
+| Hardware checklist 1 | 0.3.0 | The first. |
 
 0.1.0 and 0.2.0 refuse a project or design of format 2 (*was made by a newer version of
 the app*); the file they saved is kept beside it the first time 0.3.0 saves over it.
@@ -534,6 +536,40 @@ What adding, searching and choosing printings need of each card, from Scryfall.
 | `promo` | true/false | false, *left out when* false | A promo, a boxed drop, a reprint on The List or the like, which choosing the oldest or newest printing passes over. |
 | `special_frame` | true/false | false, *left out when* false | A showcase, borderless, extended-art, full-art or inverted frame, which *Regular frames only* passes over. |
 
+## Hardware checklist
+
+What you've done and written down in **Set up the cutter and printer**, the walkthrough of
+[the hardware checklist](hardware-checklist.md), step by step. Saved as you go, a line to
+each field. The steps are known by the ids the checklist gives them (`test-cut`,
+`colour-test`), so a step keeps its results when the checklist moves it or renumbers it,
+and results for a step the checklist no longer has are kept and exported at the end.
+
+```json
+{
+  "format": 1,
+  "format_minor": 0,
+  "at": "test-cut",
+  "steps": {
+    "test-cut": {"outcome": "passed", "done": ["Run it:"], "values": {"Notes": "Clean cut."}, "changed": 1796000000}
+  }
+}
+```
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `format`, `format_minor` | number | 1, 0 | The [version](#versions): 1 and 0 now. |
+| `at` | text | `""`, *left out when* empty | The step on show when it was last open, by its id, to come back to. |
+| `steps` | map of step ids to [step results](#step-results) | `{}` | Each step that has anything done or written down. |
+
+### Step results
+
+| Field | Type | Default | What it is |
+| --- | --- | --- | --- |
+| `outcome` | `"passed"`, `"failed"` or `"skipped"` | none, *left out when* none | How it went, once you've said. |
+| `done` | list of text | `[]`, *left out when* empty | The things to do that are ticked, each by its first 60 characters (`"Turn on the Cameo."`), so a tick stays with its line when lines are added before it. |
+| `values` | map of text to text | `{}`, *left out when* empty | What's written in the step: a blank by the words before it (`"Found the marks after"`), a table's cell by its row and column (`"Fine / Depth"`, and `"Table 2: Fine / Depth"` for a step's second table), and `"Notes"`. Each at most 4000 characters. |
+| `changed` | number | 0 | When anything in it last changed, in seconds since 1970. |
+
 ## The tests
 
 `tests/fixtures` has files saved by each release with its own code:
@@ -542,12 +578,12 @@ What adding, searching and choosing printings need of each card, from Scryfall.
   copy, each made by the tagged release.
 - `0.3.0-dev`: the same while 0.3.0 was being made, before files had a minor version,
   with a design and a textured-foil project.
-- `0.3.0`: those files as this version saves them, format 2, a cut history and a cube
-  downloaded for offline use (`offline/`).
+- `0.3.0`: those files as this version saves them, format 2, a cut history, a cube
+  downloaded for offline use (`offline/`) and the hardware checklist's results.
 
 `tests/file_format.rs` opens each one and checks what's in it, checks that it reads the
 same as before files had versions, saves it again and checks the older file is kept, and
 checks that this version saves the `0.3.0-dev` files exactly as `0.3.0` has them, and the
-cut history and the downloaded cube as they are. A change
+cut history, the downloaded cube and the checklist's results as they are. A change
 that breaks that last test is a change to the format: describe it here, and give it a new
 version if an older version would misread it.
