@@ -1,10 +1,11 @@
-# Hardware checklist: the first runs on a Cameo 5 and an ET-2980
+# Hardware checklist: the first runs on a Cameo 5 Alpha and an ET-2980
 
 MagicCraft has only been run against a simulated cutter. This is the list to go through
-on the real machines: a Silhouette Cameo 5 (set up Tuesday to Thursday, December 15–17)
-and an Epson ET-2980 printer and scanner (from Friday, December 18). What the runs turn
-up becomes the [0.4.0 release](../ROADMAP.md): fixes, default blade and stylus settings
-from real cuts and presses, and troubleshooting written from what actually goes wrong.
+on the real machines: a Silhouette Cameo 5 Alpha, connected by Bluetooth (set up Tuesday
+to Thursday, December 15–17), and an Epson ET-2980 printer and scanner (from Friday,
+December 18), on Arch Linux with KDE Plasma. What the runs turn up becomes the
+[0.4.0 release](../ROADMAP.md): fixes, default blade and stylus settings from real cuts
+and presses, and troubleshooting written from what actually goes wrong.
 
 Print it, and fill it in by hand as you go.
 
@@ -36,8 +37,29 @@ Print it, and fill it in by hand as you go.
 ### Install what needs sudo
 
 MagicCraft is installed in `~/.local` with `install.sh --no-udev`. These need your
-password, so do them at the desk.
+password, so do them at the desk: the app doesn't run them for you. Copy each into a
+terminal.
 
+- [ ] **Bluetooth**, to reach the cutter. KDE's Bluetooth settings need BlueZ running: if
+      System Settings › Bluetooth already shows your computer's adapter, it is. If not:
+
+      ```sh
+      sudo pacman -S --needed bluez bluez-utils
+      sudo systemctl enable --now bluetooth.service
+      ```
+- [ ] **CUPS**, to print. The printer is added in 2.1.
+
+      ```sh
+      sudo pacman -S cups
+      sudo systemctl enable --now cups.service
+      ```
+- [ ] **SANE and Epson Scan 2**, to scan: SANE, and Epson's Linux driver, Epson Scan 2
+      (`epsonscan2`, with its network plugin to scan over Wi-Fi). SANE's own Epson driver
+      doesn't list the ET-2980. The scanner is tried in 2.9.
+
+      ```sh
+      sudo pacman -S sane
+      ```
 - [ ] **The cutter's udev rule**, so the app can use the cutter on USB without root. Skip
       it if the cutter connects over Bluetooth only. From this repository (a release
       tarball has the same `70-silhouette-cameo.rules` at its top):
@@ -48,11 +70,6 @@ password, so do them at the desk.
       ```
 
       Then, if the cutter is plugged in, unplug it and plug it back in.
-- [ ] **CUPS**, to print: `sudo pacman -S cups`, and start it with
-      `sudo systemctl enable --now cups.service`. The printer is added in 2.1.
-- [ ] **SANE and Epson Scan 2**, to scan: `sudo pacman -S sane`, and Epson's Linux
-      driver, Epson Scan 2 (`epsonscan2`, with its network plugin to scan over Wi-Fi).
-      SANE's own Epson driver doesn't list the ET-2980. The scanner is tried in 2.9.
 
 ### Materials and tools
 
@@ -95,14 +112,23 @@ the press.
 
 **Mats, blades and tools**
 
-- [ ] A 12 × 12 in cutting mat that's still sticky, and a spare.
+- [ ] A 12 × 12 in cutting mat that's still sticky (one comes with the Alpha), and a
+      spare.
 - [ ] The AutoBlade, in tool holder 1.
-- [ ] Silhouette sketch pens, or a pen in an adapter, for tool holder 2.
+- [ ] Silhouette sketch pens, for tool holder 2. The sketch pen adapter that comes with
+      the Alpha fits tool holder 1 only, its manual says, where the AutoBlade goes: a pen
+      beside the AutoBlade needs a pen holder made for holder 2. Silhouette's Pen Holder
+      goes in holder 2 on the Cameo 5; its pages don't list the Alpha.
 - [ ] A scoring stylus, an embossing tool or an empty pen, for tool holder 2: needed for
-      textured foil, optional for folds.
-- [ ] *(optional)* A 12 × 24 in mat, and a strong-grip mat for felt and fabric.
+      textured foil, optional for folds. Silhouette's Embossing Tool goes in holder 2 (its
+      pages differ on whether it suits the Alpha); an empty pen needs a pen holder for
+      holder 2, as above.
+- [ ] *(optional)* A 12 × 24 in mat, and a strong-grip mat for felt and fabric. The
+      Alpha's manual lists the 12 × 12 and 8.5 × 12 in mats; its product page gives a
+      12 × 24 in cutting area with the longer mat.
 - [ ] *(optional)* The ratchet blade, Kraft blade, rotary blade, punch tool, and the Heat
-      Pen with its foil.
+      Pen with its foil. Silhouette lists the Kraft and rotary blades and the Heat Pen
+      (in holder 2) for the Alpha, and its punch tool for the Curio 2 only.
 - [ ] A steel rule in millimetres (calipers reading 0.1 mm are better), a magnifier, a
       pin, a bright light or a window, sticky notes, scissors, a weeding hook, and a
       scraper or brayer to smooth laminate.
@@ -152,7 +178,7 @@ What the app learns is kept here (the Flatpak keeps the same under
 
 ### The test project and the trial design
 
-Made once, used all the way through. Save both in `~/hardware-runs`.
+Made once, used all the way through. Save them all in `~/hardware-runs`.
 
 - [ ] **`hardware-test.mtgproxy`**: **New project** (Ctrl+N), then **Add cards** with
       one sheet's worth of cards (the Print step says how many fit a sheet). Put in:
@@ -260,9 +286,9 @@ Cameo with no blade in, where everything moves but nothing is cut.
       inside the marks.
 - [ ] Untick **Dry run**.
 - [ ] *(optional)* Air run: take the AutoBlade out of holder 1, put a sheet of copy paper
-      in the mat's corner, and run `magiccraft test-cut`. The head should move round a
-      card shape without touching anything. If the cutter complains or won't start with
-      no tool in, note it and don't use air runs later.
+      in the mat's corner, and run `magiccraft test-cut` (or **Test cut** in the app). The
+      head should move round a card shape without touching anything. If the cutter
+      complains or won't start with no tool in, note it and don't use air runs later.
 
 **Passes if:** every run finishes, and the messages say what to load where.
 
@@ -280,8 +306,10 @@ Notes: ______________________________________________________________
 - [ ] Put a quarter sheet of copy paper in the mat's top-left corner, square against the
       grid.
 - [ ] Choose **Test cut** under *Cut › Cutter* (or
-      `magiccraft test-cut --material copy-paper`). When the app asks, load the mat with
-      the button on the Cameo.
+      `magiccraft test-cut --material copy-paper`). When the app asks, load the mat: the
+      right pinch roller at the 12-inch mat's mark, the mat's left edge on the **Guiding
+      Line** at the front, its leading edge pushed straight against the rollers, and the
+      Cameo's **Media Load** button.
 - [ ] *Cut › Cutter* now says the firmware and what's in each holder. Write it down.
 
 **Passes if:** the card drops out cleanly all round, the outline closes where it started,
@@ -373,6 +401,9 @@ into `BUILT_IN` in `src/materials.rs` after the runs.
 Same as 1.5, a quarter sheet or a scrap each, starting from the material's own settings.
 Only the ones you have. Laminated card stock is card stock with any laminate smoothed
 over it, film side up.
+
+- [ ] For each material you have, choose it under *Cut › Material*, put a scrap in the
+      mat's corner, and **Test cut**. Change it under *Cut › Blade* until it cuts cleanly.
 
 | Material | Starts at D / F / S / P | Kept D / F / S / P | Clean? |
 | --- | --- | --- | --- |
@@ -505,7 +536,7 @@ line up: ______
 
 ### 1.11 From the roll *(optional)*
 
-Needs vinyl or paper on a roll.
+Needs vinyl or paper on a roll, and for the Alpha its Roll Feeder, sold separately.
 
 - [ ] **New design**. Under **Mat**, choose **Roll**, and set the material's length to
       about 400 mm. A few shapes along it. *Cut › Material* **Adhesive vinyl**.
@@ -522,7 +553,8 @@ feed out: `feed_out_commands` in `src/cutter/gpgl.rs`.
 
 - [ ] In `blade-trials.mcdesign`, under **Mat**: **Mat** **12 × 24 in**, **Material**
       **12 × 24 in**, and a 50 mm square with **Position** 10, 540 mm. Copy paper under
-      it.
+      it. (The Alpha's manual doesn't list this mat; its product page gives a 12 × 24 in
+      cutting area with it.)
 
 **Passes if:** the cutter takes the long mat and cuts the square 540 mm down: ______ mm.
 
@@ -532,6 +564,11 @@ blade is in.
 ### 1.13 The pen, in tool holder 2
 
 Tool change: put a sketch pen in holder 2. The AutoBlade stays in 1.
+
+On the Alpha, the sketch pen adapter in the box fits holder 1 only, so the pen goes in
+holder 2 in a pen holder made for it. Without one, skip 1.13 and 1.14 and say so: a job
+uses both holders at once, and the app can't stop part way for the pen and the blade to
+change places (gap 3).
 
 - [ ] **New design**:
   - **Add text**, font **Hershey Sans** (or Hershey Script), *Hello 123*, about 15 mm,
@@ -668,6 +705,8 @@ force and speed, and the app says so.
       clean through.
 - [ ] **Punch tool**: a rhinestone template (4.6), with **Punch tool** for **Holder 1**
       under *Tool holders*, and the punch tool in holder 1 in place of the AutoBlade.
+      Silhouette lists its punch tool for the Curio 2 only: skip this unless yours fits the
+      Alpha.
 
 | Tool, material | Kept D / F / S / P | Through? | Notes |
 | --- | --- | --- | --- |
@@ -679,17 +718,24 @@ force and speed, and the app says so.
 ### End of Phase 1
 
 - [ ] Put the AutoBlade in holder 1 and the stylus in holder 2.
-- [ ] `cp ~/.config/magiccraft/settings.json ~/hardware-runs/settings-phase1.json`
+- [ ] Keep the settings as they are now:
+
+      ```sh
+      cp ~/.config/magiccraft/settings.json ~/hardware-runs/settings-phase1.json
+      ```
 - [ ] Home's **Getting set up**: *Connect the cutter* and *Try a test cut* ticked.
 
 ## Phase 2: the printer (from December 18)
 
 ### 2.1 Set up the printer
 
-- [ ] Add the ET-2980 in the system's printer settings: a driverless (IPP Everywhere)
-      queue, or one with Epson's own driver (ESC/P-R). *(optional)* Add both and run 2.2
-      to 2.6 on each: Epson's driver names its paper types with the quality in them but
-      doesn't report ink, while a driverless queue reports ink and the paper loaded.
+- [ ] Connect the ET-2980 to the same Wi-Fi as the computer (or by USB, at its back), as
+      its Start Here sheet says.
+- [ ] Add the ET-2980 in the system's printer settings (System Settings › Printers in
+      KDE): a driverless (IPP Everywhere) queue, or one with Epson's own driver (ESC/P-R).
+      *(optional)* Add both and run 2.2 to 2.6 on each: Epson's driver names its paper
+      types with the quality in them but doesn't report ink, while a driverless queue
+      reports ink and the paper loaded.
 - [ ] `magiccraft devices` lists it under *Printers:* with its model, *Ink: …*,
       *Quality: …*, *Prints to within … mm of the paper's edge*, and its paper types.
 - [ ] Home ticks *Set up the printer* ("Cards print on …").
@@ -875,7 +921,11 @@ scanner is brightening its scans. The scanning is in `src/scanner.rs`, the lamp 
 
 ### End of Phase 2
 
-- [ ] `cp ~/.config/magiccraft/settings.json ~/hardware-runs/settings-phase2.json`
+- [ ] Keep the settings as they are now:
+
+      ```sh
+      cp ~/.config/magiccraft/settings.json ~/hardware-runs/settings-phase2.json
+      ```
 - [ ] Home ticks *Set up the printer*, *Line up the backs* and *Check the colour*.
 
 ## Phase 3: print, then cut
@@ -1179,7 +1229,11 @@ as the section said.
 
 ### End of Phase 3
 
-- [ ] `cp ~/.config/magiccraft/settings.json ~/hardware-runs/settings-phase3.json`
+- [ ] Keep the settings as they are now:
+
+      ```sh
+      cp ~/.config/magiccraft/settings.json ~/hardware-runs/settings-phase3.json
+      ```
 - [ ] Home's **Getting set up** shows *6 of 6 done*.
 
 ## Phase 4: design features that cut or print
@@ -1317,8 +1371,8 @@ cleanly.
 
 ## Gaps found while writing this
 
-Things the runs may need that the app doesn't do yet. Each needs measurements from the
-real cutter before it can be done.
+Things the runs may need that the app doesn't do yet. The first three need the real
+cutter before they can be done.
 
 1. **No correction for cuts measured from the mat's corner.** The calibration applies
    only to cuts lined up by registration marks. If the test cut doesn't land 10 mm in,
@@ -1330,3 +1384,8 @@ real cutter before it can be done.
    marks on the Alpha and Alpha Plus. Telling the cutter about a fourth mark takes commands
    the app doesn't send yet, so it waits on 3.1: if the Alpha reads the three marks, nothing
    is needed.
+4. **No tool change part way through a job.** A job uses both holders at once. On the
+   Cameo 5 Alpha, the sketch pen adapter in the box fits holder 1 only, where the
+   AutoBlade goes, so drawing and cutting in one job needs a pen holder for holder 2.
+   Pausing for the pen and the blade to change places would take a stop the app doesn't
+   make yet.
