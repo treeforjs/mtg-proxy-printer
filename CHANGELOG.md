@@ -573,6 +573,18 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - The **Cameo 5 Alpha** and **Cameo 5 Alpha Plus** are recognised on USB. They have a USB
   vendor number of their own, so the udev rule has a line for it: install the rule again
   to use one on USB. They take a force up to 40.
+- **Cut over Bluetooth.** A cutter paired in your system's Bluetooth settings is found
+  and cut with as one on USB is: tests, sheets, designs, textures, from the app or the
+  command line, with progress and **Stop** as on USB. The Cut step's Cutter section,
+  the status bar, Home's setup checklist and `magiccraft devices` show *Bluetooth*
+  beside its name. MagicCraft doesn't pair cutters: pair it first, and switch it on
+  before a cut. It's connected when the cut starts and given back to your system when
+  it ends. Bluetooth is slower than USB, so with a cutter on both the cut goes over USB,
+  and the Cut step says so. With more than one cutter, **Cut with** under Cut › Cutter
+  chooses the one to use, and it's remembered. When Bluetooth is off, the cutter isn't
+  paired or can't be reached, or the connection drops part way, the app says which.
+- Nothing says to plug the cutter in by USB any more where Bluetooth would do: the
+  setup checklist, the Cut step and the errors say to connect it either way.
 
 ### Files
 

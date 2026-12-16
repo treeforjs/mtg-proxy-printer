@@ -1174,21 +1174,62 @@ impl App {
             self.layering_section(ui, t);
         }
         craft_ui::section(ui, "cutter", "Cutter", true, |ui| {
-            match (&self.cutters, &self.cutter_info) {
+            let chosen = self.settings.cutter.clone();
+            match &self.cutters {
                 _ if self.dry_run => status_line(ui, "info", t.accent, "Dry run: cuts are simulated and nothing is sent to a cutter.", t),
-                (Some(Ok(found)), info) if !found.is_empty() => {
-                    let c = found.first().map(|c| c.label()).unwrap_or_default();
-                    status_line(ui, "circle-check", t.success, &c, t);
-                    if let Some(i) = info {
-                        note(ui, &format!("Firmware {}. {}.", i.firmware, i.tools), t);
+                Some(search) => match search.pick(chosen.as_deref()) {
+                    Some(c) => {
+                        match c.problem() {
+                            Some(e) => {
+                                status_line(ui, "triangle-alert", t.warning, &c.label(), t);
+                                note(ui, &e.to_string(), t);
+                            }
+                            None => {
+                                status_line(ui, "circle-check", t.success, &c.label(), t);
+                                if c.is_bluetooth() {
+                                    note(ui, "Paired. It connects when a cut starts, so switch it on first.", t);
+                                }
+                            }
+                        }
+                        if let Some(why) = search.why(chosen.as_deref()) {
+                            note(ui, why, t);
+                        }
+                        if let Some(i) = &self.cutter_info {
+                            note(ui, &format!("Firmware {}. {}.", i.firmware, i.tools), t);
+                        }
+                        // More than one found: which to cut with, remembered.
+                        if search.found.len() > 1 {
+                            let mut pick = c.id();
+                            row(ui, "Cut with", t, |ui| {
+                                combo(ui, "cutter-choice", c.label(), 170.0, |ui| {
+                                    for f in &search.found {
+                                        ui.selectable_value(&mut pick, f.id(), f.label());
+                                    }
+                                })
+                            });
+                            if pick != c.id() {
+                                self.settings.cutter = Some(pick);
+                                changed = true;
+                            }
+                        }
                     }
-                }
-                (Some(Ok(_)), _) => {
-                    status_line(ui, "triangle-alert", t.warning, "No cutter found.", t);
-                    note(ui, "Plug the Cameo in by USB and switch it on. It appears here by itself.", t);
-                }
-                (Some(Err(e)), _) => status_line(ui, "triangle-alert", t.warning, e, t),
-                (None, _) => note(ui, "Looking for the cutter…", t),
+                    None => {
+                        status_line(ui, "triangle-alert", t.warning, "No cutter found.", t);
+                        note(
+                            ui,
+                            "Switch the Cameo on, and connect it with its USB cable or pair it in your system's Bluetooth settings. \
+                             It appears here by itself.",
+                            t,
+                        );
+                        if search.bluetooth_off {
+                            note(ui, "Bluetooth is off.", t);
+                        }
+                        for p in &search.problems {
+                            note(ui, p, t);
+                        }
+                    }
+                },
+                None => note(ui, "Looking for the cutter…", t),
             }
             ui.horizontal(|ui| {
                 refresh |= craft_ui::button_with_icon(ui, Some("rotate-cw"), "Look again", Variant::Ghost).clicked();

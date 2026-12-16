@@ -48,6 +48,10 @@ pub struct Settings {
     /// The material the blade settings were filled in from, by id, while they're its.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cut_material: Option<String>,
+    /// The cutter chosen in the Cut step when more than one was found, as
+    /// `cutter::FoundCutter::id` gives it: `usb:SERIAL` or `bluetooth:ADDRESS`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cutter: Option<String>,
     /// How much you have of the materials you keep count of, by id. A paper's is kept with
     /// the paper.
     #[serde(skip_serializing_if = "Vec::is_empty")]

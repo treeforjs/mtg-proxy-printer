@@ -48,6 +48,13 @@ ureq = { version = "3", default-features = false, features = ["rustls-no-provide
 # TLS through ring (needs only a C compiler to build, not cmake).
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 nusb = "0.2"
+# Bluetooth cutters. BlueZ, over D-Bus, says which are paired and whether Bluetooth is on
+# (zbus is already here for the screen reader; this adds its blocking calls).
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+# The cutter's own ATT channel, opened as a Bluetooth socket: BlueZ connects a Silhouette
+# cutter but shows none of its services. Only the socket part, not BlueZ's D-Bus part.
+bluer = { version = "0.17", default-features = false, features = ["l2cap"] }
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
 rfd = "0.17"
 
 [dev-dependencies]

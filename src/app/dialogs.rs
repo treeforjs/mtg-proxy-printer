@@ -385,9 +385,12 @@ impl App {
                 title(ui, "How print and cut works", t);
                 steps(ui, t);
                 ui.label(
-                    RichText::new("On Linux the cutter needs the udev rule from the packaging folder so you can use it without root.")
-                        .size(type_size::SMALL)
-                        .color(t.text_muted),
+                    RichText::new(
+                        "The cutter connects by USB or Bluetooth. On USB it needs the udev rule from the packaging folder so you can use it \
+                         without root; over Bluetooth, pair it in your system's Bluetooth settings first.",
+                    )
+                    .size(type_size::SMALL)
+                    .color(t.text_muted),
                 );
                 ui.add_space(space::MD);
                 let mut close = false;

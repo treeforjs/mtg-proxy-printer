@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::collection::Collection;
-use crate::cutter::{self, CutJob, DryRunTransport, Progress, UsbTransport};
+use crate::cutter::{self, CutJob, DryRunTransport, Progress};
 use crate::export::{CardList, ListFormat};
 use crate::layout::{LayoutSettings, compute_layout, paper_size};
 use crate::pdf::Sides;
@@ -19,8 +19,8 @@ MagicCraft: print card proxies and cut them out on a Silhouette Cameo.
 
 Usage:
   magiccraft [PROJECT.mtgproxy ...]   Open the app, with these projects
-  magiccraft devices                  List cutters and printers, with each printer's paper
-                                      types, ink levels and problems
+  magiccraft devices                  List cutters, on USB and Bluetooth, and printers, with
+                                      each printer's paper types, ink levels and problems
   magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics] [--skip-owned]
                     [--prefer oldest|newest] [--regular-frame]
                                       Look up a deck list or CSV card list file, or a deck
@@ -922,15 +922,8 @@ fn title_of(path: &Path) -> String {
 }
 
 fn devices() -> Result<(), String> {
-    match cutter::find_cutters() {
-        Ok(found) if found.is_empty() => println!("Cutters: none found"),
-        Ok(found) => {
-            println!("Cutters:");
-            for c in found {
-                println!("  {}", c.label());
-            }
-        }
-        Err(e) => println!("Cutters: {e}"),
+    for line in cutter_lines(&cutter::find_cutters(), Settings::load().cutter.as_deref()) {
+        println!("{line}");
     }
     match printing::list_printers() {
         Ok(p) if p.names.is_empty() => println!("Printers: none set up in CUPS"),
@@ -952,6 +945,27 @@ fn devices() -> Result<(), String> {
         Err(e) => println!("Printers: {e}"),
     }
     Ok(())
+}
+
+/// The cutters found, a line each, marking the one a cut uses and saying what stops one being
+/// used; or why there are none.
+fn cutter_lines(search: &cutter::Search, chosen: Option<&str>) -> Vec<String> {
+    if search.found.is_empty() {
+        let mut out = vec![format!("Cutters: none found. {}", search.nothing())];
+        out.extend(search.problems.iter().map(|p| format!("  {p}")));
+        return out;
+    }
+    let picked = search.pick(chosen);
+    let mut out = vec!["Cutters:".to_owned()];
+    for c in &search.found {
+        let used = if Some(c) == picked && search.found.len() > 1 { " (cuts with this one)" } else { "" };
+        out.push(format!("  {}{used}", c.label()));
+        if let Some(e) = c.problem() {
+            out.push(format!("    {e}"));
+        }
+    }
+    out.extend(search.why(chosen).map(|w| format!("  {w}")));
+    out
 }
 
 /// What CUPS says about a printer, a line at a time: its model, problems, ink and paper types.
@@ -1574,7 +1588,11 @@ fn run_on_cutter_fitting(
         eprintln!("Dry run: {} bytes of commands would be sent.", t.sent.len());
         r
     } else {
-        let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
+        let (search, chosen) = (cutter::find_cutters(), Settings::load().cutter);
+        if let Some(why) = search.why(chosen.as_deref()) {
+            eprintln!("{why}");
+        }
+        let t = cutter::open(&search, chosen.as_deref()).map_err(|e| e.to_string())?;
         cutter::run_stages_fitting(t, stages, &cancel, pause.then_some(&go_on), fit, report)
     };
     if let (Some(found), Some(blade), Some(stage)) = (result.map_err(|e| e.to_string())?, fit, stages.first()) {
@@ -2280,5 +2298,42 @@ mod tests {
         assert_eq!(run(&s(&["calibrate", "a,b", "0,0", "0,0", "0,0", "0,0"])), 1);
         assert_eq!(run(&s(&["calibrate", "-4,0", "4,0", "0,0", "-4,0", "4,0"])), 1, "too far apart to be printer error");
         assert_eq!(run(&s(&["calibrate", "--paper", "tabloid", "--reset"])), 1);
+    }
+
+    #[test]
+    fn a_cutter_paired_over_bluetooth_is_listed_and_cuts_from_the_command_line() {
+        use crate::cutter::bluetooth::{self, fake};
+        let sys = std::sync::Arc::new(fake::FakeSystem::alpha());
+        let search = bluetooth::pretend(sys.clone(), cutter::find_cutters);
+        assert_eq!(cutter_lines(&search, None), ["Cutters:", "  Cameo 5 Alpha (Bluetooth: CAMEO 5 ALPHA-728461C)"]);
+        // Not paired: listed, with what to do about it, and nothing cuts.
+        sys.survey.lock().unwrap().cutters[0].paired = false;
+        let lines = cutter_lines(&bluetooth::pretend(sys.clone(), cutter::find_cutters), None);
+        assert!(lines[2].contains("Pair it in your system's Bluetooth settings"), "{lines:?}");
+        sys.survey.lock().unwrap().cutters[0].paired = true;
+        // Bluetooth off.
+        sys.survey.lock().unwrap().powered = false;
+        let lines = cutter_lines(&bluetooth::pretend(sys.clone(), cutter::find_cutters), None);
+        assert!(lines[0].starts_with("Cutters: none found. Bluetooth is off"), "{lines:?}");
+        sys.survey.lock().unwrap().powered = true;
+
+        let dir = std::env::temp_dir().join(format!("cli-bluetooth-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut p = Project::new_design();
+        if let Some(d) = &mut p.design {
+            d.add(crate::design::Shape::new(crate::design::Basic::Heart.kind(), (60.0, 60.0)));
+        }
+        let file = dir.join("heart.mcdesign");
+        p.save(&file).unwrap();
+        assert_eq!(bluetooth::pretend(sys.clone(), || run(&s(&["cut", file.to_str().unwrap()]))), 0);
+        let cutter = sys.cutter.lock().unwrap();
+        let sent = String::from_utf8_lossy(&cutter.commands).into_owned();
+        assert!(sent.contains("\x03D") && sent.ends_with("TB50,0\x03"), "{sent:?}");
+        assert!(cutter.written_to(fake::WRITE_VALUE).iter().all(|w| w.len() <= 20));
+        drop(cutter);
+        // Without the cutter, the cut says why.
+        sys.survey.lock().unwrap().cutters.clear();
+        assert_eq!(bluetooth::pretend(sys, || run(&s(&["cut", file.to_str().unwrap()]))), 1);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

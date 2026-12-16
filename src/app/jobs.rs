@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use crate::cutter::{CutterInfo, FoundCutter};
+use crate::cutter::{CutterInfo, Search};
 use crate::printing::Printers;
 use crate::project::CardEntry;
 use crate::scryfall::SearchPage;
@@ -182,7 +182,7 @@ pub enum Msg {
         doc: u64,
         cut: Box<super::design::MatCut>,
     },
-    Cutters(Result<Vec<FoundCutter>, String>),
+    Cutters(Search),
     Printers(Result<Printers, String>),
     PrinterInfo {
         queue: String,

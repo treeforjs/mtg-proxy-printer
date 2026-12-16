@@ -61,7 +61,7 @@ out with rounded corners. No Silhouette Studio, no Windows.
 - **Fill the last sheet.** When the last sheet has empty spots, fill them with the
   tokens your cards make, the cards waiting in Reprints, or spare copies of a card,
   rather than waste the card stock.
-- **Cut** each printed sheet on the Cameo over USB. The cutter finds the marks, cuts
+- **Cut** each printed sheet on the Cameo, over USB or Bluetooth. The cutter finds the marks, cuts
   each card's rounded rectangle with a little overcut, and parks the blade.
 - **Textured foil.** Lay foil over a printed sheet and a stylus in the Cameo's
   second tool holder presses grooves into it, lined up with the print by the marks:
@@ -88,6 +88,15 @@ design system. What's planned next, on the way to 1.0, is in [ROADMAP.md](ROADMA
 **Cutters.** The Silhouette Cameo 5 is the target. The Cameo 5 Plus, Cameo 5 Alpha /
 Alpha Plus, Cameo 4 / 4 Plus / 4 Pro, Cameo Pro MK II and Portrait 3 / 4 use the same
 protocol and are recognised too.
+
+**Connecting the cutter.** Use its USB cable, or Bluetooth. For Bluetooth, pair the
+cutter in your system's Bluetooth settings first: MagicCraft finds a paired cutter by
+itself, but doesn't pair one. Switch the cutter on before a cut: it's connected when
+the cut starts, and given back to your system when it ends. The Cut step's Cutter
+section, the status bar and `magiccraft devices` show *Bluetooth* beside its name.
+Bluetooth is slower than USB, so with a cutter on both, MagicCraft cuts over USB and
+says so. With more than one cutter, choose the one to cut with under Cut › Cutter,
+**Cut with**: it's remembered.
 
 > **Status.** The cutter protocol is tested against a simulated cutter. It hasn't
 > been run on a real machine yet. Use **Dry run** (Cut view) to try the whole flow
@@ -131,7 +140,8 @@ has these downloads for 64-bit PCs:
   ```
 
   It brings in what the app needs and installs the udev rule that lets you use the
-  cutter without root. Unplug the cutter and plug it back in afterwards. To remove
+  cutter on USB without root. If the cutter is plugged in, unplug it and plug it back
+  in afterwards. To remove
   it: `sudo apt remove magiccraft`.
 
 - **Any other distribution**: `magiccraft-<version>-x86_64-linux.tar.gz`.
@@ -157,7 +167,7 @@ has these downloads for 64-bit PCs:
   It runs on the Freedesktop runtime from Flathub, and prints, scans and reads
   PostScript with the system's CUPS, SANE and Ghostscript, which it runs outside its
   sandbox (install `cups`, `sane` and `ghostscript` as for the others). A Flatpak can't install the udev rule, so install that by hand
-  (see below) to use the cutter. Its settings and images are kept under
+  (see below) to use the cutter on USB. Over Bluetooth it needs nothing more. Its settings and images are kept under
   `~/.var/app/io.github.treeforjs.MagicCraft/`.
 
 - **Arch Linux**: `magiccraft-bin-<version>-1-x86_64.pkg.tar.zst` (from 0.2.0 on), the
@@ -203,18 +213,18 @@ packaging/install.sh
 `install.sh` builds a release binary and installs it as above, with the same
 `--no-udev` and `--uninstall` options.
 
-To install the udev rule by hand:
+To install the udev rule by hand (it's for USB: Bluetooth needs none):
 
 ```sh
 sudo cp packaging/70-silhouette-cameo.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger
 ```
 
-Then unplug the cutter and plug it back in.
+Then, if the cutter is plugged in, unplug it and plug it back in.
 
 **Arch Linux.** `packaging/arch/PKGBUILD` builds the latest release into a package, so
-pacman installs, updates and removes it like any other, udev rule included (unplug
-the cutter and plug it back in afterwards):
+pacman installs, updates and removes it like any other, udev rule included (if the
+cutter is plugged in, unplug it and plug it back in afterwards):
 
 ```sh
 sudo pacman -S --needed base-devel rust
@@ -621,7 +631,7 @@ another project's last sheet with **Reprints** above its card list.
 
 ### 3. Cut
 
-**Test cut first.** A test cut tries the cutter, its USB connection and your blade
+**Test cut first.** A test cut tries the cutter, its connection and your blade
 settings before anything is printed. It cuts one card outline 10 mm in from the
 top-left corner of a blank sheet, with no registration marks to read and no
 calibration applied.
@@ -646,8 +656,8 @@ the kiss cut instead (see Sticker sheets below).
 
 **Cutting printed sheets.**
 
-- Switch the Cameo on and connect it by USB. Its status shows in the Cut view and
-  the status bar.
+- Switch the Cameo on, with its USB cable plugged in or paired over Bluetooth (see
+  Hardware). Its status shows in the Cut view and the status bar.
 - Put the printed sheet on the cutting mat the way the preview shows it, with the
   black square at the top left, square against the mat's grid corner.
 - Choose **Cut sheet 1**. When asked, load the mat with the button on the Cameo.
@@ -1766,8 +1776,8 @@ calibration settings.
 
 ```text
 magiccraft [PROJECT.mtgproxy ...]   Open the app, with these projects
-magiccraft devices                  List cutters and printers, with each printer's
-                                    paper types, ink levels and problems
+magiccraft devices                  List cutters, on USB and Bluetooth, and printers, with
+                                    each printer's paper types, ink levels and problems
 magiccraft import LIST|LINK OUT.mtgproxy [--skip-basics] [--skip-owned]
                   [--prefer oldest|newest] [--regular-frame]
                                     Look up a deck list or CSV card list file, or a
@@ -1970,11 +1980,33 @@ images.
 
 ## Troubleshooting
 
-**"No cutter found."** Check that the Cameo is switched on and connected by USB
-(not only Bluetooth). Then run `magiccraft devices`.
+**"No cutter found."** Check that the Cameo is switched on, and either plugged in by
+USB, or paired in your system's Bluetooth settings with Bluetooth on. Then run
+`magiccraft devices`.
 
-**"No permission to use the cutter."** Install the udev rule (see Install), then
+**"No permission to use the cutter on USB."** Install the udev rule (see Install), then
 unplug the cutter and plug it back in.
+
+**Bluetooth.**
+
+- *"Bluetooth is off."* Turn it on in your system's Bluetooth settings.
+- *"The cutter … isn't paired with this computer."* It's been seen nearby, but isn't
+  paired. Pair it in your system's Bluetooth settings, then choose **Look again**
+  under Cut › Cutter. MagicCraft doesn't pair cutters itself.
+- *"Couldn't reach the cutter … over Bluetooth."* Switch it on and bring it within a
+  few metres. A phone or tablet connected to it (Silhouette's own app, say) keeps it
+  from answering: disconnect that first.
+- *"The cutter … no longer accepts this computer's pairing."* It's forgotten the
+  pairing, after a reset or being paired somewhere else. Remove it in your system's
+  Bluetooth settings and pair it again.
+- *"The Bluetooth connection to the cutter … dropped."* Unload the mat and check it
+  before you cut again: the cut stopped where the connection did. Keep the cutter
+  close for long jobs.
+- Your system's Bluetooth settings show the cutter as disconnected while a cut runs,
+  and may list none of its services when it's connected there. That's as it should
+  be: MagicCraft talks to the cutter itself, and gives it back when the cut ends.
+- The Flatpak needs to use Bluetooth and talk to the system's Bluetooth service
+  (BlueZ). It may unless you've taken that away, in Flatseal for example.
 
 **"The cutter is busy."** Another program has the cutter open, for example Silhouette
 Studio in a virtual machine, or a CUPS queue that was created automatically for it.

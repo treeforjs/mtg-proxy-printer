@@ -1,5 +1,6 @@
-//! Driving the cutter: transports (USB or a dry run), and the print-and-cut job.
+//! Driving the cutter: transports (USB, Bluetooth LE or a dry run), and the print-and-cut job.
 
+pub mod bluetooth;
 pub mod gpgl;
 pub mod tools;
 pub mod usb;
@@ -11,10 +12,12 @@ use crate::cutpaths::Path;
 use crate::layout::RegMarks;
 use gpgl::{CutSettings, CutterModel, ETX};
 
-pub use usb::{FoundCutter, UsbTransport, find_cutters};
+pub use bluetooth::{BluetoothCutter, BluetoothTransport};
+pub use usb::{UsbCutter, UsbTransport};
 
 /// Largest piece of a path stream sent in one go. The cutter's input buffer is small; waiting for
-/// it to finish each piece keeps the USB writes from timing out on long jobs.
+/// it to finish each piece keeps the writes from timing out on long jobs, and a job can stop
+/// between pieces. Over Bluetooth a piece takes a few seconds.
 pub const CHUNK_BYTES: usize = 1024;
 const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(60);
 const MEDIA_TIMEOUT: Duration = Duration::from_secs(600);
@@ -27,6 +30,20 @@ pub enum CutterError {
     Io(String),
     /// USB itself isn't available (no /sys/bus/usb, as in some sandboxes).
     Usb(String),
+    /// Bluetooth is switched off.
+    BluetoothOff,
+    /// Bluetooth can't be used: why, in words.
+    Bluetooth(String),
+    /// The cutter (its Bluetooth name) is known to the system, but not paired.
+    NotPaired(String),
+    /// The cutter (named) turned down this computer's pairing.
+    PairingLost(String),
+    /// The cutter (named) didn't answer over Bluetooth.
+    OutOfRange(String),
+    /// The Bluetooth connection to the cutter (named) dropped.
+    Disconnected(String),
+    /// A cutter the app has no model for: what it calls itself.
+    Unknown(String),
     Timeout(&'static str),
     MarksNotFound(String),
     NoMedia,
@@ -44,14 +61,39 @@ pub enum CutterError {
 impl std::fmt::Display for CutterError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CutterError::NotFound => f.write_str("No cutter found. Plug the Cameo in by USB and switch it on."),
+            CutterError::NotFound => {
+                f.write_str("No cutter found. Switch the Cameo on, and connect it with its USB cable or pair it in your system's Bluetooth settings.")
+            }
             CutterError::PermissionDenied(d) => write!(
                 f,
-                "No permission to use the cutter ({d}). Install the udev rule from the packaging folder, then unplug the cutter and plug it back in."
+                "No permission to use the cutter on USB ({d}). Install the udev rule from the packaging folder, then unplug the cutter and plug it back in."
             ),
-            CutterError::Busy(d) => write!(f, "The cutter is in use by another program ({d}). Close Silhouette tools or the print queue using it."),
+            CutterError::Busy(d) => write!(
+                f,
+                "The cutter is in use by another program ({d}). Close any other program using it, such as Silhouette's own tools, or a print queue made for it."
+            ),
             CutterError::Io(d) => write!(f, "Lost contact with the cutter: {d}"),
             CutterError::Usb(d) => write!(f, "Couldn't look for USB devices: {d}"),
+            CutterError::BluetoothOff => {
+                f.write_str("Bluetooth is off. Turn it on in your system's Bluetooth settings, or connect the cutter with its USB cable.")
+            }
+            CutterError::Bluetooth(d) => write!(f, "Couldn't use Bluetooth: {d}."),
+            CutterError::NotPaired(name) => write!(
+                f,
+                "The cutter {name} isn't paired with this computer. Pair it in your system's Bluetooth settings, then try again: MagicCraft doesn't pair cutters itself."
+            ),
+            CutterError::PairingLost(name) => write!(
+                f,
+                "The cutter {name} no longer accepts this computer's pairing. Remove it in your system's Bluetooth settings, pair it again, then try again."
+            ),
+            CutterError::OutOfRange(name) => {
+                write!(f, "Couldn't reach the cutter {name} over Bluetooth. Check it's switched on and within a few metres, then try again.")
+            }
+            CutterError::Disconnected(name) => write!(
+                f,
+                "The Bluetooth connection to the cutter {name} dropped. Check it's switched on and within range. If it stopped part way through, unload the mat and check it before you cut again."
+            ),
+            CutterError::Unknown(d) => write!(f, "MagicCraft doesn't know this cutter: {d}."),
             CutterError::Timeout(what) => write!(f, "The cutter didn't answer while {what}."),
             CutterError::MarksNotFound(r) => write!(
                 f,
@@ -81,6 +123,158 @@ pub trait Transport: Send {
     fn read(&mut self, timeout: Duration) -> Result<Vec<u8>, CutterError>;
     fn model(&self) -> CutterModel;
     fn description(&self) -> String;
+}
+
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn write(&mut self, data: &[u8]) -> Result<(), CutterError> {
+        (**self).write(data)
+    }
+
+    fn read(&mut self, timeout: Duration) -> Result<Vec<u8>, CutterError> {
+        (**self).read(timeout)
+    }
+
+    fn model(&self) -> CutterModel {
+        (**self).model()
+    }
+
+    fn description(&self) -> String {
+        (**self).description()
+    }
+}
+
+/// A cutter found on USB or Bluetooth.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FoundCutter {
+    Usb(UsbCutter),
+    Bluetooth(BluetoothCutter),
+}
+
+impl FoundCutter {
+    fn model_name(&self) -> &'static str {
+        match self {
+            FoundCutter::Usb(c) => c.model.name,
+            FoundCutter::Bluetooth(c) => c.model.map_or("Silhouette cutter", |m| m.name),
+        }
+    }
+
+    /// Its model, with "Bluetooth" beside it on Bluetooth: "Cameo 5 Alpha (Bluetooth)".
+    pub fn name(&self) -> String {
+        match self {
+            FoundCutter::Usb(_) => self.model_name().to_owned(),
+            FoundCutter::Bluetooth(_) => format!("{} (Bluetooth)", self.model_name()),
+        }
+    }
+
+    /// With where it is: "Cameo 5 (USB bus 1 device 4)", or "Cameo 5 Alpha (Bluetooth: CAMEO 5
+    /// ALPHA-728461C)", with the name the system's Bluetooth settings show.
+    pub fn label(&self) -> String {
+        match self {
+            FoundCutter::Usb(c) => c.label(),
+            FoundCutter::Bluetooth(c) => format!("{} (Bluetooth: {})", self.model_name(), c.name),
+        }
+    }
+
+    /// What the settings remember it by: its serial number on USB, its address on Bluetooth.
+    pub fn id(&self) -> String {
+        match self {
+            FoundCutter::Usb(c) => format!("usb:{}", c.serial.clone().unwrap_or_else(|| format!("{}-{}", c.bus, c.address))),
+            FoundCutter::Bluetooth(c) => format!("bluetooth:{}", c.address),
+        }
+    }
+
+    pub fn is_bluetooth(&self) -> bool {
+        matches!(self, FoundCutter::Bluetooth(_))
+    }
+
+    /// It can be cut with: it's on USB, or paired over Bluetooth.
+    pub fn ready(&self) -> bool {
+        match self {
+            FoundCutter::Usb(_) => true,
+            FoundCutter::Bluetooth(c) => c.paired,
+        }
+    }
+
+    /// Why it can't be cut with, if it can't.
+    pub fn problem(&self) -> Option<CutterError> {
+        match self {
+            FoundCutter::Bluetooth(c) if !c.paired => Some(CutterError::NotPaired(c.name.clone())),
+            _ => None,
+        }
+    }
+}
+
+/// What a look for cutters found, on USB and over Bluetooth.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Search {
+    /// On USB first, then the paired Bluetooth cutters, then others seen nearby.
+    pub found: Vec<FoundCutter>,
+    /// Bluetooth is there but switched off: its cutters can't be used, so none are listed.
+    pub bluetooth_off: bool,
+    /// Why USB or Bluetooth couldn't be looked at, a sentence each.
+    pub problems: Vec<String>,
+}
+
+impl Search {
+    /// The cutter a job uses: the one chosen before (by [`FoundCutter::id`]) if it's here;
+    /// otherwise one on USB, which is faster than Bluetooth; otherwise a paired Bluetooth one.
+    pub fn pick(&self, chosen: Option<&str>) -> Option<&FoundCutter> {
+        chosen
+            .and_then(|id| self.found.iter().find(|f| f.id() == id))
+            .or_else(|| self.found.iter().find(|f| !f.is_bluetooth()))
+            .or_else(|| self.found.iter().find(|f| f.ready()))
+            .or_else(|| self.found.first())
+    }
+
+    /// Why it's that one, when there's a cutter on both USB and Bluetooth.
+    pub fn why(&self, chosen: Option<&str>) -> Option<&'static str> {
+        let picked = self.pick(chosen)?;
+        let both = self.found.iter().any(|f| f.is_bluetooth() && f.ready()) && self.found.iter().any(|f| !f.is_bluetooth());
+        match (both, picked.is_bluetooth()) {
+            (false, _) => None,
+            (true, false) => Some("It's on Bluetooth too: MagicCraft cuts over USB, which is faster."),
+            (true, true) => Some("It's on USB too, which is faster: choose it to cut over USB."),
+        }
+    }
+
+    /// Why there's nothing to cut with, when there isn't.
+    pub fn nothing(&self) -> CutterError {
+        if self.bluetooth_off { CutterError::BluetoothOff } else { CutterError::NotFound }
+    }
+}
+
+/// Look for cutters on USB and over Bluetooth. Bluetooth is asked only what it knows: it
+/// isn't made to search. Tests never reach a real cutter: no USB, and Bluetooth only as a test
+/// pretends (see [`bluetooth::pretend`]).
+pub fn find_cutters() -> Search {
+    let mut search = Search::default();
+    #[cfg(test)]
+    let usb: Result<Vec<UsbCutter>, CutterError> = Ok(Vec::new());
+    #[cfg(not(test))]
+    let usb = usb::find_cutters();
+    match usb {
+        Ok(found) => search.found.extend(found.into_iter().map(FoundCutter::Usb)),
+        Err(e) => search.problems.push(e.to_string()),
+    }
+    match bluetooth::find(bluetooth::system().as_ref()) {
+        Ok(survey) if survey.adapter && !survey.powered => search.bluetooth_off = true,
+        Ok(survey) => {
+            let mut cutters = survey.cutters;
+            cutters.sort_by_key(|c| (!c.paired, !c.connected));
+            search.found.extend(cutters.into_iter().map(FoundCutter::Bluetooth));
+        }
+        Err(e) => search.problems.push(e.to_string()),
+    }
+    search
+}
+
+/// Open the cutter a job uses (see [`Search::pick`]).
+pub fn open(search: &Search, chosen: Option<&str>) -> Result<Box<dyn Transport>, CutterError> {
+    match search.pick(chosen) {
+        None => Err(search.nothing()),
+        Some(FoundCutter::Usb(c)) => Ok(Box::new(UsbTransport::open(c)?)),
+        Some(FoundCutter::Bluetooth(c)) => Ok(Box::new(BluetoothTransport::open(bluetooth::system(), c)?)),
+    }
 }
 
 impl<T: Transport + ?Sized> Transport for &mut T {

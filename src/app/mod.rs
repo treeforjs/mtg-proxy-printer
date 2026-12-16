@@ -38,7 +38,7 @@ use craft_ui::tokens::{space, type_size};
 use craft_ui::{Palette, PaletteItem, Toast, Toasts, Variant};
 
 use crate::cutpaths::Correction;
-use crate::cutter::{self, CutJob, CutterInfo, DryRunTransport, FoundCutter, Progress, UsbTransport};
+use crate::cutter::{self, CutJob, CutterInfo, DryRunTransport, Progress};
 use crate::layout::{PageLayout, compute_layout};
 use crate::pdf::{Flip, Sides};
 use crate::printing::{self, Printers};
@@ -116,7 +116,7 @@ pub struct App {
     printer_info: Option<(String, Result<printing::PrinterInfo, String>)>,
     /// When to ask about the printer again: a little after printing, for its ink levels.
     printer_info_due: Option<f64>,
-    cutters: Option<Result<Vec<FoundCutter>, String>>,
+    cutters: Option<cutter::Search>,
     cutters_checked_at: f64,
     cutter_info: Option<CutterInfo>,
     dry_run: bool,
@@ -558,7 +558,7 @@ impl App {
         }
         self.cutters_checked_at = now;
         self.jobs.spawn(ctx, "Looking for the cutter", false, |r| {
-            r.send(Msg::Cutters(cutter::find_cutters().map_err(|e| e.to_string())));
+            r.send(Msg::Cutters(cutter::find_cutters()));
             Ok(())
         });
     }
@@ -583,8 +583,12 @@ impl App {
         };
         let cutter = match &self.cutters {
             None => Found::Looking,
-            Some(Err(e)) => Found::Failed(e.clone()),
-            Some(Ok(found)) => found.first().map_or(Found::No, |c| Found::Yes(c.model.name.to_owned())),
+            Some(search) => match search.pick(self.settings.cutter.as_deref()) {
+                Some(c) => c.problem().map_or_else(|| Found::Yes(c.name()), |e| Found::Failed(e.to_string())),
+                None if search.bluetooth_off => Found::Failed(search.nothing().to_string()),
+                None if !search.problems.is_empty() => Found::Failed(search.problems.join(" ")),
+                None => Found::No,
+            },
         };
         let steps = setup::steps(&self.settings, &printer, &cutter, self.cutting());
         (!steps.iter().all(|s| s.done)).then_some(steps)
@@ -1763,6 +1767,7 @@ impl App {
         // A test cut is cut with whichever cutting tool the cutter has in the holder.
         let fit = (kind == CutKind::Test).then(|| self.settings.cut.clone());
         let dry = self.dry_run;
+        let chosen = self.settings.cutter.clone();
         #[cfg(test)]
         let pretend = self.pretend_cutter;
         #[cfg(not(test))]
@@ -1868,7 +1873,7 @@ impl App {
             let result = if dry || pretend {
                 cutter::run_stages_fitting(DryRunTransport::for_stages(&stages), &stages, &cancel, go_on, fit.as_ref(), report)
             } else {
-                let t = UsbTransport::open_first().map_err(|e| e.to_string())?;
+                let t = cutter::open(&cutter::find_cutters(), chosen.as_deref()).map_err(|e| e.to_string())?;
                 cutter::run_stages_fitting(t, &stages, &cancel, go_on, fit.as_ref(), report)
             };
             if let (Some(found), Some(blade), Some(stage)) = (result.map_err(|e| e.to_string())?, &fit, stages.first()) {
@@ -2101,11 +2106,11 @@ impl App {
                     };
                     self.toasts.push(Toast::success(msg));
                 }
-                Msg::Cutters(r) => {
-                    if r.as_ref().is_ok_and(|found| !found.is_empty()) {
+                Msg::Cutters(search) => {
+                    if search.found.iter().any(cutter::FoundCutter::ready) {
                         self.setup_done(now, |s| &mut s.cutter_found);
                     }
-                    self.cutters = Some(r);
+                    self.cutters = Some(search);
                 }
                 Msg::Printers(r) => {
                     self.printers = Some(r);
@@ -2515,10 +2520,11 @@ impl App {
                     let cutter = if self.dry_run {
                         "Dry run, no cutter".to_owned()
                     } else {
-                        match &self.cutters {
-                            Some(Ok(c)) if !c.is_empty() => c.first().map(|c| format!("{} connected", c.model.name)).unwrap_or_default(),
-                            Some(Ok(_)) => "No cutter".to_owned(),
-                            Some(Err(_)) => "USB unavailable".to_owned(),
+                        match self.cutters.as_ref().map(|s| s.pick(self.settings.cutter.as_deref())) {
+                            Some(Some(c)) if !c.ready() => format!("{} not paired", c.name()),
+                            Some(Some(c)) if c.is_bluetooth() => c.name(),
+                            Some(Some(c)) => format!("{} connected", c.name()),
+                            Some(None) => "No cutter".to_owned(),
                             None => String::new(),
                         }
                     };
@@ -2659,8 +2665,8 @@ impl App {
         if !self.palette.open && self.add_dialog.is_none() {
             self.handle_shortcuts(&ctx);
         }
-        // Keep an eye out for the cutter being plugged in while on the Cut step, or while the
-        // setup checklist on Home waits for it.
+        // Keep an eye out for the cutter being plugged in or paired while on the Cut step, or
+        // while the setup checklist on Home waits for it.
         let checklist_waits = self.home && !self.settings.setup.hidden && !self.settings.setup.test_cut;
         if (checklist_waits || (!self.home && self.mode == Mode::Cut)) && now - self.cutters_checked_at > 4.0 {
             self.refresh_cutters(&ctx, now);

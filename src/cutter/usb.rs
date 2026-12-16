@@ -14,14 +14,14 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A cutter seen on the bus.
 #[derive(Clone, Debug, PartialEq)]
-pub struct FoundCutter {
+pub struct UsbCutter {
     pub model: CutterModel,
     pub bus: String,
     pub address: u8,
     pub serial: Option<String>,
 }
 
-impl FoundCutter {
+impl UsbCutter {
     pub fn label(&self) -> String {
         format!("{} (USB bus {} device {})", self.model.name, self.bus, self.address)
     }
@@ -45,11 +45,11 @@ fn transfer_error(e: TransferError, what: &'static str) -> CutterError {
 }
 
 /// Every supported cutter that's plugged in.
-pub fn find_cutters() -> Result<Vec<FoundCutter>, CutterError> {
+pub fn find_cutters() -> Result<Vec<UsbCutter>, CutterError> {
     let devices = nusb::list_devices().wait().map_err(|e| CutterError::Usb(e.to_string()))?;
     Ok(devices
         .filter_map(|d| {
-            Some(FoundCutter {
+            Some(UsbCutter {
                 model: gpgl::model_for_usb(d.vendor_id(), d.product_id())?,
                 bus: d.bus_id().to_owned(),
                 address: d.device_address(),
@@ -60,20 +60,23 @@ pub fn find_cutters() -> Result<Vec<FoundCutter>, CutterError> {
 }
 
 pub struct UsbTransport {
-    found: FoundCutter,
+    found: UsbCutter,
     out_ep: nusb::Endpoint<Bulk, Out>,
     in_ep: nusb::Endpoint<Bulk, In>,
     _interface: nusb::Interface,
 }
 
 impl UsbTransport {
-    /// Open the first supported cutter.
-    pub fn open_first() -> Result<Self, CutterError> {
+    /// Open the cutter found on the bus.
+    pub fn open(cutter: &UsbCutter) -> Result<Self, CutterError> {
         let devices = nusb::list_devices().wait().map_err(|e| CutterError::Usb(e.to_string()))?;
         for info in devices {
             let Some(model) = gpgl::model_for_usb(info.vendor_id(), info.product_id()) else { continue };
+            if (info.bus_id(), info.device_address()) != (cutter.bus.as_str(), cutter.address) {
+                continue;
+            }
             let found =
-                FoundCutter { model, bus: info.bus_id().to_owned(), address: info.device_address(), serial: info.serial_number().map(str::to_owned) };
+                UsbCutter { model, bus: info.bus_id().to_owned(), address: info.device_address(), serial: info.serial_number().map(str::to_owned) };
             let device = info.open().wait().map_err(|e| usb_error(e, "opening the device"))?;
             // The kernel's usblp printer driver often grabs the cutter first.
             let interface = device.detach_and_claim_interface(0).wait().map_err(|e| usb_error(e, "claiming the interface"))?;

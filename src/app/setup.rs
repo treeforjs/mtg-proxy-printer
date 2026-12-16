@@ -25,7 +25,7 @@ pub struct Step {
     pub action: Option<(&'static str, &'static str, bool)>,
 }
 
-/// The checklist, from the settings and what's plugged in now.
+/// The checklist, from the settings and what's connected now.
 pub fn steps(s: &Settings, printer: &Found, cutter: &Found, cutting: bool) -> Vec<Step> {
     let printer_found = matches!(printer, Found::Yes(_));
     let cutter_found = matches!(cutter, Found::Yes(_));
@@ -39,9 +39,12 @@ pub fn steps(s: &Settings, printer: &Found, cutter: &Found, cutting: bool) -> Ve
     let printer_step = Step { title: "Set up the printer", detail, done: printer_found, action };
     let (detail, action) = match cutter {
         Found::Yes(name) => (format!("Found the {name}."), None),
-        _ if s.setup.cutter_found => ("Found before. Plug it in and turn it on to cut.".to_owned(), None),
+        _ if s.setup.cutter_found => ("Found before. Switch it on, and connect it or keep it paired, to cut.".to_owned(), None),
         Found::Looking => ("Looking for the cutter.".to_owned(), None),
-        Found::No => ("Plug in the Cameo with its USB cable and turn it on.".to_owned(), look_again("cut.refresh")),
+        Found::No => (
+            "Switch the Cameo on, and connect it with its USB cable or pair it in your system's Bluetooth settings.".to_owned(),
+            look_again("cut.refresh"),
+        ),
         Found::Failed(e) => (e.clone(), look_again("cut.refresh")),
     };
     let cutter_step = Step { title: "Connect the cutter", detail, done: cutter_found || s.setup.cutter_found, action };
@@ -106,7 +109,7 @@ mod tests {
         assert_eq!(found[2].action, Some(("Test cut", "cut.test", true)));
         assert_eq!(steps(&s, &Found::No, &Found::Yes("Cameo 5".into()), true)[2].action, Some(("Test cut", "cut.test", false)));
 
-        // The cutter stays ticked once it's been found, unplugged or not.
+        // The cutter stays ticked once it's been found, connected now or not.
         s.setup.cutter_found = true;
         s.setup.test_cut = true;
         // A calibration, a nudge or a colour change made before the checklist counts too.

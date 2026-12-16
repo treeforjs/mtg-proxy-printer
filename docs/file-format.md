@@ -84,7 +84,7 @@ change the version in `Kind::current`, describe the change here and in
 | Project 1 | 0.3.0, before it was released | Added `design` (`.mcdesign` files) and `texture`. |
 | Project 2 | 0.3.0 | Added `format_minor`, `cut_material` for a card project, and a design's `symmetry`. The step from 1: a textured-foil project from before there was a choice of foils named only how the foil went on (`laminate`, `stock` or `sticker`), and is given the foil it was (`holo-laminate`, `metallic-stock` or `gold-mirror`). Nothing else changes. |
 | Settings 1 | 0.1.0 on | `format` and `format_minor` written from 0.3.0. Fields are added with defaults, so every version reads every other's. |
-| Settings 1.1 | 0.3.0 | Added `stock`, and each paper's `stock`; the cut settings' `kiss`, and each material's `kiss` and `folds`. |
+| Settings 1.1 | 0.3.0 | Added `stock`, and each paper's `stock`; the cut settings' `kiss`, and each material's `kiss` and `folds`; and `cutter`. |
 | Collection 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0. |
 | Crash copy 1 | 0.2.0 on | `format` and `format_minor` written from 0.3.0; the project inside has its own version. |
 | Cut history 1 | 0.3.0 | The first. |
@@ -356,6 +356,7 @@ defaults where the file doesn't have it, so settings from any version read in an
 | `pause_after_marks` | true/false | false | Wait after the cutter reads a sheet's marks. |
 | `materials` | list of [materials](#materials) | `[]`, *left out when* empty | Your own materials, and your changes to the built-in ones. |
 | `cut_material` | text | none, *left out when* none | The material the blade settings were filled in from, by id. |
+| `cutter` | text | none, *left out when* none | The cutter chosen in the Cut step when more than one was found: `usb:` and its serial number (or its bus and device numbers), or `bluetooth:` and its address. Without it, a cutter on USB is used, then a paired one over Bluetooth. |
 | `stock` | list of [stock](#stock) | `[]`, *left out when* empty | How much you have of each material you keep count of, each with its material's `id`. |
 
 ### Cut settings
