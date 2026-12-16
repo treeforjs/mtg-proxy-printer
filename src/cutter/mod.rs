@@ -693,7 +693,7 @@ mod tests {
     #[test]
     fn a_cutter_with_one_holder_wont_draw_and_cut_in_one_go() {
         let stage = |tool| Stage { job: job(), doing: String::new(), tool };
-        let portrait = || DryRunTransport { model: gpgl::model_for_product(0x113f).unwrap(), ..DryRunTransport::new() };
+        let portrait = || DryRunTransport { model: gpgl::model_for_usb(gpgl::GRAPHTEC_VENDOR_ID, 0x113f).unwrap(), ..DryRunTransport::new() };
         let mut t = portrait();
         let err = run_stages(&mut t, &[stage(tools::ToolKind::Pen), stage(tools::ToolKind::Blade)], &AtomicBool::new(false), |_| {}).unwrap_err();
         assert!(matches!(err, CutterError::OneHolder("Portrait 4")), "{err:?}");

@@ -48,10 +48,9 @@ fn transfer_error(e: TransferError, what: &'static str) -> CutterError {
 pub fn find_cutters() -> Result<Vec<FoundCutter>, CutterError> {
     let devices = nusb::list_devices().wait().map_err(|e| CutterError::Usb(e.to_string()))?;
     Ok(devices
-        .filter(|d| d.vendor_id() == gpgl::GRAPHTEC_VENDOR_ID)
         .filter_map(|d| {
             Some(FoundCutter {
-                model: gpgl::model_for_product(d.product_id())?,
+                model: gpgl::model_for_usb(d.vendor_id(), d.product_id())?,
                 bus: d.bus_id().to_owned(),
                 address: d.device_address(),
                 serial: d.serial_number().map(str::to_owned),
@@ -72,10 +71,7 @@ impl UsbTransport {
     pub fn open_first() -> Result<Self, CutterError> {
         let devices = nusb::list_devices().wait().map_err(|e| CutterError::Usb(e.to_string()))?;
         for info in devices {
-            if info.vendor_id() != gpgl::GRAPHTEC_VENDOR_ID {
-                continue;
-            }
-            let Some(model) = gpgl::model_for_product(info.product_id()) else { continue };
+            let Some(model) = gpgl::model_for_usb(info.vendor_id(), info.product_id()) else { continue };
             let found =
                 FoundCutter { model, bus: info.bus_id().to_owned(), address: info.device_address(), serial: info.serial_number().map(str::to_owned) };
             let device = info.open().wait().map_err(|e| usb_error(e, "opening the device"))?;

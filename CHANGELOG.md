@@ -570,6 +570,9 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
 - **Test kiss cut**, under Kiss cut in the Cut step, tries the kiss cut on a spare
   piece of sticker paper: a 25 mm square from the top-left corner, nothing printed, to
   peel off and check the backing is whole. On the command line, `test-cut --kiss`.
+- The **Cameo 5 Alpha** and **Cameo 5 Alpha Plus** are recognised on USB. They have a USB
+  vendor number of their own, so the udev rule has a line for it: install the rule again
+  to use one on USB. They take a force up to 40.
 
 ### Files
 

@@ -85,9 +85,9 @@ design system. What's planned next, on the way to 1.0, is in [ROADMAP.md](ROADMA
 
 ## Hardware
 
-**Cutters.** The Silhouette Cameo 5 is the target. The Cameo 5 Plus, Cameo 4 /
-4 Plus / 4 Pro, Cameo Pro MK II and Portrait 3 / 4 use the same protocol and are
-recognised too.
+**Cutters.** The Silhouette Cameo 5 is the target. The Cameo 5 Plus, Cameo 5 Alpha /
+Alpha Plus, Cameo 4 / 4 Plus / 4 Pro, Cameo Pro MK II and Portrait 3 / 4 use the same
+protocol and are recognised too.
 
 > **Status.** The cutter protocol is tested against a simulated cutter. It hasn't
 > been run on a real machine yet. Use **Dry run** (Cut view) to try the whole flow

@@ -24,7 +24,12 @@ pub const CMD_TOOLS: [u8; 2] = [ESC, 0x15];
 pub const REG_FOUND: &[u8] = b"    0";
 
 pub const UNITS_PER_MM: f64 = 20.0;
+/// The USB vendor of every Silhouette cutter but the Cameo 5 Alpha's.
 pub const GRAPHTEC_VENDOR_ID: u16 = 0x0b4d;
+/// The USB vendor of the Cameo 5 Alpha and Alpha Plus.
+pub const ALPHA_VENDOR_ID: u16 = 0x3844;
+/// Every USB vendor a supported cutter has: the udev rule in packaging/ lists the same.
+pub const USB_VENDOR_IDS: [u16; 2] = [GRAPHTEC_VENDOR_ID, ALPHA_VENDOR_ID];
 /// How far before the expected mark position the sensor starts searching.
 pub const REG_SEARCH_MARGIN_MM: f64 = 10.0;
 /// The longest material cut without a mat. inkscape-silhouette gives the Cameo 4 and 5 a
@@ -35,32 +40,96 @@ pub const MAX_ROLL_MM: f64 = 3000.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CutterModel {
     pub name: &'static str,
+    pub vendor_id: u16,
     pub product_id: u16,
     /// Widest media without a mat, in tenths of a millimetre.
     pub width_tenth_mm: u32,
     pub two_tool_holders: bool,
     pub max_force: u32,
     pub max_speed: u32,
+    /// What it's called over Bluetooth where that isn't its name, as it names itself there
+    /// and in its answer to the version query.
+    pub bluetooth_name: Option<&'static str>,
 }
 
 const fn model(name: &'static str, product_id: u16, width_tenth_mm: u32, two_tool_holders: bool) -> CutterModel {
-    CutterModel { name, product_id, width_tenth_mm, two_tool_holders, max_force: 33, max_speed: 30 }
+    CutterModel {
+        name,
+        vendor_id: GRAPHTEC_VENDOR_ID,
+        product_id,
+        width_tenth_mm,
+        two_tool_holders,
+        max_force: 33,
+        max_speed: 30,
+        bluetooth_name: None,
+    }
+}
+
+/// The Cameo 5 Alpha and Alpha Plus: a USB vendor of their own, and a force up to 40
+/// (inkscape-silhouette's `silhouette/Graphtec.py`, `DEVICE`, `max_pressure`).
+const fn alpha(name: &'static str, product_id: u16, width_tenth_mm: u32) -> CutterModel {
+    CutterModel { vendor_id: ALPHA_VENDOR_ID, max_force: 40, ..model(name, product_id, width_tenth_mm, true) }
 }
 
 /// Cutters that speak the Cameo 4 command set.
-pub const MODELS: [CutterModel; 8] = [
+pub const MODELS: [CutterModel; 10] = [
     model("Cameo 5", 0x1140, 3302, true),
     model("Cameo 5 Plus", 0x1141, 3720, true),
+    alpha("Cameo 5 Alpha", 0x0001, 3302),
+    alpha("Cameo 5 Alpha Plus", 0x0002, 3720),
     model("Cameo 4", 0x1137, 3048, true),
     model("Cameo 4 Plus", 0x1138, 3720, true),
     model("Cameo 4 Pro", 0x1139, 6000, true),
-    model("Cameo Pro MK II", 0x1146, 6090, true),
+    CutterModel { bluetooth_name: Some("Cameo Pro Mark2"), ..model("Cameo Pro MK II", 0x1146, 6090, true) },
     model("Portrait 3", 0x113a, 2030, false),
     model("Portrait 4", 0x113f, 2160, false),
 ];
 
-pub fn model_for_product(product_id: u16) -> Option<CutterModel> {
-    MODELS.iter().copied().find(|m| m.product_id == product_id)
+/// The model with these USB vendor and product numbers.
+pub fn model_for_usb(vendor_id: u16, product_id: u16) -> Option<CutterModel> {
+    MODELS.iter().copied().find(|m| m.vendor_id == vendor_id && m.product_id == product_id)
+}
+
+/// The model a cutter names over Bluetooth: in the name it shows there, "CAMEO 5
+/// ALPHA-728461C", or in its answer to the version query, "CAMEO 5 ALPHA V1.02". Words
+/// are matched whole, letters and numbers apart ("Portrait4" is "Portrait 4"), with any
+/// case, and the model that names the most of them wins: the Cameo 5 Alpha Plus over the
+/// Cameo 5 Alpha, and that over the Cameo 5.
+pub fn model_for_bluetooth(name: &str) -> Option<CutterModel> {
+    let words = name_words(name);
+    MODELS
+        .iter()
+        .filter_map(|m| {
+            let model = name_words(m.bluetooth_name.unwrap_or(m.name));
+            let named = !model.is_empty() && words.windows(model.len()).any(|w| w == model.as_slice());
+            named.then_some((model.len(), m))
+        })
+        .max_by_key(|(len, _)| *len)
+        .map(|(_, m)| *m)
+}
+
+/// Whether a Bluetooth device's name looks like a Silhouette cutter's, model known or not.
+pub fn looks_like_cutter(name: &str) -> bool {
+    name_words(name).iter().any(|w| w == "CAMEO" || w == "PORTRAIT")
+}
+
+/// A name in upper case, split into runs of letters and runs of digits.
+fn name_words(name: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut last: Option<bool> = None;
+    for c in name.chars() {
+        let digit = c.is_ascii_digit();
+        if !c.is_ascii_alphanumeric() {
+            last = None;
+            continue;
+        }
+        match words.last_mut() {
+            Some(w) if last == Some(digit) => w.push(c.to_ascii_uppercase()),
+            _ => words.push(c.to_ascii_uppercase().to_string()),
+        }
+        last = Some(digit);
+    }
+    words
 }
 
 /// Name of a tool code returned by the tool query.
@@ -380,8 +449,43 @@ mod tests {
         let c = tool_commands(&CAMEO5, &s);
         assert!(c.contains(&"FX33,2".to_owned()) && c.contains(&"!1,2".to_owned()));
         assert!(!c.iter().any(|x| x.starts_with("TF")), "AutoBlade depth is only for holder 1");
-        let portrait = model_for_product(0x113f).unwrap();
+        let portrait = model_for_usb(GRAPHTEC_VENDOR_ID, 0x113f).unwrap();
         assert!(!tool_commands(&portrait, &s).iter().any(|x| x.starts_with('J')));
+    }
+
+    #[test]
+    fn models_are_known_by_their_usb_numbers() {
+        assert_eq!(model_for_usb(0x0b4d, 0x1140).unwrap().name, "Cameo 5");
+        let alpha = model_for_usb(0x3844, 0x0001).unwrap();
+        assert_eq!((alpha.name, alpha.width_tenth_mm, alpha.two_tool_holders, alpha.max_force), ("Cameo 5 Alpha", 3302, true, 40));
+        let plus = model_for_usb(0x3844, 0x0002).unwrap();
+        assert_eq!((plus.name, plus.width_tenth_mm, plus.two_tool_holders, plus.max_force), ("Cameo 5 Alpha Plus", 3720, true, 40));
+        // The product number alone isn't enough: it's the vendor's own.
+        assert_eq!(model_for_usb(0x0b4d, 0x0001), None);
+        assert_eq!(model_for_usb(0x3844, 0x1140), None);
+        assert!(MODELS.iter().all(|m| USB_VENDOR_IDS.contains(&m.vendor_id)));
+        // The Alpha's force goes up to 40.
+        let s = CutSettings { force: 99, ..Default::default() };
+        assert!(tool_commands(&alpha, &s).contains(&"FX40,1".to_owned()));
+    }
+
+    #[test]
+    fn models_are_known_by_their_bluetooth_names_and_version_answers() {
+        let name = |n: &str| model_for_bluetooth(n).map(|m| m.name);
+        assert_eq!(name("CAMEO 5 ALPHA-728461C"), Some("Cameo 5 Alpha"));
+        assert_eq!(name("CAMEO 5 ALPHA V1.02    "), Some("Cameo 5 Alpha"));
+        assert_eq!(name("CAMEO 5 ALPHA PLUS V1.02"), Some("Cameo 5 Alpha Plus"));
+        assert_eq!(name("cameo 5 plus-0042"), Some("Cameo 5 Plus"));
+        assert_eq!(name("CAMEO 5-123456"), Some("Cameo 5"));
+        assert_eq!(name("CAMEO 4 PRO V1.10"), Some("Cameo 4 Pro"));
+        assert_eq!(name("CAMEO PRO MARK2"), Some("Cameo Pro MK II"));
+        assert_eq!(name("Portrait4"), Some("Portrait 4"));
+        assert_eq!(name("Portrait 3 V1.05"), Some("Portrait 3"));
+        // A number run into the model's is another model's.
+        assert_eq!(name("CAMEO 52"), None);
+        assert_eq!(name("CAMEO 3 V1.60"), None);
+        assert_eq!(name("Pixel Buds"), None);
+        assert!(looks_like_cutter("CAMEO 3 V1.60") && looks_like_cutter("Portrait2-1234") && !looks_like_cutter("Cameos"));
     }
 
     #[test]

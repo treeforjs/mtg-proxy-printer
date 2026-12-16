@@ -46,7 +46,9 @@ refresh() {
 
 reload_udev() {
   sudo udevadm control --reload
-  sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=0b4d || true
+  for vendor in 0b4d 3844; do
+    sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=$vendor || true
+  done
 }
 
 if [ "$uninstall" = 1 ]; then

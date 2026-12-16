@@ -3,5 +3,7 @@
 set -e
 if [ "$1" = configure ] && command -v udevadm >/dev/null 2>&1; then
   udevadm control --reload-rules || true
-  udevadm trigger --subsystem-match=usb --attr-match=idVendor=0b4d || true
+  for vendor in 0b4d 3844; do
+    udevadm trigger --subsystem-match=usb --attr-match=idVendor=$vendor || true
+  done
 fi

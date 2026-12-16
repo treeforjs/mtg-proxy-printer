@@ -855,6 +855,10 @@ own: in each design's Cut step, choose *Cut › Material* before cutting (**Card
 
 Found the marks after ______ s. Tries needed: ______
 
+- [ ] *Cameo 5 Alpha:* inkscape-silhouette marks the Alpha as reading four registration
+      marks (`quadregmarks`), where the app prints and asks for three. Does the Alpha find
+      the app's three marks? Yes / No: ______
+
 **If not:** *"The cutter couldn't find the registration marks"*:
 
 - Check the sheet sits square in the corner, and that nothing shiny or a strong light is
@@ -863,6 +867,8 @@ Found the marks after ______ s. Tries needed: ______
   *Print › Registration marks*, print again, and note what worked.
 - What the cutter is told about the marks, and where it searches (10 mm round them), is
   `registration_commands` in `src/cutter/gpgl.rs`; how they're drawn is in `src/pdf.rs`.
+- On the Cameo 5 Alpha, if it never finds them however they're printed: it may want four
+  marks, which the app doesn't do yet (gap 3 below).
 
 ### 3.2 Calibration
 
@@ -1255,12 +1261,13 @@ cleanly.
 | Blade offset and overcut (1.3) | `CutSettings::default` in `src/cutter/gpgl.rs` |
 | Registration marks, printer margin and bleed (2.4, 3.1, 3.3) | `LayoutSettings::default` in `src/layout.rs` |
 | The Cameo 5's USB number, if it isn't 1140 (1.1) | `MODELS` in `src/cutter/gpgl.rs` |
+| Whether the Cameo 5 Alpha reads three marks (3.1) | Gap 3 below |
 | Anything that went wrong, and what fixed it | The README's Troubleshooting |
 
 ## Gaps found while writing this
 
-Things the runs may need that the app doesn't do yet. Both need measurements from the
-real cutter before they can be done.
+Things the runs may need that the app doesn't do yet. Each needs measurements from the
+real cutter before it can be done.
 
 1. **No correction for cuts measured from the mat's corner.** The calibration applies
    only to cuts lined up by registration marks. If the test cut doesn't land 10 mm in,
@@ -1268,3 +1275,7 @@ real cutter before they can be done.
    under a sticker.
 2. **No correction between the tool holders.** If the pen or stylus in holder 2 lands off
    from the blade in holder 1, nothing in the app moves one to match the other.
+3. **No four-mark registration for the Cameo 5 Alpha.** inkscape-silhouette reads four
+   marks on the Alpha and Alpha Plus. Telling the cutter about a fourth mark takes commands
+   the app doesn't send yet, so it waits on 3.1: if the Alpha reads the three marks, nothing
+   is needed.

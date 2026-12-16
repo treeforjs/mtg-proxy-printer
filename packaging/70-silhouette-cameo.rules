@@ -2,3 +2,5 @@
 # seat open the USB device without sudo. Install to /etc/udev/rules.d/ and run
 #   sudo udevadm control --reload && sudo udevadm trigger
 SUBSYSTEM=="usb", ATTR{idVendor}=="0b4d", MODE="0660", TAG+="uaccess"
+# The Cameo 5 Alpha and Alpha Plus have a USB vendor number of their own.
+SUBSYSTEM=="usb", ATTR{idVendor}=="3844", MODE="0660", TAG+="uaccess"
