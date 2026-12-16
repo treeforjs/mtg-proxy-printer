@@ -8,6 +8,7 @@ mod commands;
 mod design;
 mod dialogs;
 mod doc;
+mod figures;
 mod grooves;
 mod history;
 mod inspector;

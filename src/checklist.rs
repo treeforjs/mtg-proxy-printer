@@ -6,7 +6,8 @@
 //! which GitHub doesn't show, each on a line of its own:
 //!
 //! - `<!-- step: ID -->` under a heading gives the step the id its results are kept by.
-//! - `<!-- figure: NAME ARGS -->` puts a figure there.
+//! - `<!-- figure: NAME ARGS -->` puts a figure there, one the app draws
+//!   (`src/app/figures.rs`).
 //! - `<!-- do: COMMAND -->` a button that does what the step says, with one of the app's
 //!   commands.
 //! - `<!-- run: magiccraft ARGS -->` a button that runs the command line (the app's own, or
@@ -1269,9 +1270,8 @@ Notes: ____________
         assert_eq!(r.step("test-cut").unwrap().value(NOTES).len(), MAX_VALUE);
     }
 
-    /// The checklist the app is built with reads without a problem, every step has an id of
-    /// its own, and every step with something to do in Before you start, Phase 1 and Phase 2
-    /// has a figure.
+    /// The checklist the app is built with reads without a problem, and every step has an id
+    /// of its own.
     #[test]
     fn the_built_in_checklist_reads() {
         let list = Checklist::built_in();

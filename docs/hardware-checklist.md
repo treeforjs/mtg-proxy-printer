@@ -22,6 +22,9 @@ Or print it, and fill it in by hand as you go.
 - *Cut › Material* is what you're cutting, chosen in the Cut step. In a design, the
   **Material** row under **Mat** is something else: the size of the sheet on the mat.
 - *(optional)* marks a step for a tool or material you may not have. Skip it and say so.
+- The figures in the app are schematic. Where they show the machines themselves, they
+  follow Silhouette's and Epson's own manuals; where those don't say, they stay plain,
+  and the words under them say so.
 - The steps are in an order that uses little material and few tool changes: the
   AutoBlade stays in tool holder 1 throughout, and holder 2 changes as few times as it
   can. A test cut needs only a quarter of a Letter sheet (about 108 × 140 mm) in the

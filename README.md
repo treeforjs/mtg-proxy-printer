@@ -75,8 +75,9 @@ out with rounded corners. No Silhouette Studio, no Windows.
   printer's shift and any stretch from the paper feed, so cuts land on the card edges
   across the whole sheet.
 - **Set up the cutter and printer** a step at a time: the hardware checklist in the
-  app, with buttons that do each step, what the app sees of the cutter and printer,
-  and boxes for what to write down, kept as you go and exported filled in.
+  app, with figures of what to do, buttons that do each step, what the app sees of the
+  cutter and printer, and boxes for what to write down, kept as you go and exported
+  filled in.
 - **Design your own** shapes to cut, not only cards: for paper crafts, vinyl, iron-on
   and stickers. Squares, circles, stars, hearts, polygons and lines on a canvas the
   size of the mat, with rulers, snapping, align and distribute, groups and layers.
@@ -282,15 +283,17 @@ brings it back.
 [hardware checklist](docs/hardware-checklist.md) with you a step at a time: from
 **Getting set up** on Home, the Help window, or the command palette. Choose a step from
 the list down the side, or go through them with **Next**. Each step says what to do,
-with buttons that do it in the app: make or open the test project and the trial design
-in `~/hardware-runs`, turn **Dry run** on and off, open the section of the panel it
-names, make a test cut, or run `magiccraft devices` and show what it says. It shows what
-the app sees now (the cutter, the material, the printer, its paper and ink), and what
-passing looks like: choose **Passed**, **Failed** or **Skipped**. Tick what you've done
-and write what it asks for in its boxes and tables; *If it doesn't pass* opens to say
-where to look. Commands that need your password are there to copy into a terminal, as
-the app doesn't run them. What you tick and write is kept as you go, and **Export…**
-saves the checklist filled in, as Markdown in the checklist's own shape or as JSON.
+with figures of it (which tool goes in which holder, how the mat goes in, where the
+paper goes in the printer, what to measure), and buttons that do it in the app: make or
+open the test project and the trial design in `~/hardware-runs`, turn **Dry run** on
+and off, open the section of the panel it names, make a test cut, or run
+`magiccraft devices` and show what it says. It shows what the app sees now (the cutter,
+the material, the printer, its paper and ink), and what passing looks like: choose
+**Passed**, **Failed** or **Skipped**. Tick what you've done and write what it asks for
+in its boxes and tables; *If it doesn't pass* opens to say where to look. Commands that
+need your password are there to copy into a terminal, as the app doesn't run them. What
+you tick and write is kept as you go, and **Export…** saves the checklist filled in, as
+Markdown in the checklist's own shape or as JSON.
 
 ### 1. Cards
 

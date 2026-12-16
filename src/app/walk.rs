@@ -1,8 +1,9 @@
 //! Set up the cutter and printer: the hardware checklist (`docs/hardware-checklist.md`) a
-//! step at a time, in place of Home or the project. Each step says what to do, with buttons
-//! that do it with the app's own commands, what the app sees now (the cutter, the material,
-//! the printer), what passing looks like, and boxes for what to write down. What's ticked and
-//! written is kept as you go, and goes out as the checklist filled in.
+//! step at a time, in place of Home or the project. Each step says what to do, with figures
+//! of it (`figures.rs`) and buttons that do it with the app's own commands, what the app sees
+//! now (the cutter, the material, the printer), what passing looks like, and boxes for what
+//! to write down. What's ticked and written is kept as you go, and goes out as the checklist
+//! filled in.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -838,10 +839,14 @@ impl App {
     }
 
     fn walk_marker(&mut self, ui: &mut Ui, marker: &Marker, t: &Tokens) {
-        if let Marker::Live(what) = marker {
-            for w in what.iter().filter(|w| LIVE.contains(&w.as_str())) {
-                self.walk_live(ui, w, t);
+        match marker {
+            Marker::Live(what) => {
+                for w in what.iter().filter(|w| LIVE.contains(&w.as_str())) {
+                    self.walk_live(ui, w, t);
+                }
             }
+            Marker::Figure { name, args } => super::figures::show(ui, name, args, t),
+            Marker::Step(_) | Marker::Do(_) | Marker::Run(_) => {}
         }
     }
 
