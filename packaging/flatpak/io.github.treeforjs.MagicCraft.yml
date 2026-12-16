@@ -17,6 +17,11 @@ finish-args:
   - --filesystem=home
   # lp, lpstat and scanimage aren't in the sandbox: they run on the system through flatpak-spawn.
   - --talk-name=org.freedesktop.Flatpak
+  # A cutter over Bluetooth: the system's Bluetooth service (BlueZ) says which cutters are
+  # paired and whether Bluetooth is on, and lets go of the cutter while a cut runs; the cut
+  # goes over a Bluetooth socket of the app's own.
+  - --system-talk-name=org.bluez
+  - --allow=bluetooth
 modules:
   - name: magiccraft
     buildsystem: simple

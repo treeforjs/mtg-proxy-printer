@@ -20,6 +20,7 @@ pkgbase = magiccraft-bin
 	optdepends = sane: scanning, to measure the colour of the paper
 	optdepends = sane-airscan: network scanners
 	optdepends = ghostscript: importing EPS files, and PDF text that is not outlined
+	optdepends = bluez: cutting over Bluetooth
 	provides = magiccraft=0.2.0
 	conflicts = magiccraft
 	options = !strip

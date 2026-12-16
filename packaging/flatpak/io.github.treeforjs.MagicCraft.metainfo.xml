@@ -12,7 +12,7 @@
     <p>
       Paste a deck list or a deck link and MagicCraft finds the card images on Scryfall,
       lays them out on sheets with registration marks, prints them at exactly 100% through
-      CUPS, and cuts them out on a Silhouette Cameo over USB.
+      CUPS, and cuts them out on a Silhouette Cameo over USB or Bluetooth.
     </p>
     <ul>
       <li>Deck lists, CSV card lists, and links from the popular deck and cube sites</li>
@@ -21,8 +21,9 @@
       <li>Playtest cards from a name, mana cost, type and rules text</li>
     </ul>
     <p>
-      Proxies are for casual and playtest games. The cutter needs the udev rule from the
-      project's packaging folder to be usable without root.
+      Proxies are for casual and playtest games. On USB, the cutter needs the udev rule
+      from the project's packaging folder to be usable without root; over Bluetooth, pair
+      it in the system's Bluetooth settings.
     </p>
   </description>
   <launchable type="desktop-id">io.github.treeforjs.MagicCraft.desktop</launchable>

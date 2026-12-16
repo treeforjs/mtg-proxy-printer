@@ -19,7 +19,8 @@ optdepends=('cups: printing'
             'xdg-desktop-portal: file dialogs'
             'sane: scanning, to measure the colour of the paper'
             'sane-airscan: network scanners'
-            'ghostscript: importing EPS files, and PDF text that is not outlined')
+            'ghostscript: importing EPS files, and PDF text that is not outlined'
+            'bluez: cutting over Bluetooth')
 provides=("$_pkgname=$pkgver")
 conflicts=("$_pkgname")
 options=('!strip' '!debug')

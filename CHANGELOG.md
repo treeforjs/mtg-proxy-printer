@@ -583,6 +583,8 @@ the [releases page](https://github.com/treeforjs/mtg-proxy-printer/releases).
   and the Cut step says so. With more than one cutter, **Cut with** under Cut › Cutter
   chooses the one to use, and it's remembered. When Bluetooth is off, the cutter isn't
   paired or can't be reached, or the connection drops part way, the app says which.
+  The Flatpak is allowed Bluetooth for it, and the Arch and Debian packages suggest
+  `bluez`.
 - Nothing says to plug the cutter in by USB any more where Bluetooth would do: the
   setup checklist, the Cut step and the errors say to connect it either way.
 

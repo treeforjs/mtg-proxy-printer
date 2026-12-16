@@ -38,15 +38,16 @@ Print it, and fill it in by hand as you go.
 MagicCraft is installed in `~/.local` with `install.sh --no-udev`. These need your
 password, so do them at the desk.
 
-- [ ] **The cutter's udev rule**, so the app can use the cutter without root. From this
-      repository (a release tarball has the same `70-silhouette-cameo.rules` at its top):
+- [ ] **The cutter's udev rule**, so the app can use the cutter on USB without root. Skip
+      it if the cutter connects over Bluetooth only. From this repository (a release
+      tarball has the same `70-silhouette-cameo.rules` at its top):
 
       ```sh
       sudo cp packaging/70-silhouette-cameo.rules /etc/udev/rules.d/
       sudo udevadm control --reload && sudo udevadm trigger
       ```
 
-      Then unplug the cutter and plug it back in.
+      Then, if the cutter is plugged in, unplug it and plug it back in.
 - [ ] **CUPS**, to print: `sudo pacman -S cups`, and start it with
       `sudo systemctl enable --now cups.service`. The printer is added in 2.1.
 - [ ] **SANE and Epson Scan 2**, to scan: `sudo pacman -S sane`, and Epson's Linux
@@ -173,19 +174,67 @@ in.
 
 ### 1.1 Connect the cutter
 
-- [ ] Switch the Cameo on and connect it by USB (not only Bluetooth).
-- [ ] `lsusb | grep -i 0b4d` shows the cutter as `0b4d:____`. The app knows the Cameo 5
-      as `0b4d:1140`.
-- [ ] `magiccraft devices` lists it under *Cutters:* as *Cameo 5 (USB bus … device …)*.
+Over Bluetooth or USB: go through the one you'll cut with. A Cameo 5 Alpha with no USB
+cable connects over Bluetooth.
+
+**Over Bluetooth**
+
+- [ ] Switch the Cameo on, and pair it in the system's Bluetooth settings if it isn't
+      already: MagicCraft doesn't pair it. `bluetoothctl info` for it says *Paired: yes*.
+      The system may show it connected with none of its services: that's expected.
+- [ ] `magiccraft devices` lists it under *Cutters:* as *Cameo 5 Alpha (Bluetooth: CAMEO 5
+      ALPHA-…)*, with the name the Bluetooth settings show.
 - [ ] Open the app. Home's **Getting set up** ticks *Connect the cutter* ("Found the
-      Cameo 5."), and the status bar says *Cameo 5 connected*.
+      Cameo 5 Alpha (Bluetooth)."), the status bar says *Cameo 5 Alpha (Bluetooth)*, and
+      *Cut › Cutter* says *Paired. It connects when a cut starts, so switch it on first.*
+- [ ] The test cut in 1.3 connects to it: the command line says *Connected to Cameo 5
+      Alpha (Bluetooth: CAMEO 5 ALPHA-…), firmware …*. Write down the firmware.
+- [ ] While a cut runs, the Bluetooth settings show the cutter disconnected; afterwards,
+      as it was before (connected again if it was).
+- [ ] Time a long job from *Cutting 0%* to *Done*, and note whether the cutter stops and
+      waits between pieces while the next one comes over Bluetooth. Sheet 1 in 3.3 is a
+      good one; a test cut is too short to tell.
+
+Firmware: __________  Sheet 1 over Bluetooth: ____ min  Stops between pieces: Yes / No
 
 **If not:**
 
-- *"No cutter found."* and `lsusb` shows another number after `0b4d:`: the app doesn't
-  know that model number. It goes in `MODELS` in `src/cutter/gpgl.rs`.
-- *"No permission to use the cutter."*: the udev rule isn't in, or the cutter wasn't
-  plugged in again after it.
+- *"Bluetooth is off."*: turn it on in the system's Bluetooth settings.
+- *"The cutter … isn't paired with this computer."*: pair it, then **Look again** under
+  *Cut › Cutter*.
+- *"Couldn't reach the cutter … over Bluetooth."*: it's off, asleep, too far, or a phone
+  or tablet has it (Silhouette's own app). Note which.
+- *"The cutter … no longer accepts this computer's pairing."*: remove it in the
+  Bluetooth settings and pair it again.
+- *"MagicCraft doesn't know this cutter: …"*: the message has its Bluetooth name and
+  its answer to the version query. They go in `MODELS` (`bluetooth_name`) in
+  `src/cutter/gpgl.rs`.
+- *"The Bluetooth connection to the cutter … dropped."* during a cut: note how far it
+  got and how far away the cutter was.
+- Not listed at all: the app takes a paired device for a cutter when it has the
+  cutter's Bluetooth service or *CAMEO* or *PORTRAIT* in its name (`is_cutter` in
+  `src/cutter/bluetooth/mod.rs`). Note the name the settings show.
+- *(optional)* To see why the system lists none of the cutter's services, run
+  `sudo btmon` while it connects from the Bluetooth settings, and keep the output. The
+  app doesn't need them, as it talks to the cutter itself.
+
+**Over USB**
+
+- [ ] Switch the Cameo on and plug it in by USB, with the udev rule installed.
+- [ ] `lsusb | grep -iE '0b4d|3844'` shows the cutter. The app knows the Cameo 5 as
+      `0b4d:1140`, the Cameo 5 Alpha as `3844:0001` and the Alpha Plus as `3844:0002`.
+- [ ] `magiccraft devices` lists it under *Cutters:* as *Cameo 5 (USB bus … device …)*.
+- [ ] Open the app. Home's **Getting set up** ticks *Connect the cutter* ("Found the
+      Cameo 5."), and the status bar says *Cameo 5 connected*.
+- [ ] With the cutter on both USB and Bluetooth, *Cut › Cutter* says it cuts over USB,
+      which is faster, and **Cut with** lists both.
+
+**If not:**
+
+- *"No cutter found."* and `lsusb` shows another number: the app doesn't know that
+  model number. It goes in `MODELS` in `src/cutter/gpgl.rs`.
+- *"No permission to use the cutter on USB."*: the udev rule isn't in, or the cutter
+  wasn't plugged in again after it.
 - *"The cutter is in use by another program."*: a CUPS queue made for it by itself, or
   another program. Delete the queue in the printer settings. The app takes the cutter
   from the kernel's printer driver itself (`src/cutter/usb.rs`).
@@ -1260,7 +1309,9 @@ cleanly.
 | Pen, stylus, Heat Pen, Kraft, rotary, punch (1.13–1.17) | `Tools::default` in `src/cutter/tools.rs` |
 | Blade offset and overcut (1.3) | `CutSettings::default` in `src/cutter/gpgl.rs` |
 | Registration marks, printer margin and bleed (2.4, 3.1, 3.3) | `LayoutSettings::default` in `src/layout.rs` |
-| The Cameo 5's USB number, if it isn't 1140 (1.1) | `MODELS` in `src/cutter/gpgl.rs` |
+| The Cameo 5's USB number, if it isn't 1140, or the Alpha's, if it isn't 3844:0001 (1.1) | `MODELS` in `src/cutter/gpgl.rs` |
+| A Bluetooth name or version answer the app doesn't know (1.1) | `bluetooth_name` in `MODELS`, `src/cutter/gpgl.rs` |
+| How long a sheet takes over Bluetooth (1.1) | The README's Hardware section |
 | Whether the Cameo 5 Alpha reads three marks (3.1) | Gap 3 below |
 | Anything that went wrong, and what fixed it | The README's Troubleshooting |
 

@@ -17,7 +17,8 @@ optdepends=('cups: printing'
             'xdg-desktop-portal: file dialogs'
             'sane: scanning, to measure the colour of the paper'
             'sane-airscan: network scanners'
-            'ghostscript: importing EPS files, and PDF text that is not outlined')
+            'ghostscript: importing EPS files, and PDF text that is not outlined'
+            'bluez: cutting over Bluetooth')
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('171dfde401edb930a56273eeaaadc9ab5faf8762b4452a02d635ec35e74d2203')

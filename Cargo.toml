@@ -77,7 +77,7 @@ them on an inkjet at 100%, and cut them out on a Silhouette Cameo or Portrait wi
 registration marks. Measures the paper's colour with a scanner."""
 depends = "$auto, libgl1, libegl1, libxkbcommon0"
 recommends = "cups-client, xdg-desktop-portal"
-suggests = "sane-utils, ghostscript"
+suggests = "sane-utils, ghostscript, bluez"
 maintainer-scripts = "packaging/debian/"
 assets = [
     ["target/release/magiccraft", "usr/bin/", "755"],
