@@ -434,6 +434,26 @@ fn rich(text: &str, ctx: &egui::Context, size: f32, colour: Color32, t: &Tokens)
     job
 }
 
+/// The spans in runs to lay out together, each wide blank a run of its own. "Notes:" before
+/// the notes box goes, as the box has a heading of its own.
+fn span_groups(spans: &[Span]) -> Vec<&[Span]> {
+    let mut groups = Vec::new();
+    let mut start = 0;
+    for (k, s) in spans.iter().enumerate() {
+        if let Span::Blank(b) = s
+            && wide(b)
+        {
+            let before = spans.get(start..k).unwrap_or(&[]);
+            let heading = matches!(before, [Span::Text(x)] if b.key == NOTES && x.trim() == "Notes:");
+            groups.push(if heading { &[] } else { before });
+            groups.push(spans.get(k..=k).unwrap_or(&[]));
+            start = k + 1;
+        }
+    }
+    groups.push(spans.get(start..).unwrap_or(&[]));
+    groups
+}
+
 /// A blank that gets a box of its own across the width: notes, and long blanks.
 fn wide(b: &checklist::Blank) -> bool {
     b.key == NOTES || b.at.len() >= 30
@@ -880,22 +900,7 @@ impl App {
     /// notes) a box across the width under the words before it.
     fn walk_spans(&mut self, ui: &mut Ui, step: &'static Step, spans: &'static [Span], t: &Tokens) {
         let mut marks = Marks::default();
-        let mut start = 0;
-        let groups: Vec<&[Span]> = {
-            let mut g = Vec::new();
-            for (k, s) in spans.iter().enumerate() {
-                if let Span::Blank(b) = s
-                    && wide(b)
-                {
-                    g.push(spans.get(start..k).unwrap_or(&[]));
-                    g.push(spans.get(k..=k).unwrap_or(&[]));
-                    start = k + 1;
-                }
-            }
-            g.push(spans.get(start..).unwrap_or(&[]));
-            g
-        };
-        for group in groups {
+        for group in span_groups(spans) {
             match group {
                 [] => {}
                 [Span::Blank(b)] if wide(b) => self.walk_wide_blank(ui, step, b, t),
@@ -1748,6 +1753,22 @@ mod tests {
     }
 
     /// Every step draws, in each appearance, in a big window and a small one.
+    #[test]
+    fn notes_have_one_heading() {
+        let step = Checklist::built_in().step("connect").unwrap();
+        let notes = step
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                Block::Para(p) if p.spans.iter().any(|s| matches!(s, Span::Blank(b) if b.key == NOTES)) => Some(&p.spans),
+                _ => None,
+            })
+            .unwrap();
+        let groups = span_groups(notes);
+        assert!(groups.iter().all(|g| !g.iter().any(|s| matches!(s, Span::Text(x) if x.contains("Notes")))), "{groups:?}");
+        assert!(groups.iter().any(|g| matches!(g, [Span::Blank(b)] if b.key == NOTES)));
+    }
+
     #[test]
     fn every_step_draws() {
         for (appearance, sizes) in [
