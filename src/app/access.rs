@@ -162,6 +162,12 @@ pub(super) mod tests {
             app.log.open = false;
             app.offline = None;
         }
+        // The walkthrough, at steps with tables, code, buttons and what the app sees.
+        for step in ["about", "install", "connect", "test-cut", "card-stock", "printer", "backs"] {
+            app.walk.go_to(step, 0.0);
+            check(&mut app, &format!("the walkthrough at {step}"), &["help.walkthrough"]);
+        }
+        app.close_walk();
         check(&mut app, "a design", &["file.new_design", "design.add_square", "design.add_text"]);
         check(&mut app, "making one for each line", &["design.from_list"]);
         check(&mut app, "a design's layers", &["edit.select_all"]);

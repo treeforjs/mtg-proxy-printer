@@ -203,6 +203,11 @@ impl App {
                         if craft_ui::with_tip(keys, &tip).clicked() {
                             self.pending.push("help.shortcuts".into());
                         }
+                        let walk = craft_ui::button_with_icon(right, Some("list"), "Set up the cutter and printer", Variant::Ghost);
+                        let tip = craft_ui::Tip::new("The hardware checklist a step at a time");
+                        if craft_ui::with_tip(walk, &tip).clicked() {
+                            self.pending.push("help.walkthrough".into());
+                        }
                     }
                 });
                 super::keyboard::follow_focus(ui);
@@ -220,6 +225,11 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if craft_ui::button(ui, "Hide", Variant::Ghost).on_hover_text("Hide the setup checklist").clicked() {
                     self.pending.push("app.hide_setup".into());
+                }
+                let walk = craft_ui::button_with_icon(ui, Some("list"), "Set up the cutter and printer", Variant::Secondary);
+                let tip = craft_ui::Tip::new("The hardware checklist a step at a time, with what to do and what to write down");
+                if craft_ui::with_tip(walk, &tip).clicked() {
+                    self.pending.push("help.walkthrough".into());
                 }
             });
         });
@@ -394,10 +404,17 @@ impl App {
                 );
                 ui.add_space(space::MD);
                 let mut close = false;
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = craft_ui::button(ui, "Done", Variant::Primary).clicked()
+                let mut walk = false;
+                ui.horizontal(|ui| {
+                    walk = craft_ui::button_with_icon(ui, Some("list"), "Set up the cutter and printer", Variant::Secondary).clicked();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        close = craft_ui::button(ui, "Done", Variant::Primary).clicked()
+                    });
                 });
-                close
+                if walk {
+                    self.pending.push("help.walkthrough".into());
+                }
+                close || walk
             });
             if r.inner || r.should_close() {
                 self.help_open = false;

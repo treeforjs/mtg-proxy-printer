@@ -192,7 +192,7 @@ pub(in crate::app) fn tools_section(ui: &mut Ui, design: &Design, s: &mut CutSet
     if !uses(|op| op == Op::Score) {
         return changed;
     }
-    craft_ui::section(ui, "design_folds", "Folds", true, |ui| {
+    crate::app::walk::section(ui, "design_folds", "Folds", true, |ui| {
         if s.tools.other_holder == ToolKind::Stylus {
             let holder = tools::other_holder(s.tool_holder);
             note(ui, &format!("Folds are scored first, with the scoring stylus in tool holder {holder}."), t);
@@ -239,7 +239,7 @@ fn force_speed(ui: &mut Ui, s: &mut CutSettings, kind: ToolKind, t: &Tokens) -> 
 /// the pen, a scoring stylus or the Heat Pen in the other.
 fn holders_section(ui: &mut Ui, design: &Design, s: &mut CutSettings, t: &Tokens) -> bool {
     let mut changed = false;
-    craft_ui::section(ui, "design_holders", "Tool holders", true, |ui| {
+    crate::app::walk::section(ui, "design_holders", "Tool holders", true, |ui| {
         let other = tools::other_holder(s.tool_holder);
         for holder in [1, 2] {
             row(ui, &format!("Holder {holder}"), t, |ui| {

@@ -25,6 +25,7 @@ mod speed;
 mod stock;
 mod thumbs;
 mod updates;
+mod walk;
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -163,6 +164,8 @@ pub struct App {
     tracked: Vec<stock::Tracked>,
     /// The cut history, and the jobs under way to add to it.
     log: history::Log,
+    /// Set up the cutter and printer: the hardware checklist a step at a time.
+    walk: walk::Walk,
     screenshot: Option<Screenshot>,
     title: String,
 }
@@ -328,6 +331,7 @@ impl App {
             pending: Vec::new(),
             tracked: Vec::new(),
             log: history::Log::new(),
+            walk: walk::Walk::new(),
             screenshot: std::env::var_os("MTGPP_SCREENSHOT").map(|p| Screenshot { path: p.into(), frame: 0, requested: false }),
             title: String::new(),
         };
@@ -393,6 +397,7 @@ impl App {
     }
 
     fn add_doc(&mut self, doc: Doc) {
+        self.close_walk();
         self.docs.push(doc);
         self.active = self.docs.len() - 1;
         self.home = false;
@@ -439,6 +444,7 @@ impl App {
         if let Some(i) = self.docs.iter().position(|d| d.path.as_deref() == Some(path)) {
             self.active = i;
             self.home = false;
+            self.close_walk();
             return;
         }
         let id = self.new_doc_id();
@@ -565,10 +571,16 @@ impl App {
 
     /// The setup checklist for Home, unless it's hidden or every step is done.
     fn setup_steps(&self) -> Option<Vec<setup::Step>> {
-        use setup::Found;
         if self.settings.setup.hidden {
             return None;
         }
+        let steps = self.all_setup_steps();
+        (!steps.iter().all(|s| s.done)).then_some(steps)
+    }
+
+    /// The setup checklist's steps, hidden or not, done or not.
+    fn all_setup_steps(&self) -> Vec<setup::Step> {
+        use setup::Found;
         let printer = match &self.printers {
             None => Found::Looking,
             Some(Err(e)) => Found::Failed(format!("Couldn't look for printers: {e}")),
@@ -590,8 +602,7 @@ impl App {
                 None => Found::No,
             },
         };
-        let steps = setup::steps(&self.settings, &printer, &cutter, self.cutting());
-        (!steps.iter().all(|s| s.done)).then_some(steps)
+        setup::steps(&self.settings, &printer, &cutter, self.cutting())
     }
 
     /// The card back's image, when card backs print: your own, or the standard one once
@@ -712,6 +723,7 @@ impl App {
             "print.restore_paper" => self.removed_paper.is_some(),
             "cut.stop" => self.cutting(),
             "app.show_setup" => self.settings.setup.hidden,
+            "cut.dry_run" => !self.cutting(),
             "app.hide_setup" => !self.settings.setup.hidden,
             "cards.remove" | "cards.replace_image" | "cards.reprint" => self.doc().is_some_and(|d| d.selected.is_some()),
             "cards.open_reprints" => self.reprint_doc.is_some_and(|id| self.docs.iter().any(|d| d.id == id)),
@@ -817,9 +829,18 @@ impl App {
                     self.add_doc(d);
                 }
             }
-            "app.home" => self.home = true,
-            "app.next_tab" => self.next_tab(false),
-            "app.prev_tab" => self.next_tab(true),
+            "app.home" => {
+                self.home = true;
+                self.close_walk();
+            }
+            "app.next_tab" => {
+                self.close_walk();
+                self.next_tab(false);
+            }
+            "app.prev_tab" => {
+                self.close_walk();
+                self.next_tab(true);
+            }
             "edit.undo" => {
                 if let Some(d) = self.doc_mut() {
                     d.undo();
@@ -831,6 +852,7 @@ impl App {
                 }
             }
             "mode.cards" | "mode.print" | "mode.cut" => {
+                self.close_walk();
                 self.mode = Mode::ALL.into_iter().find(|m| m.command() == id).unwrap_or_default();
                 if self.docs.is_empty() {
                     self.new_project();
@@ -1117,6 +1139,13 @@ impl App {
                 self.pending.push("app.home".into());
             }
             "help.workflow" => self.help_open = true,
+            "help.walkthrough" => self.open_walk(),
+            "help.walkthrough_export" => self.export_walk(ctx),
+            "cut.dry_run" => {
+                if !self.cutting() {
+                    self.dry_run = !self.dry_run;
+                }
+            }
             "help.shortcuts" => self.shortcuts_open = true,
             "app.text_larger" => egui::gui_zoom::zoom_in(ctx),
             "app.text_smaller" => egui::gui_zoom::zoom_out(ctx),
@@ -2220,6 +2249,7 @@ impl App {
             }
             DialogPurpose::SaveChartPdf => self.save_chart_to(ctx, first),
             DialogPurpose::SaveHistory => self.export_history_to(first),
+            DialogPurpose::SaveChecklist => self.export_walk_to(first),
             DialogPurpose::OpenScan(of) => self.scanned(ctx, of, first),
             DialogPurpose::OpenDrawingScan => self.drawing_scan_chosen(ctx, first),
             DialogPurpose::PlaytestArt => self.playtest_art_chosen(first),
@@ -2348,16 +2378,24 @@ impl App {
         ui.scope_builder(UiBuilder::new().max_rect(rect.shrink2(vec2(space::MD, 10.0))), |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
-                let home = craft_ui::button(ui, "Home", if self.home { Variant::Secondary } else { Variant::Ghost });
+                let walk = self.walk.open;
+                let home = craft_ui::button(ui, "Home", if self.home && !walk { Variant::Secondary } else { Variant::Ghost });
                 let home = craft_ui::with_tip(home, &craft_ui::Tip::new("Home").shortcut(&shortcut_text("app.home")));
                 if home.clicked() {
                     self.home = true;
+                    self.close_walk();
+                }
+                if self.walk.visited {
+                    let b = craft_ui::button(ui, "Set up", if walk { Variant::Secondary } else { Variant::Ghost });
+                    if craft_ui::with_tip(b, &craft_ui::Tip::new("Set up the cutter and printer")).clicked() {
+                        self.open_walk();
+                    }
                 }
                 ui.add_space(space::XS);
                 let mut switch = None;
                 for (i, d) in self.docs.iter().enumerate() {
                     let label = if d.dirty { format!("{} •", d.title()) } else { d.title() };
-                    let active = !self.home && i == self.active;
+                    let active = !self.home && !walk && i == self.active;
                     if craft_ui::button(ui, &label, if active { Variant::Secondary } else { Variant::Ghost }).clicked() {
                         switch = Some(i);
                     }
@@ -2365,6 +2403,7 @@ impl App {
                 if let Some(i) = switch {
                     self.active = i;
                     self.home = false;
+                    self.close_walk();
                 }
                 if craft_ui::icon_button(ui, "plus", &craft_ui::Tip::new("New project").shortcut(&shortcut_text("file.new")), false).clicked() {
                     self.pending.push("file.new".into());
@@ -2375,7 +2414,7 @@ impl App {
                 let actions_id = ui.id().with("top-bar-actions");
                 let actions_w = ui.ctx().data(|d| d.get_temp::<f32>(actions_id)).unwrap_or(0.0);
                 let right = ui.max_rect().right() - actions_w - space::MD;
-                let steps = !self.home && !self.docs.is_empty();
+                let steps = !self.home && !walk && !self.docs.is_empty();
                 let steps_w = if steps { 3.0 * 72.0 + space::MD } else { 0.0 };
                 let search_w = (right - ui.cursor().left() - steps_w).min(260.0);
                 let search_w = if search_w >= 140.0 { search_w } else { 0.0 };
@@ -2419,8 +2458,8 @@ impl App {
 
     /// The step's main action (right of the top bar), and one secondary beside it.
     fn primary_actions(&mut self, ui: &mut Ui) {
-        if self.home {
-            return; // Home's own buttons carry its actions
+        if self.home || self.walk.open {
+            return; // Home's and the walkthrough's own buttons carry their actions
         }
         let Some(d) = self.doc() else { return };
         if d.project.is_design() {
@@ -2627,6 +2666,9 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         let _ = self.settings.save();
+        if self.walk.waiting_to_save() {
+            let _ = self.walk.save();
+        }
         // Closing normally, unsaved changes were saved or let go on purpose.
         if let Some(dir) = &self.recovery_dir {
             crate::recovery::remove_all_mine(dir);
@@ -2666,9 +2708,10 @@ impl App {
             self.handle_shortcuts(&ctx);
         }
         // Keep an eye out for the cutter being plugged in or paired while on the Cut step, or
-        // while the setup checklist on Home waits for it.
-        let checklist_waits = self.home && !self.settings.setup.hidden && !self.settings.setup.test_cut;
-        if (checklist_waits || (!self.home && self.mode == Mode::Cut)) && now - self.cutters_checked_at > 4.0 {
+        // while the setup checklist on Home or the walkthrough waits for it.
+        let checklist_waits = self.home && !self.walk.open && !self.settings.setup.hidden && !self.settings.setup.test_cut;
+        let walk_waits = self.walk.watches("cutter");
+        if (checklist_waits || walk_waits || (!self.home && !self.walk.open && self.mode == Mode::Cut)) && now - self.cutters_checked_at > 4.0 {
             self.refresh_cutters(&ctx, now);
             ctx.request_repaint_after(std::time::Duration::from_secs(4));
         }
@@ -2678,7 +2721,9 @@ impl App {
         let status = Rect::from_min_max(egui::pos2(full.left(), full.bottom() - STATUS_H), full.max);
         self.top_bar(ui, top, &t);
         let body = Rect::from_min_max(egui::pos2(full.left(), top.bottom()), egui::pos2(full.right(), status.top()));
-        if self.home || self.docs.is_empty() {
+        if self.walk.open {
+            self.walk_view(ui, body, &t);
+        } else if self.home || self.docs.is_empty() {
             self.home_view(ui, body, &t);
         } else {
             let insp = Rect::from_min_max(egui::pos2(body.right() - INSPECTOR_W, body.top()), body.max);
@@ -2734,6 +2779,7 @@ impl App {
         }
         self.save_settings_if_due(now);
         self.save_history_if_due(now);
+        self.save_walk_if_due(now);
         self.autosave(&ctx, now);
         if let Some(due) = self.printer_info_due {
             if now >= due {
@@ -2742,7 +2788,7 @@ impl App {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(due - now));
             }
         }
-        if self.settings_changed_at.is_some() {
+        if self.settings_changed_at.is_some() || self.walk.waiting_to_save() {
             ctx.request_repaint_after(std::time::Duration::from_millis(1100));
         }
         let title = match self.doc() {
@@ -2829,6 +2875,23 @@ impl App {
             }
             if let Ok(cmd) = std::env::var("MTGPP_COMMAND") {
                 self.pending.push(cmd);
+            }
+            // The walkthrough: what's been done in it (a results file), the step to show, and
+            // where to export it to, as the file's name says (Markdown or JSON).
+            if let Some(r) = std::env::var_os("MTGPP_WALK_RESULTS").and_then(|p| std::fs::read_to_string(p).ok()) {
+                match crate::checklist::Results::from_text(&r) {
+                    Ok(r) => self.walk.results = r,
+                    Err(e) => eprintln!("MTGPP_WALK_RESULTS: {e:?}"),
+                }
+            }
+            if let Ok(step) = std::env::var("MTGPP_WALK_STEP") {
+                self.open_walk();
+                self.walk.go_to(&step, 0.0);
+            }
+            if let Ok(to) = std::env::var("MTGPP_WALK_EXPORT") {
+                for path in to.split(',') {
+                    self.export_walk_to(PathBuf::from(path));
+                }
             }
             // Scans of a colour chart (and of real cards), "CHART[,CARDS]".
             if let Ok(s) = std::env::var("MTGPP_MEASURE_SCANS") {

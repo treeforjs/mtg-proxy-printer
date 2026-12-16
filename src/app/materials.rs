@@ -149,7 +149,7 @@ impl App {
         let mut chosen: Choice = None;
         let (mut add, mut forget, mut reset, mut as_paper) = (false, false, false, false);
         let mut edited: Option<Material> = None;
-        craft_ui::section(ui, "material", "Material", true, |ui| {
+        super::walk::section(ui, "material", "Material", true, |ui| {
             row(ui, "Material", t, |ui| {
                 // Narrower when the buttons beside it are more than fit after it: a long name
                 // is cut short to fit.

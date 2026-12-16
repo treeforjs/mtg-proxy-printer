@@ -8,7 +8,10 @@ December 18), on Arch Linux with KDE Plasma. What the runs turn up becomes the
 [0.4.0 release](../ROADMAP.md): fixes, default blade and stylus settings from real cuts
 and presses, and troubleshooting written from what actually goes wrong.
 
-Print it, and fill it in by hand as you go.
+The app goes through it with you a step at a time: **Set up the cutter and printer**
+under **Getting set up** on Home, in Help, or in the command palette (Ctrl+K). What you
+tick and write down there is kept, and **Export…** gives it back as this list filled in.
+Or print it, and fill it in by hand as you go.
 
 - Each step says what to do, what passing looks like, what to write down, and where a
   failure points: the setting to change, or the part of the app that would need fixing.
@@ -188,7 +191,8 @@ What the app learns is kept here (the Flatpak keeps the same under
 ### The test project and the trial design
 <!-- step: test-files -->
 
-Made once, used all the way through. Save them all in `~/hardware-runs`.
+Made once, used all the way through. Save them all in `~/hardware-runs`: in the app, the
+buttons here make each one there, or open it once it's made.
 
 <!-- live: files -->
 

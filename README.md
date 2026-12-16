@@ -74,6 +74,9 @@ out with rounded corners. No Silhouette Studio, no Windows.
 - **Calibrate** once with a printable target sheet. Five targets measure the
   printer's shift and any stretch from the paper feed, so cuts land on the card edges
   across the whole sheet.
+- **Set up the cutter and printer** a step at a time: the hardware checklist in the
+  app, with buttons that do each step, what the app sees of the cutter and printer,
+  and boxes for what to write down, kept as you go and exported filled in.
 - **Design your own** shapes to cut, not only cards: for paper crafts, vinyl, iron-on
   and stickers. Squares, circles, stars, hearts, polygons and lines on a canvas the
   size of the mat, with rulers, snapping, align and distribute, groups and layers.
@@ -104,7 +107,8 @@ says so. With more than one cutter, choose the one to cut with under Cut › Cut
 > sheet, mat, page or tile), and a **Test cut** (below) for the first real cut: it
 > needs no printer. Please report how it goes.
 > [The hardware checklist](docs/hardware-checklist.md) goes through the first runs on a
-> Cameo 5 and an Epson ET-2980 step by step.
+> Cameo 5 Alpha and an Epson ET-2980 step by step, and *Set up the cutter and printer*
+> in the app goes through it with you.
 
 **Printers.** Any printer that CUPS can drive. Epson EcoTank and Expression models
 work well on matte card stock. Registration marks must print solid black: avoid
@@ -273,6 +277,20 @@ lined up and the colour checked. Each step ticks itself off once it's done (a
 calibration or nudge set before counts too), and most have a button for the next
 thing to do. **Hide** puts it away; *Show the setup checklist* in the command palette
 brings it back.
+
+**Set up the cutter and printer** goes through the
+[hardware checklist](docs/hardware-checklist.md) with you a step at a time: from
+**Getting set up** on Home, the Help window, or the command palette. Choose a step from
+the list down the side, or go through them with **Next**. Each step says what to do,
+with buttons that do it in the app: make or open the test project and the trial design
+in `~/hardware-runs`, turn **Dry run** on and off, open the section of the panel it
+names, make a test cut, or run `magiccraft devices` and show what it says. It shows what
+the app sees now (the cutter, the material, the printer, its paper and ink), and what
+passing looks like: choose **Passed**, **Failed** or **Skipped**. Tick what you've done
+and write what it asks for in its boxes and tables; *If it doesn't pass* opens to say
+where to look. Commands that need your password are there to copy into a terminal, as
+the app doesn't run them. What you tick and write is kept as you go, and **Export…**
+saves the checklist filled in, as Markdown in the checklist's own shape or as JSON.
 
 ### 1. Cards
 
@@ -1951,6 +1969,7 @@ cutting. The command line doesn't tick sheets off in the project; the app does.
 | Playtest card images | `~/.local/share/magiccraft/playtest/` |
 | Copies of projects with unsaved changes | `~/.local/share/magiccraft/recovery/` |
 | The cut history | `~/.local/share/magiccraft/history.json` (the newest 1000 cuts and prints) |
+| What's done in the hardware checklist | `~/.local/share/magiccraft/hardware-checklist.json` |
 
 While a project has unsaved changes, the app keeps a copy of it every few seconds. If
 the app or the computer stops without closing properly, the next start opens those

@@ -34,6 +34,7 @@ pub enum DialogPurpose {
     ExportDesign { doc: u64, how: crate::design::export::Export },
     DesignList { doc: u64 },
     SaveHistory,
+    SaveChecklist,
 }
 
 #[derive(Debug)]

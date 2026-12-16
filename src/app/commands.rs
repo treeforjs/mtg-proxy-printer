@@ -353,12 +353,18 @@ pub const COMMANDS: &[Command] = &[
     kw(cmd("cut.test", "Test cut on blank paper", "Cut", Some("scissors")), "cameo silhouette try blade force check"),
     kw(cmd("cut.test_kiss", "Test kiss cut on a spare piece", "Cut", Some("scissors")), "sticker paper backing try blade force check"),
     kw(cmd("cut.refresh", "Look for the cutter again", "Cut", Some("rotate-cw")), "usb bluetooth cameo connect"),
+    kw(cmd("cut.dry_run", "Dry run on or off", "Cut › Cutter", Some("scissors")), "simulate pretend try without a cutter nothing sent"),
     kw(cmd("cut.history", "Cut history", "Cut", Some("list")), "past jobs log notes settings again csv export prints done"),
     kw(cmd("cut.calibration_pdf", "Save calibration sheet as PDF", "Cut › Calibration", Some("ruler")), "offset alignment"),
     kw(cmd("cut.calibration_print", "Print calibration sheet", "Cut › Calibration", Some("printer")), "offset alignment"),
     kw(cmd("cut.calibration_cut", "Cut calibration sheet", "Cut › Calibration", Some("scissors")), "offset alignment"),
     with_key(kw(cmd("app.settings", "Settings", "App", Some("settings")), "appearance theme dark light"), Modifiers::COMMAND, Key::Comma),
     kw(cmd("help.workflow", "How print and cut works", "Help", Some("circle-help")), "guide tutorial steps"),
+    kw(
+        cmd("help.walkthrough", "Set up the cutter and printer", "Help", Some("list")),
+        "hardware checklist walkthrough first runs cameo alpha epson et-2980 bluetooth guide step by step test results",
+    ),
+    kw(cmd("help.walkthrough_export", "Export the hardware checklist", "Help", Some("file-down")), "results filled in markdown json setup save"),
     also(
         with_key(
             kw(cmd("help.shortcuts", "Keyboard shortcuts", "Help", Some("keyboard")), "keys list help accessibility"),

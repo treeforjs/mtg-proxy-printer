@@ -215,7 +215,7 @@ fn readings_table(ui: &mut Ui, id: &str, names: &[&str], readings: &mut [(f64, f
 /// says where they're kept. Returns whether they changed, and whether to try them.
 fn kiss_section(ui: &mut Ui, s: &mut crate::cutter::gpgl::CutSettings, kept: &str, cutting: bool, t: &Tokens) -> (bool, bool) {
     let (mut changed, mut test) = (false, false);
-    craft_ui::section(ui, "kiss", "Kiss cut", true, |ui| {
+    super::walk::section(ui, "kiss", "Kiss cut", true, |ui| {
         let autoblade = s.autoblade;
         let k = &mut s.kiss;
         if autoblade {
@@ -595,7 +595,7 @@ impl App {
         let mut two_sided = doc.project.two_sided_faces;
         let mut proxy_mark = doc.project.proxy_mark;
         let backs_print = self.settings.print.prints_backs(doc.project.has_two_sided());
-        craft_ui::section(ui, "sheet", "Sheet", true, |ui| {
+        super::walk::section(ui, "sheet", "Sheet", true, |ui| {
             row(ui, "Paper", t, |ui| {
                 let current = PAPER_SIZES.iter().find(|p| p.key == l.paper).map_or("Choose", |p| p.label);
                 egui::ComboBox::from_id_salt("paper").selected_text(current).width(170.0).show_ui(ui, |ui| {
@@ -639,7 +639,7 @@ impl App {
                 note(ui, "Nothing prints on the backs, so there's no mark. Turn on card backs, or put the mark on the front.", t);
             }
         });
-        craft_ui::section(ui, "marks", "Registration marks", false, |ui| {
+        super::walk::section(ui, "marks", "Registration marks", false, |ui| {
             note(ui, "The cutter's sensor finds these marks to line its cuts up with the print.", t);
             row(ui, "Inset", t, |ui| ui.add(mm(&mut l.reg_inset_mm, 0.0..=30.0, 0.1))).on_hover_text("Distance from the paper edge.");
             row(ui, "Thickness", t, |ui| ui.add(mm(&mut l.reg_thickness_mm, 0.3..=2.0, 0.01)));
@@ -721,7 +721,7 @@ impl App {
         };
         let info = self.printer_info.as_ref().filter(|(q, _)| Some(q) == queue.as_ref()).map(|(_, i)| i);
         let mut run: Vec<&str> = Vec::new();
-        craft_ui::section(ui, "printer", "Printer", true, |ui| {
+        super::walk::section(ui, "printer", "Printer", true, |ui| {
             match &self.printers {
                 Some(Ok(p)) => {
                     row(ui, "Printer", t, |ui| {
@@ -818,7 +818,7 @@ impl App {
             changed |= super::stock::paper_rows(ui, &mut print.paper, fronts, t);
             note(ui, "Each paper keeps its own colour settings. Sheets always print at 100%: scaling would move every cut.", t);
         });
-        craft_ui::section(ui, "color", "Colour", true, |ui| {
+        super::walk::section(ui, "color", "Colour", true, |ui| {
             note(ui, &super::measure::status(&print.paper), t);
             ui.horizontal(|ui| {
                 if craft_ui::button_with_icon(ui, Some("scan"), "Measure\u{2026}", Variant::Secondary)
@@ -877,7 +877,7 @@ impl App {
                 });
             });
         });
-        craft_ui::section(ui, "backs", "Card backs", true, |ui| {
+        super::walk::section(ui, "backs", "Card backs", true, |ui| {
             let b = &mut print.backs;
             changed |= ui.checkbox(&mut b.enabled, "Print card backs").changed();
             if !b.enabled && !two_sided {
@@ -947,7 +947,7 @@ impl App {
         });
         if print.prints_backs(two_sided) {
             let (back_readings, back_fit) = (&mut self.back_readings, self.back_fit);
-            craft_ui::section(ui, "back_alignment", "Back alignment", false, |ui| {
+            super::walk::section(ui, "back_alignment", "Back alignment", false, |ui| {
                 note(
                     ui,
                     "If the backs come out off-centre, print the test's front, then its back the way you print card backs. \
@@ -1277,7 +1277,7 @@ impl App {
         let cutting = self.cutting();
         let mut test_kiss = false;
         let s = &mut self.settings.cut;
-        craft_ui::section(ui, "blade", "Blade", true, |ui| {
+        super::walk::section(ui, "blade", "Blade", true, |ui| {
             row(ui, "Blade", t, |ui| {
                 let mut i = usize::from(!s.autoblade);
                 if craft_ui::segmented(ui, &mut i, &["AutoBlade", "Other"]).changed() {
@@ -1422,7 +1422,7 @@ impl App {
         let mut test_press = false;
         let mut cut_foil = false;
         let mut cut_as: Option<&'static str> = None;
-        craft_ui::section(ui, "texture", "Textured foil", before.is_some(), |ui| {
+        super::walk::section(ui, "texture", "Textured foil", before.is_some(), |ui| {
             let mut on = texture.is_some();
             if ui
                 .checkbox(&mut on, "Press a texture into foil")
